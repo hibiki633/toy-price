@@ -1,0 +1,20 @@
+﻿{
+  "name": "toy-price",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Toy product search and cross-platform price comparison mini-program",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "apps/backend",
+    "packages/shared",
+    "packages/api-types"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
