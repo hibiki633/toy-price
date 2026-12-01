@@ -1,18 +1,28 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
+  const config = app.get(ConfigService);
 
-  app.setGlobalPrefix('api/v1');
+  const port = config.getOrThrow<number>('PORT');
+  const apiPrefix = config
+    .getOrThrow<string>('API_PREFIX')
+    .replace(/^\/+|\/+$/g, '');
+  const apiVersion = config
+    .getOrThrow<string>('API_VERSION')
+    .replace(/^\/+|\/+$/g, '');
 
+  app.setGlobalPrefix(`${apiPrefix}/${apiVersion}`);
   app.enableShutdownHooks();
 
-  const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, '0.0.0.0');
 
-  console.log(`Backend server is running on: http://localhost:${port}/api/v1`);
+  console.log(
+    `Backend server is running on: http://localhost:${port}/${apiPrefix}/${apiVersion}`,
+  );
 }
 
 void bootstrap();
