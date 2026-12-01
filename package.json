@@ -10,11 +10,15 @@
   "workspaces": [
     "apps/backend",
     "packages/shared",
-    "packages/api-types"
+    "packages/api-types",
+    "apps/miniprogram"
   ],
   "scripts": {
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }
