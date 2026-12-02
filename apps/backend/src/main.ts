@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 
@@ -14,6 +15,17 @@ async function bootstrap(): Promise<void> {
   const apiVersion = config
     .getOrThrow<string>('API_VERSION')
     .replace(/^\/+|\/+$/g, '');
+
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: {
+        enableImplicitConversion: true,
+      },
+    }),
+  );
 
   app.setGlobalPrefix(`${apiPrefix}/${apiVersion}`);
   app.enableShutdownHooks();
