@@ -34,3 +34,6 @@ Desktop.ini
 # Temporary files
 .tmp/
 temp/
+
+# Generated Prisma Client
+/apps/backend/src/generated/

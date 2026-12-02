@@ -1,0 +1,9 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../../apps/backend/src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "mysql"
+}

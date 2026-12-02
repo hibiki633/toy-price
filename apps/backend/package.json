@@ -8,13 +8,20 @@
     "start:dev": "nest start --watch",
     "test": "jest",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prebuild": "npm run db:generate --prefix ../..",
+    "prestart": "npm run db:generate --prefix ../..",
+    "prestart:dev": "npm run db:generate --prefix ../..",
+    "pretypecheck": "npm run db:generate --prefix ../..",
+    "pretest": "npm run db:generate --prefix ../.."
   },
   "dependencies": {
     "@nestjs/common": "11.2.12",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "11.2.12",
     "@nestjs/platform-express": "11.2.12",
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "reflect-metadata": "0.2.2",
