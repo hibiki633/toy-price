@@ -7,3 +7,91 @@ generator client {
 datasource db {
   provider = "mysql"
 }
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+}
+
+model Category {
+  id        String     @id @default(cuid()) @db.VarChar(30)
+  name      String     @db.VarChar(100)
+  slug      String     @unique @db.VarChar(120)
+  parentId  String?    @db.VarChar(30)
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  parent    Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  Category[] @relation("CategoryTree")
+  products  Product[]
+
+  @@index([parentId])
+  @@index([isActive, sortOrder])
+}
+
+model Brand {
+  id        String    @id @default(cuid()) @db.VarChar(30)
+  name      String    @db.VarChar(120)
+  nameEn    String?   @db.VarChar(120)
+  slug      String    @unique @db.VarChar(140)
+  logoUrl   String?   @db.VarChar(500)
+  website   String?   @db.VarChar(500)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  products  Product[]
+
+  @@index([name])
+}
+
+model Product {
+  id          String        @id @default(cuid()) @db.VarChar(30)
+  categoryId  String        @db.VarChar(30)
+  brandId     String?       @db.VarChar(30)
+  name        String        @db.VarChar(255)
+  nameEn      String?       @db.VarChar(255)
+  productCode String?       @db.VarChar(120)
+  series      String?       @db.VarChar(150)
+  description String?       @db.Text
+  releaseDate DateTime?     @db.Date
+  status      ProductStatus @default(DRAFT)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  category    Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  brand       Brand?        @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  skus        ProductSku[]
+
+  @@index([categoryId, brandId])
+  @@index([productCode])
+  @@index([name])
+  @@index([series])
+  @@index([status])
+}
+
+model ProductSku {
+  id          String    @id @default(cuid()) @db.VarChar(30)
+  productId   String    @db.VarChar(30)
+  skuCode     String?   @db.VarChar(120)
+  name        String    @db.VarChar(255)
+  version     String?   @db.VarChar(120)
+  scale       String?   @db.VarChar(50)
+  attributes  Json?
+  barcode     String?   @db.VarChar(100)
+  imageUrl    String?   @db.VarChar(500)
+  isDefault   Boolean   @default(false)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, skuCode])
+  @@index([productId, isActive])
+  @@index([skuCode])
+  @@index([barcode])
+}
