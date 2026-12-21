@@ -12,6 +12,8 @@ build/
 coverage/
 .next/
 *.tsbuildinfo
+miniprogram_npm/
+project.private.config.json
 
 # Logs
 logs/

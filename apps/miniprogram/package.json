@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "miniprogram-api-typings": "^4.0.0",
+    "miniprogram-automator": "^0.13.0",
     "typescript": "^5.8.0"
   }
 }

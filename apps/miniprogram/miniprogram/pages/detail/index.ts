@@ -121,7 +121,7 @@ Page({
         canvas.height = info.height * dpr;
         ctx.scale(dpr, dpr);
 
-        const padLeft = 48;
+        const padLeft = 56;
         const padRight = 16;
         const padTop = 18;
         const padBottom = 26;

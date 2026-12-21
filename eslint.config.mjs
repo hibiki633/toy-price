@@ -8,7 +8,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/build/**',
       '**/coverage/**',
-      'apps/miniprogram/miniprogram_npm/**',
+      '**/miniprogram_npm/**',
     ],
   },
   js.configs.recommended,
