@@ -1,3 +1,10 @@
+import {
+  clearAuth,
+  getAccessToken,
+  getStoredUser,
+  loginWithWechat,
+  type AuthUser,
+} from '../../utils/auth';
 import { request } from '../../utils/request';
 import { formatYuan } from '../../utils/format';
 import type { PriceAlertDto, ProductSummaryDto } from '../../utils/types';
@@ -14,16 +21,45 @@ Page({
   data: {
     activeTab: 'favorites',
     loading: false,
+    loggedIn: false,
+    user: null as AuthUser | null,
     favorites: [] as FavoriteView[],
     alerts: [] as AlertView[],
   },
 
   onShow() {
-    void this.loadData();
+    const token = getAccessToken();
+    const user = getStoredUser();
+    this.setData({ loggedIn: Boolean(token), user });
+    if (token) {
+      void this.loadData();
+    } else {
+      this.setData({ favorites: [], alerts: [] });
+    }
   },
 
   onTabChange(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.setData({ activeTab: e.detail.value });
+  },
+
+  async onLogin() {
+    try {
+      const res = await loginWithWechat();
+      this.setData({ loggedIn: true, user: res.user });
+      wx.showToast({ title: '登录成功', icon: 'success' });
+      void this.loadData();
+    } catch (err) {
+      wx.showToast({
+        title: err instanceof Error ? err.message : '登录失败',
+        icon: 'none',
+      });
+    }
+  },
+
+  onLogout() {
+    clearAuth();
+    this.setData({ loggedIn: false, user: null, favorites: [], alerts: [] });
+    wx.showToast({ title: '已退出登录', icon: 'none' });
   },
 
   async loadData() {
@@ -45,7 +81,11 @@ Page({
         })),
       });
     } catch {
-      this.setData({ favorites: [], alerts: [] });
+      this.setData({
+        loggedIn: Boolean(getAccessToken()),
+        favorites: [],
+        alerts: [],
+      });
     } finally {
       this.setData({ loading: false });
     }

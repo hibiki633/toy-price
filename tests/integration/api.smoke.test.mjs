@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 
-const BASE_URL = 'http://127.0.0.1:3000/api/v1';
-const TEST_USER_OPEN_ID = 'integration-test-openid';
+const TEST_PORT = '3100';
+const BASE_URL = `http://127.0.0.1:${TEST_PORT}/api/v1`;
+const TEST_CODE = 'integration_test_code_001';
 let serverProc;
 let prisma;
+let accessToken;
 let testUserId;
 
 async function waitForServer(timeoutMs = 15000) {
@@ -26,19 +28,9 @@ async function waitForServer(timeoutMs = 15000) {
 describe('Toy Price API integration', () => {
   before(async () => {
     prisma = new PrismaClient();
-    const user = await prisma.user.upsert({
-      where: { openId: TEST_USER_OPEN_ID },
-      update: {},
-      create: {
-        openId: TEST_USER_OPEN_ID,
-        nickname: '集成测试用户',
-      },
-    });
-    testUserId = user.id;
-
     serverProc = spawn(process.execPath, ['apps/backend/dist/main.js'], {
       stdio: 'ignore',
-      env: process.env,
+      env: { ...process.env, PORT: TEST_PORT },
     });
     await waitForServer();
   });
@@ -64,6 +56,26 @@ describe('Toy Price API integration', () => {
     assert.equal(body.data.redis, true);
   });
 
+  it('rejects unauthenticated access to /me endpoints', async () => {
+    const res = await fetch(`${BASE_URL}/me/favorites`);
+    assert.equal(res.status, 401);
+  });
+
+  it('authenticates via wechat-login and issues JWT', async () => {
+    const res = await fetch(`${BASE_URL}/auth/wechat-login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: TEST_CODE }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.code, 0);
+    assert.ok(body.data.accessToken);
+    assert.ok(body.data.user.id);
+    accessToken = body.data.accessToken;
+    testUserId = body.data.user.id;
+  });
+
   it('searches products by category and fetches detail', async () => {
     const listRes = await fetch(`${BASE_URL}/products?category=GUNDAM&sort=PRICE_ASC`);
     assert.equal(listRes.status, 200);
@@ -80,16 +92,15 @@ describe('Toy Price API integration', () => {
     assert.ok(detailBody.data.priceHistory.length >= 1);
   });
 
-  it('manages favorites and price alerts lifecycle', async () => {
+  it('manages favorites and price alerts lifecycle with Bearer JWT', async () => {
     const listRes = await fetch(`${BASE_URL}/products?page=1&pageSize=1`);
     const listBody = await listRes.json();
     const productId = listBody.data.items[0].id;
     const headers = {
       'content-type': 'application/json',
-      'x-user-id': testUserId,
+      Authorization: `Bearer ${accessToken}`,
     };
 
-    // 添加收藏
     const favAdd = await fetch(`${BASE_URL}/me/favorites/${productId}`, {
       method: 'POST',
       headers,
@@ -99,7 +110,6 @@ describe('Toy Price API integration', () => {
     const favList = await (await fetch(`${BASE_URL}/me/favorites`, { headers })).json();
     assert.ok(favList.data.some((item) => item.id === productId));
 
-    // 创建降价提醒
     const alertRes = await fetch(`${BASE_URL}/me/price-alerts`, {
       method: 'POST',
       headers,
@@ -109,7 +119,6 @@ describe('Toy Price API integration', () => {
     const alertBody = await alertRes.json();
     const alertId = alertBody.data.id;
 
-    // 删除降价提醒与收藏
     const alertDel = await fetch(`${BASE_URL}/me/price-alerts/${alertId}`, {
       method: 'DELETE',
       headers,

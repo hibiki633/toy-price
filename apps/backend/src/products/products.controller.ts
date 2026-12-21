@@ -1,6 +1,7 @@
-import { Controller, Get, Headers, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResponse, ProductDetailDto, ProductSummaryDto } from '@toy-price/api-types';
+import { type AuthenticatedRequest, OptionalJwtAuthGuard } from '../auth/auth.guard';
 import { SearchProductsDto } from './dto/search-products.dto';
 import { ProductsService } from './products.service';
 
@@ -16,11 +17,12 @@ export class ProductsController {
   }
 
   @Get(':id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: '获取商品跨平台比价详情与历史价格走势' })
   getDetail(
     @Param('id') id: string,
-    @Headers('x-user-id') userId?: string,
+    @Req() req: AuthenticatedRequest,
   ): Promise<ProductDetailDto> {
-    return this.productsService.getDetail(id, userId);
+    return this.productsService.getDetail(id, req.user?.userId);
   }
 }
