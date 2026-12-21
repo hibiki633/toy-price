@@ -1,0 +1,66 @@
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.avatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  background-color: #0052d9;
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nickname {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 6rpx;
+}
+
+.tabs-wrap {
+  background: #ffffff;
+  border-radius: 16rpx;
+  overflow: hidden;
+  margin-bottom: 20rpx;
+}
+
+.status-tip {
+  text-align: center;
+  padding: 60rpx 0;
+  color: #64748b;
+}
+
+.fav-item {
+  display: flex;
+  gap: 20rpx;
+}
+
+.cover {
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 12rpx;
+  background-color: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.fav-info,
+.alert-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.fav-title {
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 8rpx;
+}

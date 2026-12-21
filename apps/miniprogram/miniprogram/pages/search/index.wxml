@@ -1,0 +1,83 @@
+<view class="page-container">
+  <t-search
+    value="{{keyword}}"
+    placeholder="输入高达/盲盒名称、型号或条码"
+    action="搜索"
+    bind:change="onKeywordChange"
+    bind:submit="onSearchSubmit"
+    bind:action-click="onSearchSubmit"
+  />
+
+  <view class="sort-bar">
+    <view
+      class="sort-item {{sort === 'RELEVANCE' ? 'active' : ''}}"
+      data-sort="RELEVANCE"
+      bindtap="onChangeSort"
+    >
+      综合
+    </view>
+    <view
+      class="sort-item {{sort === 'PRICE_ASC' ? 'active' : ''}}"
+      data-sort="PRICE_ASC"
+      bindtap="onChangeSort"
+    >
+      最低价
+    </view>
+    <view
+      class="sort-item {{sort === 'DISCOUNT_DESC' ? 'active' : ''}}"
+      data-sort="DISCOUNT_DESC"
+      bindtap="onChangeSort"
+    >
+      降幅最大
+    </view>
+  </view>
+
+  <view wx:if="{{!searched && history.length > 0}}" class="card history-card">
+    <view class="row-between history-header">
+      <text class="history-title">搜索历史</text>
+      <text class="muted-text" bindtap="onClearHistory">清空</text>
+    </view>
+    <view class="history-tags">
+      <t-tag
+        wx:for="{{history}}"
+        wx:key="*this"
+        variant="light"
+        size="medium"
+        data-keyword="{{item}}"
+        bindtap="onTapHistory"
+      >
+        {{item}}
+      </t-tag>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="status-tip">搜索中...</view>
+  <t-empty wx:elif="{{searched && results.length === 0}}" description="未找到相关玩具商品" />
+
+  <view wx:else class="result-list">
+    <view
+      wx:for="{{results}}"
+      wx:key="id"
+      class="card result-item"
+      data-id="{{item.id}}"
+      bindtap="onTapProduct"
+    >
+      <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
+      <view class="info">
+        <view class="name">{{item.name}}</view>
+        <view class="muted-text">{{item.brandName}} · {{item.offerCount}} 个平台报价</view>
+        <view class="row-between">
+          <text class="price-text">¥{{item.lowestPriceText}}</text>
+          <t-tag
+            wx:if="{{item.premiumText}}"
+            size="small"
+            variant="light"
+            theme="{{item.isDiscount ? 'success' : 'danger'}}"
+          >
+            {{item.premiumText}}
+          </t-tag>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

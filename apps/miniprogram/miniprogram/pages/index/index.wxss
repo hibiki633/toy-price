@@ -1,0 +1,83 @@
+.search-entry {
+  margin-bottom: 12rpx;
+}
+
+.tabs-wrap {
+  background: #ffffff;
+  border-radius: 16rpx;
+  overflow: hidden;
+  margin-bottom: 20rpx;
+}
+
+.status-tip {
+  text-align: center;
+  padding: 60rpx 0;
+  color: #64748b;
+  font-size: 26rpx;
+}
+
+.status-tip.error {
+  color: #e34d59;
+}
+
+.product-card {
+  display: flex;
+  gap: 20rpx;
+}
+
+.cover {
+  width: 176rpx;
+  height: 176rpx;
+  border-radius: 14rpx;
+  background-color: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.title-line {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.meta-line {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin: 8rpx 0;
+}
+
+.price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.price-symbol {
+  color: #e34d59;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.price-value {
+  color: #e34d59;
+  font-size: 38rpx;
+  font-weight: 700;
+  margin-right: 12rpx;
+}
+
+.official {
+  font-size: 22rpx;
+}

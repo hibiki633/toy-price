@@ -1,0 +1,16 @@
+{
+  "name": "toy-price-miniprogram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "玩具商品搜索与跨平台价格比较微信小程序",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "tdesign-miniprogram": "^1.8.0"
+  },
+  "devDependencies": {
+    "miniprogram-api-typings": "^4.0.0",
+    "typescript": "^5.8.0"
+  }
+}

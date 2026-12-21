@@ -1,0 +1,147 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum ToyCategory {
+  GUNDAM
+  BLIND_BOX
+}
+
+enum PlatformCode {
+  TAOBAO
+  PINDUODUO
+  XIANYU
+  SURUGAYA
+}
+
+enum CurrencyCode {
+  CNY
+  JPY
+}
+
+enum ItemCondition {
+  NEW
+  OPENED
+  USED
+}
+
+enum JumpType {
+  MINI_PROGRAM
+  COPY_CODE
+  H5_LINK
+}
+
+model Brand {
+  id        String       @id @default(cuid())
+  name      String       @unique @db.VarChar(100)
+  nameZh    String       @db.VarChar(100)
+  logoUrl   String?      @db.VarChar(500)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  products  ToyProduct[]
+}
+
+model ToyProduct {
+  id                     String            @id @default(cuid())
+  name                   String            @db.VarChar(200)
+  aliases                Json?
+  category               ToyCategory
+  brandId                String
+  brand                  Brand             @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  series                 String?           @db.VarChar(100)
+  modelCode              String?           @db.VarChar(100)
+  barcode                String?           @unique @db.VarChar(64)
+  coverUrl               String            @db.VarChar(500)
+  releaseDate            DateTime?
+  officialCurrency       CurrencyCode?
+  officialOriginalAmount Int?
+  officialPriceCents     Int?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  listings               PlatformListing[]
+  priceSnapshots         PriceSnapshot[]
+  favorites              Favorite[]
+  priceAlerts            PriceAlert[]
+
+  @@index([category, brandId])
+  @@index([name])
+}
+
+model PlatformListing {
+  id                  String        @id @default(cuid())
+  productId           String
+  product             ToyProduct    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  platform            PlatformCode
+  externalItemId      String        @db.VarChar(128)
+  title               String        @db.VarChar(300)
+  shopName            String?       @db.VarChar(150)
+  condition           ItemCondition @default(NEW)
+  currency            CurrencyCode  @default(CNY)
+  originalPriceAmount Int
+  cnyPriceCents       Int
+  inStock             Boolean       @default(true)
+  jumpType            JumpType
+  jumpPayload         String        @db.Text
+  lastSyncedAt        DateTime      @default(now())
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@unique([platform, externalItemId])
+  @@index([productId, cnyPriceCents])
+}
+
+model PriceSnapshot {
+  id            String       @id @default(cuid())
+  productId     String
+  product       ToyProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  platform      PlatformCode
+  cnyPriceCents Int
+  snapshotDate  DateTime     @db.Date
+  createdAt     DateTime     @default(now())
+
+  @@unique([productId, platform, snapshotDate])
+  @@index([productId, snapshotDate])
+}
+
+model User {
+  id          String       @id @default(cuid())
+  openId      String       @unique @db.VarChar(128)
+  unionId     String?      @db.VarChar(128)
+  nickname    String?      @db.VarChar(100)
+  avatarUrl   String?      @db.VarChar(500)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  favorites   Favorite[]
+  priceAlerts PriceAlert[]
+}
+
+model Favorite {
+  id        String     @id @default(cuid())
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   ToyProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime   @default(now())
+
+  @@unique([userId, productId])
+}
+
+model PriceAlert {
+  id                  String     @id @default(cuid())
+  userId              String
+  user                User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId           String
+  product             ToyProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  targetCnyPriceCents Int
+  enabled             Boolean    @default(true)
+  lastNotifiedAt      DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@unique([userId, productId])
+}

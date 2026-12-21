@@ -1,0 +1,36 @@
+page {
+  background-color: #f5f6f8;
+  color: #1e293b;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  font-size: 28rpx;
+  box-sizing: border-box;
+}
+
+.page-container {
+  padding: 24rpx;
+  padding-bottom: 48rpx;
+}
+
+.card {
+  background-color: #ffffff;
+  border-radius: 20rpx;
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+}
+
+.price-text {
+  color: #e34d59;
+  font-weight: 700;
+}
+
+.muted-text {
+  color: #64748b;
+  font-size: 24rpx;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

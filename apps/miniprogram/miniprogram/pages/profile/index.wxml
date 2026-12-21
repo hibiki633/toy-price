@@ -1,0 +1,54 @@
+<view class="page-container">
+  <view class="card profile-header">
+    <view class="avatar">玩</view>
+    <view>
+      <view class="nickname">开发预览用户</view>
+      <view class="muted-text">后续接入微信一键登录同步数据</view>
+    </view>
+  </view>
+
+  <view class="tabs-wrap">
+    <t-tabs value="{{activeTab}}" bind:change="onTabChange">
+      <t-tab-panel label="我的收藏 ({{favorites.length}})" value="favorites" />
+      <t-tab-panel label="降价提醒 ({{alerts.length}})" value="alerts" />
+    </t-tabs>
+  </view>
+
+  <view wx:if="{{loading}}" class="status-tip">加载中...</view>
+
+  <block wx:elif="{{activeTab === 'favorites'}}">
+    <t-empty wx:if="{{favorites.length === 0}}" description="还没有收藏的商品" />
+    <view
+      wx:for="{{favorites}}"
+      wx:key="id"
+      class="card fav-item"
+      data-id="{{item.id}}"
+      bindtap="onTapProduct"
+    >
+      <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
+      <view class="fav-info">
+        <view class="fav-title">{{item.name}}</view>
+        <view class="price-text">¥{{item.lowestPriceText}}</view>
+      </view>
+    </view>
+  </block>
+
+  <block wx:else>
+    <t-empty wx:if="{{alerts.length === 0}}" description="还没有设置降价提醒" />
+    <view wx:for="{{alerts}}" wx:key="id" class="card row-between">
+      <view class="alert-info" data-id="{{item.productId}}" bindtap="onTapProduct">
+        <view class="fav-title">{{item.productName}}</view>
+        <view class="muted-text">目标价：¥{{item.targetPriceText}}</view>
+      </view>
+      <t-button
+        size="extra-small"
+        theme="danger"
+        variant="outline"
+        data-id="{{item.id}}"
+        bind:tap="onDeleteAlert"
+      >
+        删除
+      </t-button>
+    </view>
+  </block>
+</view>

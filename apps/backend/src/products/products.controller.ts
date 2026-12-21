@@ -1,0 +1,26 @@
+import { Controller, Get, Headers, Param, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { PaginatedResponse, ProductDetailDto, ProductSummaryDto } from '@toy-price/api-types';
+import { SearchProductsDto } from './dto/search-products.dto';
+import { ProductsService } from './products.service';
+
+@ApiTags('products')
+@Controller('products')
+export class ProductsController {
+  constructor(private readonly productsService: ProductsService) {}
+
+  @Get()
+  @ApiOperation({ summary: '搜索与筛选玩具商品列表' })
+  search(@Query() query: SearchProductsDto): Promise<PaginatedResponse<ProductSummaryDto>> {
+    return this.productsService.search(query);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: '获取商品跨平台比价详情与历史价格走势' })
+  getDetail(
+    @Param('id') id: string,
+    @Headers('x-user-id') userId?: string,
+  ): Promise<ProductDetailDto> {
+    return this.productsService.getDetail(id, userId);
+  }
+}

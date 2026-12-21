@@ -1,0 +1,53 @@
+<view class="page-container">
+  <view class="search-entry" bindtap="onTapSearch">
+    <t-search placeholder="搜索高达型号、盲盒系列或条码" disabled />
+  </view>
+
+  <view class="tabs-wrap">
+    <t-tabs value="{{activeCategory}}" bind:change="onCategoryChange">
+      <t-tab-panel label="全部热卖" value="ALL" />
+      <t-tab-panel label="高达模型" value="GUNDAM" />
+      <t-tab-panel label="盲盒潮玩" value="BLIND_BOX" />
+    </t-tabs>
+  </view>
+
+  <view wx:if="{{loading}}" class="status-tip">正在获取最新报价...</view>
+  <view wx:elif="{{errorMessage}}" class="status-tip error">{{errorMessage}}</view>
+
+  <t-empty wx:elif="{{products.length === 0}}" description="暂无匹配商品" />
+
+  <view wx:else class="product-list">
+    <view
+      wx:for="{{products}}"
+      wx:key="id"
+      class="card product-card"
+      data-id="{{item.id}}"
+      bindtap="onTapProduct"
+    >
+      <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
+      <view class="info">
+        <view class="title-line">{{item.name}}</view>
+        <view class="meta-line">
+          <t-tag size="small" variant="light" theme="primary">{{item.brandName}}</t-tag>
+          <t-tag size="small" variant="light">{{item.categoryLabel}}</t-tag>
+          <text class="muted-text">{{item.offerCount}} 个报价</text>
+        </view>
+        <view class="price-row">
+          <view>
+            <text class="price-symbol">¥</text>
+            <text class="price-value">{{item.lowestPriceText}}</text>
+            <text class="muted-text official">官价 ¥{{item.officialPriceText}}</text>
+          </view>
+          <t-tag
+            wx:if="{{item.premiumText}}"
+            size="small"
+            variant="light"
+            theme="{{item.isDiscount ? 'success' : 'danger'}}"
+          >
+            {{item.premiumText}}
+          </t-tag>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

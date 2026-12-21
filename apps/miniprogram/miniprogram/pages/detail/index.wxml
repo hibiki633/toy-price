@@ -1,0 +1,79 @@
+<view class="page-container detail-page">
+  <view wx:if="{{loading}}" class="status-tip">正在加载比价数据...</view>
+  <view wx:elif="{{errorMessage}}" class="status-tip error">{{errorMessage}}</view>
+
+  <block wx:elif="{{detail}}">
+    <view class="card hero-card">
+      <image class="hero-cover" src="{{detail.coverUrl}}" mode="aspectFit" />
+      <view class="hero-title">{{detail.name}}</view>
+      <view class="meta-tags">
+        <t-tag size="small" variant="light" theme="primary">{{detail.brandName}}</t-tag>
+        <t-tag size="small" variant="light">{{detail.categoryLabel}}</t-tag>
+        <t-tag wx:if="{{detail.modelCode}}" size="small" variant="light">{{detail.modelCode}}</t-tag>
+      </view>
+      <view class="price-summary row-between">
+        <view>
+          <text class="summary-label">全网最低</text>
+          <text class="summary-symbol">¥</text>
+          <text class="summary-price">{{detail.lowestPriceText}}</text>
+        </view>
+        <t-tag
+          wx:if="{{detail.premiumText}}"
+          size="small"
+          variant="light"
+          theme="{{detail.isDiscount ? 'success' : 'danger'}}"
+        >
+          {{detail.premiumText}}
+        </t-tag>
+      </view>
+      <view class="muted-text">官方参考价：¥{{detail.officialPriceText}}</view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">近期最低价走势</view>
+      <canvas type="2d" id="priceChart" class="price-chart"></canvas>
+    </view>
+
+    <view class="card">
+      <view class="section-title">跨平台报价对比（{{detail.offerViews.length}}）</view>
+      <view wx:for="{{detail.offerViews}}" wx:key="id" class="offer-row">
+        <view class="offer-main">
+          <view class="offer-tags">
+            <t-tag size="small" variant="dark" theme="primary">{{item.platformLabel}}</t-tag>
+            <t-tag size="small" variant="light">{{item.conditionLabel}}</t-tag>
+            <text wx:if="{{item.shopName}}" class="muted-text">{{item.shopName}}</text>
+          </view>
+          <view class="offer-title">{{item.title}}</view>
+          <view wx:if="{{item.originalPriceNote}}" class="muted-text">
+            {{item.originalPriceNote}}
+          </view>
+        </view>
+        <view class="offer-right">
+          <view class="offer-price">¥{{item.cnyPriceText}}</view>
+          <t-button
+            size="extra-small"
+            theme="primary"
+            variant="outline"
+            data-payload="{{item.jumpPayload}}"
+            data-label="{{item.platformLabel}}"
+            bind:tap="onTapOfferAction"
+          >
+            {{item.actionLabel}}
+          </t-button>
+        </view>
+      </view>
+    </view>
+
+    <view class="bottom-bar">
+      <t-button
+        class="action-btn"
+        variant="{{detail.isFavorited ? 'base' : 'outline'}}"
+        theme="primary"
+        bind:tap="onToggleFavorite"
+      >
+        {{detail.isFavorited ? '已收藏' : '收藏商品'}}
+      </t-button>
+      <t-button class="action-btn" theme="primary" bind:tap="onSetAlert">降价提醒</t-button>
+    </view>
+  </block>
+</view>
