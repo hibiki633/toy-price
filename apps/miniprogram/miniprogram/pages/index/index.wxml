@@ -35,8 +35,11 @@
         <view class="price-block">
           <view class="price-row">
             <view class="price-main">
-              <text class="price-symbol">¥</text>
-              <text class="price-value">{{item.lowestPriceText}}</text>
+              <block wx:if="{{item.offerCount > 0}}">
+                <text class="price-symbol">¥</text>
+                <text class="price-value">{{item.lowestPriceText}}</text>
+              </block>
+              <text wx:else class="no-price">暂无在售报价</text>
             </view>
             <t-tag
               wx:if="{{item.premiumText}}"

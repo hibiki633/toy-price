@@ -63,6 +63,7 @@ function compareTieBreaker(a: SearchSortCandidate, b: SearchSortCandidate): numb
 
 /**
  * 对全量搜索候选商品执行确定性全局排序：
+ * - RELEVANCE：有在售报价者优先，无报价统一沉底；同类内部按 updatedAt 降序、id 字典序升序
  * - PRICE_ASC / PRICE_DESC：有在售最低价者按价格升/降序，无报价统一沉底
  * - DISCOUNT_DESC：按溢价率升序（折扣越大/溢价越低越靠前），无报价或无官方价统一沉底
  * - 主键相等时按 updatedAt 降序、id 字典序升序稳定打破平局
@@ -95,9 +96,17 @@ export function sortSearchCandidates<T extends SearchSortCandidate>(
   }
 
   return [...candidates].sort((a, b) => {
+    const aHas = a.lowestCnyPriceCents !== undefined;
+    const bHas = b.lowestCnyPriceCents !== undefined;
+
+    if (sort === SortOrder.RELEVANCE) {
+      if (aHas !== bHas) {
+        return aHas ? -1 : 1;
+      }
+      return compareTieBreaker(a, b);
+    }
+
     if (sort === SortOrder.PRICE_ASC || sort === SortOrder.PRICE_DESC) {
-      const aHas = a.lowestCnyPriceCents !== undefined;
-      const bHas = b.lowestCnyPriceCents !== undefined;
       if (aHas && bHas) {
         const diff =
           sort === SortOrder.PRICE_ASC
@@ -182,77 +191,54 @@ export class ProductsService {
       };
     }
 
-    let total: number;
-    let items: ProductSummaryDto[];
+    const candidates = await this.prisma.toyProduct.findMany({
+      where,
+      select: {
+        id: true,
+        officialPriceCents: true,
+        updatedAt: true,
+        listings: {
+          where: inStockListingWhere,
+          orderBy: { cnyPriceCents: 'asc' },
+          take: 1,
+          select: { cnyPriceCents: true },
+        },
+      },
+    });
 
-    if (sort === SortOrder.RELEVANCE) {
-      const [count, records] = await Promise.all([
-        this.prisma.toyProduct.count({ where }),
-        this.prisma.toyProduct.findMany({
-          where,
-          include: {
-            brand: true,
-            listings: {
-              where: inStockListingWhere,
-              orderBy: { cnyPriceCents: 'asc' },
-            },
-          },
-          orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-          skip: (page - 1) * pageSize,
-          take: pageSize,
-        }),
-      ]);
-      total = count;
-      items = records.map((record) => this.toProductSummary(record));
-    } else {
-      const candidates = await this.prisma.toyProduct.findMany({
-        where,
-        select: {
-          id: true,
-          officialPriceCents: true,
-          updatedAt: true,
+    const total = candidates.length;
+    const sorted = sortSearchCandidates(
+      candidates.map((candidate) => ({
+        id: candidate.id,
+        officialPriceCents: candidate.officialPriceCents,
+        updatedAt: candidate.updatedAt,
+        lowestCnyPriceCents: candidate.listings[0]?.cnyPriceCents,
+      })),
+      sort,
+    );
+
+    const offset = (page - 1) * pageSize;
+    const pageIds = sorted.slice(offset, offset + pageSize).map((item) => item.id);
+
+    let items: ProductSummaryDto[];
+    if (pageIds.length > 0) {
+      const records = await this.prisma.toyProduct.findMany({
+        where: { id: { in: pageIds } },
+        include: {
+          brand: true,
           listings: {
             where: inStockListingWhere,
             orderBy: { cnyPriceCents: 'asc' },
-            take: 1,
-            select: { cnyPriceCents: true },
           },
         },
       });
-
-      total = candidates.length;
-      const sorted = sortSearchCandidates(
-        candidates.map((candidate) => ({
-          id: candidate.id,
-          officialPriceCents: candidate.officialPriceCents,
-          updatedAt: candidate.updatedAt,
-          lowestCnyPriceCents: candidate.listings[0]?.cnyPriceCents,
-        })),
-        sort,
-      );
-
-      const offset = (page - 1) * pageSize;
-      const pageIds = sorted.slice(offset, offset + pageSize).map((item) => item.id);
-
-      if (pageIds.length > 0) {
-        const records = await this.prisma.toyProduct.findMany({
-          where: { id: { in: pageIds } },
-          include: {
-            brand: true,
-            listings: {
-              where: inStockListingWhere,
-              orderBy: { cnyPriceCents: 'asc' },
-            },
-          },
-        });
-        const recordById = new Map(records.map((record) => [record.id, record]));
-        items = pageIds
-          .map((id) => recordById.get(id))
-          .filter((record): record is ProductSummaryRecord => record !== undefined)
-          .map((record) => this.toProductSummary(record));
-      } else {
-        items = [];
-      }
+      const recordById = new Map(records.map((record) => [record.id, record]));
+      items = pageIds
+        .map((id) => recordById.get(id))
+        .filter((record): record is ProductSummaryRecord => record !== undefined)
+        .map((record) => this.toProductSummary(record));
+    } else {
+      items = [];
     }
 
     const response: PaginatedResponse<ProductSummaryDto> = {

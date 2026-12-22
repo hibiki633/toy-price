@@ -67,7 +67,8 @@
         <view class="name">{{item.name}}</view>
         <view class="muted-text">{{item.brandName}} · {{item.offerCount}} 个平台报价</view>
         <view class="row-between">
-          <text class="price-text">¥{{item.lowestPriceText}}</text>
+          <text wx:if="{{item.offerCount > 0}}" class="price-text">¥{{item.lowestPriceText}}</text>
+          <text wx:else class="no-price">暂无在售报价</text>
           <t-tag
             wx:if="{{item.premiumText}}"
             size="small"

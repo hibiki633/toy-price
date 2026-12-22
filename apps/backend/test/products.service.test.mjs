@@ -225,6 +225,86 @@ describe('ProductsService.search', () => {
     );
   });
 
+  it('prioritizes products with in-stock offers over newer empty-offer products in RELEVANCE sort across pages', async () => {
+    const t1 = new Date('2026-12-20T00:00:00.000Z');
+    const t2 = new Date('2026-12-21T00:00:00.000Z');
+    const t3 = new Date('2026-12-22T00:00:00.000Z');
+    const t4 = new Date('2026-12-23T00:00:00.000Z');
+
+    // 无报价商品更新时间最新，但在 RELEVANCE 排序下仍须排在所有有在售报价商品之后
+    const candidates = [
+      { id: 'empty-newest', officialPriceCents: 20000, updatedAt: t4, lowestCnyPriceCents: undefined },
+      { id: 'empty-newer', officialPriceCents: 20000, updatedAt: t3, lowestCnyPriceCents: undefined },
+      { id: 'priced-older', officialPriceCents: 20000, updatedAt: t1, lowestCnyPriceCents: 18000 },
+      { id: 'priced-b', officialPriceCents: 20000, updatedAt: t2, lowestCnyPriceCents: 25000 },
+      { id: 'priced-a', officialPriceCents: 20000, updatedAt: t2, lowestCnyPriceCents: 15000 },
+    ];
+
+    assert.deepEqual(
+      sortSearchCandidates(candidates, SortOrder.RELEVANCE).map((c) => c.id),
+      ['priced-a', 'priced-b', 'priced-older', 'empty-newest', 'empty-newer'],
+    );
+
+    const records = [
+      // 无任何报价，updatedAt 最新
+      makeProductRecord({
+        id: 'empty-newest',
+        updatedAt: t4,
+        listings: [],
+      }),
+      // 仅有缺货报价（inStock: false），updatedAt 次新，同样视为无在售报价
+      makeProductRecord({
+        id: 'out-of-stock-newer',
+        updatedAt: t3,
+        listings: [{ platform: 'TAOBAO', inStock: false, cnyPriceCents: 12000 }],
+      }),
+      // 有在售报价，updatedAt 较旧
+      makeProductRecord({
+        id: 'priced-older',
+        updatedAt: t1,
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 18000 }],
+      }),
+      // 有在售报价，updatedAt 较新
+      makeProductRecord({
+        id: 'priced-newer',
+        updatedAt: t2,
+        listings: [{ platform: 'PINDUODUO', inStock: true, cnyPriceCents: 22000 }],
+      }),
+    ];
+
+    const prisma = createTwoStagePrismaMock(records);
+    const service = new ProductsService(prisma, createMemoryRedis());
+
+    const page1 = await service.search({ page: 1, pageSize: 2 });
+    const page2 = await service.search({ page: 2, pageSize: 2 });
+
+    assert.equal(page1.total, 4);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page2.total, 4);
+    assert.equal(page2.hasMore, false);
+
+    assert.deepEqual(
+      page1.items.map((item) => item.id),
+      ['priced-newer', 'priced-older'],
+    );
+    assert.deepEqual(
+      page2.items.map((item) => item.id),
+      ['empty-newest', 'out-of-stock-newer'],
+    );
+    assert.equal(page2.items[0].offerCount, 0);
+    assert.equal(page2.items[1].offerCount, 0);
+
+    // RELEVANCE 统一走轻量两阶段查询，每页仅回表当前页 ID
+    assert.equal(prisma.countCalls.length, 0);
+    assert.equal(prisma.findManyCalls.length, 4);
+    assert.deepEqual(prisma.findManyCalls[1].where, {
+      id: { in: ['priced-newer', 'priced-older'] },
+    });
+    assert.deepEqual(prisma.findManyCalls[3].where, {
+      id: { in: ['empty-newest', 'out-of-stock-newer'] },
+    });
+  });
+
   it('applies consistent inStock + platform filter to both sorting and returned listings', async () => {
     const records = [
       makeProductRecord({
@@ -283,7 +363,7 @@ describe('ProductsService.search', () => {
       platform: 'PINDUODUO',
     });
 
-    // 2. RELEVANCE 直接分页路径
+    // 2. RELEVANCE 同样走两阶段查询路径
     const prismaRel = createTwoStagePrismaMock(records);
     const serviceRel = new ProductsService(prismaRel, createMemoryRedis());
     const relRes = await serviceRel.search({
@@ -295,11 +375,18 @@ describe('ProductsService.search', () => {
 
     assert.equal(relRes.items[0].lowestCnyPriceCents, 18000);
     assert.equal(relRes.items[0].offerCount, 1);
-    assert.deepEqual(prismaRel.findManyCalls[0].include.listings.where, {
+    assert.deepEqual(prismaRel.findManyCalls[0].where.listings.some, {
       inStock: true,
       platform: 'PINDUODUO',
     });
-    assert.deepEqual(prismaRel.findManyCalls[0].orderBy, [{ updatedAt: 'desc' }, { id: 'asc' }]);
+    assert.deepEqual(prismaRel.findManyCalls[0].select.listings.where, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
+    assert.deepEqual(prismaRel.findManyCalls[1].include.listings.where, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
   });
 
   it('short-circuits with empty pagination without querying DB when minPriceCents > maxPriceCents', async () => {
@@ -404,9 +491,9 @@ describe('ProductsService.search', () => {
     assert.equal(redis.getCalls[0], redis.getCalls[1]);
     assert.equal(redis.setCalls.length, 1);
     assert.equal(redis.setCalls[0].ttlSeconds, 300);
-    // 第二次命中缓存，不重复查库
-    assert.equal(prisma.countCalls.length, 1);
-    assert.equal(prisma.findManyCalls.length, 1);
+    // 第二次命中缓存，不重复查库（首次两阶段查询共调用 2 次 findMany，无 count 调用）
+    assert.equal(prisma.countCalls.length, 0);
+    assert.equal(prisma.findManyCalls.length, 2);
   });
 
   it('skips second-stage hydration query when requested page is beyond total results', async () => {
