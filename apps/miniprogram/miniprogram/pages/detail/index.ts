@@ -35,6 +35,20 @@ function requestPriceAlertSubscribe(templateId: string): Promise<SubscribeStatus
   });
 }
 
+const CHART_FONT = '10px sans-serif';
+const MAX_CHART_RETRY = 2;
+
+function getDevicePixelRatio(): number {
+  try {
+    if (typeof wx.getWindowInfo === 'function') {
+      return wx.getWindowInfo().pixelRatio || 2;
+    }
+    return wx.getSystemInfoSync().pixelRatio || 2;
+  } catch {
+    return 2;
+  }
+}
+
 interface OfferView extends PlatformOfferDto {
   platformLabel: string;
   conditionLabel: string;
@@ -54,12 +68,16 @@ interface DetailView extends ProductDetailDto {
 
 Page({
   alertSubmitLock: false,
+  chartRenderToken: 0,
+  chartRetryTimer: null as ReturnType<typeof setTimeout> | null,
+  isUnloaded: false,
 
   data: {
     productId: '',
     loading: true,
     errorMessage: '',
     detail: null as DetailView | null,
+    chartImageUrl: '',
     alertDialogVisible: false,
     alertTargetPrice: '',
     alertSubmitting: false,
@@ -77,10 +95,27 @@ Page({
     void this.loadDetail(id);
   },
 
+  onUnload() {
+    this.isUnloaded = true;
+    this.chartRenderToken += 1;
+    this.clearChartRetryTimer();
+  },
+
+  clearChartRetryTimer() {
+    if (this.chartRetryTimer !== null) {
+      clearTimeout(this.chartRetryTimer);
+      this.chartRetryTimer = null;
+    }
+  },
+
   async loadDetail(id: string) {
-    this.setData({ loading: true, errorMessage: '' });
+    this.clearChartRetryTimer();
+    const renderToken = ++this.chartRenderToken;
+    this.setData({ loading: true, errorMessage: '', chartImageUrl: '' });
     try {
       const data = await request<ProductDetailDto>({ url: `/products/${id}` });
+      if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+
       const offerViews: OfferView[] = data.offers.map((offer) => ({
         ...offer,
         platformLabel: PLATFORM_LABELS[offer.platform],
@@ -100,23 +135,40 @@ Page({
         offerViews,
       };
 
-      this.setData({ detail }, () => {
-        this.drawPriceChart(data.priceHistory);
+      this.setData({ detail, loading: false, chartImageUrl: '' }, () => {
+        if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+        this.drawPriceChart(data.priceHistory ?? [], renderToken);
       });
     } catch (err) {
-      this.setData({ errorMessage: err instanceof Error ? err.message : '加载失败' });
-    } finally {
-      this.setData({ loading: false });
+      if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+      this.setData({
+        loading: false,
+        errorMessage: err instanceof Error ? err.message : '加载失败',
+      });
     }
   },
 
-  redrawPriceChart() {
-    if (this.data.alertDialogVisible || !this.data.detail) return;
-    this.drawPriceChart(this.data.detail.priceHistory);
+  scheduleChartRetry(history: PricePointDto[], renderToken: number, retryCount: number) {
+    if (this.isUnloaded || renderToken !== this.chartRenderToken || retryCount >= MAX_CHART_RETRY) {
+      return;
+    }
+    this.clearChartRetryTimer();
+    this.chartRetryTimer = setTimeout(() => {
+      this.chartRetryTimer = null;
+      if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+      this.drawPriceChart(history, renderToken, retryCount + 1);
+    }, 60);
   },
 
-  drawPriceChart(history: PricePointDto[], retryCount = 0) {
-    if (this.data.alertDialogVisible || !history || history.length === 0) return;
+  drawPriceChart(history: PricePointDto[], renderToken: number, retryCount = 0) {
+    this.clearChartRetryTimer();
+    if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+    if (!history || history.length === 0) {
+      if (this.data.chartImageUrl) {
+        this.setData({ chartImageUrl: '' });
+      }
+      return;
+    }
 
     // 按日期聚合每日全平台最低价
     const dailyMap = new Map<string, number>();
@@ -127,14 +179,19 @@ Page({
       }
     }
     const entries = Array.from(dailyMap.entries()).sort(([a], [b]) => a.localeCompare(b));
-    if (entries.length < 2) return;
+    if (entries.length < 2) {
+      if (this.data.chartImageUrl) {
+        this.setData({ chartImageUrl: '' });
+      }
+      return;
+    }
 
     const query = wx.createSelectorQuery();
     query
       .select('#priceChart')
       .fields({ node: true, size: true })
       .exec((res) => {
-        if (this.data.alertDialogVisible) return;
+        if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
 
         const info = res[0] as {
           node: WechatMiniprogram.Canvas;
@@ -142,13 +199,7 @@ Page({
           height: number;
         } | null;
         if (!info?.node || info.width <= 0 || info.height <= 0) {
-          if (retryCount < 2) {
-            wx.nextTick(() => {
-              if (!this.data.alertDialogVisible) {
-                this.drawPriceChart(history, retryCount + 1);
-              }
-            });
-          }
+          this.scheduleChartRetry(history, renderToken, retryCount);
           return;
         }
 
@@ -157,6 +208,7 @@ Page({
           setTransform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
           scale(x: number, y: number): void;
           clearRect(x: number, y: number, w: number, h: number): void;
+          fillRect(x: number, y: number, w: number, h: number): void;
           beginPath(): void;
           moveTo(x: number, y: number): void;
           lineTo(x: number, y: number): void;
@@ -169,16 +221,26 @@ Page({
           font: string;
           textAlign: 'left' | 'right' | 'center' | 'start' | 'end';
         };
-        const dpr = wx.getWindowInfo().pixelRatio || 2;
-        canvas.width = info.width * dpr;
-        canvas.height = info.height * dpr;
-        ctx.setTransform?.(1, 0, 0, 1, 0, 0);
-        ctx.scale(dpr, dpr);
-        ctx.clearRect(0, 0, info.width, info.height);
+        const cssWidth = Math.max(1, Math.round(info.width));
+        const cssHeight = Math.max(1, Math.round(info.height));
+        const dpr = getDevicePixelRatio();
+        canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+        canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+        const scaleX = canvas.width / cssWidth;
+        const scaleY = canvas.height / cssHeight;
+        if (typeof ctx.setTransform === 'function') {
+          ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        } else {
+          ctx.scale(scaleX, scaleY);
+        }
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, cssWidth, cssHeight);
 
         const values = entries.map(([, v]) => v);
-        const minV = Math.min(...values);
-        const maxV = Math.max(...values);
+        const minV = values.reduce((acc, v) => (v < acc ? v : acc), values[0]);
+        const maxV = values.reduce((acc, v) => (v > acc ? v : acc), values[0]);
+        const isFlat = maxV === minV;
         const span = Math.max(100, maxV - minV);
 
         const maxLabel = `¥${formatYuan(maxV)}`;
@@ -186,12 +248,12 @@ Page({
         const labelGap = 6;
         const minLeftMargin = 6;
 
-        ctx.font = '10px sans-serif';
+        ctx.font = CHART_FONT;
         const measuredMaxWidth =
           typeof ctx.measureText === 'function'
             ? Math.max(ctx.measureText(maxLabel).width, ctx.measureText(minLabel).width)
             : 0;
-        const maxPadLeft = Math.max(56, Math.floor(info.width * 0.35));
+        const maxPadLeft = Math.max(56, Math.floor(cssWidth * 0.35));
         const padLeft = Math.min(
           maxPadLeft,
           Math.max(56, Math.ceil(measuredMaxWidth) + labelGap + minLeftMargin),
@@ -199,8 +261,8 @@ Page({
         const padRight = 16;
         const padTop = 18;
         const padBottom = 26;
-        const w = Math.max(1, info.width - padLeft - padRight);
-        const h = Math.max(1, info.height - padTop - padBottom);
+        const w = Math.max(1, cssWidth - padLeft - padRight);
+        const h = Math.max(1, cssHeight - padTop - padBottom);
 
         ctx.strokeStyle = '#e2e8f0';
         ctx.lineWidth = 1;
@@ -212,7 +274,7 @@ Page({
 
         // Y 轴高低价刻度（右对齐贴在轴线左侧，避免左侧文字被裁剪）
         ctx.fillStyle = '#64748b';
-        ctx.font = '10px sans-serif';
+        ctx.font = CHART_FONT;
         ctx.textAlign = 'right';
         ctx.fillText(maxLabel, padLeft - labelGap, padTop + 4);
         ctx.fillText(minLabel, padLeft - labelGap, padTop + h);
@@ -224,7 +286,7 @@ Page({
         ctx.beginPath();
         entries.forEach(([, val], index) => {
           const x = padLeft + (w * index) / (entries.length - 1);
-          const y = padTop + h - ((val - minV) / span) * h;
+          const y = isFlat ? padTop + h / 2 : padTop + h - ((val - minV) / span) * h;
           if (index === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         });
@@ -238,6 +300,34 @@ Page({
         ctx.textAlign = 'right';
         ctx.fillText(lastLabel, padLeft + w, dateLabelY);
         ctx.textAlign = 'left';
+
+        if (typeof wx.canvasToTempFilePath !== 'function') return;
+
+        // 延迟一拍等待离屏 Canvas 2D 刷新完成后再导出，避免 iOS 偶发空图
+        wx.nextTick(() => {
+          if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+          wx.canvasToTempFilePath({
+            canvas,
+            x: 0,
+            y: 0,
+            width: cssWidth,
+            height: cssHeight,
+            destWidth: canvas.width,
+            destHeight: canvas.height,
+            fileType: 'png',
+            success: (exportRes) => {
+              if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+              if (exportRes.tempFilePath) {
+                this.setData({ chartImageUrl: exportRes.tempFilePath });
+              } else {
+                this.scheduleChartRetry(history, renderToken, retryCount);
+              }
+            },
+            fail: () => {
+              this.scheduleChartRetry(history, renderToken, retryCount);
+            },
+          });
+        });
       });
   },
 
@@ -293,15 +383,10 @@ Page({
 
   onCloseAlertDialog() {
     if (!this.data.alertDialogVisible || this.alertSubmitLock || this.data.alertSubmitting) return;
-    this.setData(
-      {
-        alertDialogVisible: false,
-        alertTargetPrice: '',
-      },
-      () => {
-        this.redrawPriceChart();
-      },
-    );
+    this.setData({
+      alertDialogVisible: false,
+      alertTargetPrice: '',
+    });
   },
 
   onConfirmAlertDialog() {
@@ -339,15 +424,10 @@ Page({
         }).then(() => subscribeStatus),
       )
       .then((subscribeStatus) => {
-        this.setData(
-          {
-            alertDialogVisible: false,
-            alertTargetPrice: '',
-          },
-          () => {
-            this.redrawPriceChart();
-          },
-        );
+        this.setData({
+          alertDialogVisible: false,
+          alertTargetPrice: '',
+        });
         if (subscribeStatus === 'rejected') {
           wx.showToast({ title: '已保存提醒，未开启微信通知', icon: 'none' });
         } else {

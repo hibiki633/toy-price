@@ -31,8 +31,8 @@
 
     <view class="card">
       <view class="section-title">近期最低价走势</view>
-      <canvas wx:if="{{!alertDialogVisible}}" type="2d" id="priceChart" class="price-chart"></canvas>
-      <view wx:else class="price-chart"></view>
+      <image wx:if="{{chartImageUrl}}" class="price-chart" src="{{chartImageUrl}}" mode="aspectFit" />
+      <view wx:else class="price-chart chart-empty">暂无走势数据</view>
     </view>
 
     <view class="card">
@@ -103,4 +103,6 @@
       </view>
     </t-dialog>
   </block>
+
+  <canvas wx:if="{{detail}}" type="2d" id="priceChart" class="offscreen-canvas"></canvas>
 </view>
