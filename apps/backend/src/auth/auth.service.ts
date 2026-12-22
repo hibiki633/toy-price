@@ -8,6 +8,9 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 
+const DEFAULT_WECHAT_API_URL = 'https://api.weixin.qq.com';
+const DEFAULT_WECHAT_TIMEOUT_MS = 5000;
+
 export interface AuthTokenPayload {
   sub: string;
   openId: string;
@@ -83,13 +86,23 @@ export class AuthService {
     const nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
 
     if (appId && appSecret) {
-      const url = new URL('https://api.weixin.qq.com/sns/jscode2session');
+      const apiUrl = (
+        this.configService.get<string>('WECHAT_API_URL', DEFAULT_WECHAT_API_URL).trim() ||
+        DEFAULT_WECHAT_API_URL
+      ).replace(/\/+$/, '');
+      const rawTimeout = Number(
+        this.configService.get<string | number>('WECHAT_TIMEOUT_MS', DEFAULT_WECHAT_TIMEOUT_MS),
+      );
+      const timeoutMs =
+        Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WECHAT_TIMEOUT_MS;
+
+      const url = new URL(`${apiUrl}/sns/jscode2session`);
       url.searchParams.set('appid', appId);
       url.searchParams.set('secret', appSecret);
       url.searchParams.set('js_code', code);
       url.searchParams.set('grant_type', 'authorization_code');
 
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) {
         throw new UnauthorizedException('Failed to reach WeChat auth service');
       }

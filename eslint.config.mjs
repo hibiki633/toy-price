@@ -33,9 +33,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ['tests/**/*.mjs', 'apps/backend/test/**/*.mjs'],
+    files: ['tests/**/*.mjs', 'apps/backend/test/**/*.mjs', 'scripts/**/*.mjs'],
     languageOptions: {
       globals: {
+        AbortSignal: 'readonly',
+        console: 'readonly',
         fetch: 'readonly',
         process: 'readonly',
         setTimeout: 'readonly',

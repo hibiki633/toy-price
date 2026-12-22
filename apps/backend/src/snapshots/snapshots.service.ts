@@ -1,0 +1,412 @@
+import { randomUUID } from 'node:crypto';
+import {
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { CurrencyCode, PlatformCode } from '@toy-price/api-types';
+import { convertToCnyCents } from '@toy-price/shared';
+import { AdaptersService } from '../adapters/adapters.service';
+import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
+import { normalizeSnapshotDate } from '../common/snapshot-date.util';
+import { OfferClassifyService } from '../matching/offer-classify.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
+
+export { normalizeSnapshotDate };
+
+const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_DISCOVER_LIMIT_PER_PLATFORM = 5;
+const MAX_DISCOVER_LIMIT_PER_PLATFORM = 50;
+const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
+const SNAPSHOT_LOCK_TTL_SECONDS = 300;
+const SEARCH_CACHE_PREFIX = 'products:search:';
+
+export interface SnapshotRunSummary {
+  startedAt: string;
+  finishedAt: string;
+  snapshotDate: string;
+  listingsChecked: number;
+  listingsUpdated: number;
+  snapshotsUpserted: number;
+  discoveredMatched?: number;
+  discoveredPersisted?: number;
+  errors: number;
+  skipped: boolean;
+  reason?: string;
+  alerts?: AlertEvaluationSummary;
+}
+
+export interface SnapshotsStatusDto {
+  enabled: boolean;
+  discoverEnabled: boolean;
+  intervalMs: number;
+  isRunning: boolean;
+  adapters: Array<{ platform: PlatformCode; configured: boolean }>;
+  lastRun: SnapshotRunSummary | null;
+}
+
+/**
+ * 价格同步与每日价格快照服务
+ * - 刷新已配置平台（淘宝 / 拼多多）的现有 PlatformListing 报价
+ * - 汇总每个商品各平台当前有货最低价，幂等写入 PriceSnapshot
+ * - 通过 SNAPSHOT_SYNC_ENABLED 与 SNAPSHOT_SYNC_INTERVAL_MS 控制定时调度
+ */
+@Injectable()
+export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(SnapshotsService.name);
+  private timer: NodeJS.Timeout | null = null;
+  private isRunning = false;
+  private lastRun: SnapshotRunSummary | null = null;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+    private readonly redisService: RedisService,
+    private readonly adaptersService: AdaptersService,
+    @Optional() private readonly priceAlertsService?: PriceAlertsService,
+    @Optional() private readonly offerClassifyService?: OfferClassifyService,
+  ) {}
+
+  get isEnabled(): boolean {
+    const raw = this.configService.get<string>('SNAPSHOT_SYNC_ENABLED', 'false');
+    return String(raw).toLowerCase() === 'true';
+  }
+
+  get isDiscoverEnabled(): boolean {
+    const raw = this.configService.get<string>('SNAPSHOT_DISCOVER_ENABLED', 'false');
+    return String(raw).toLowerCase() === 'true';
+  }
+
+  get discoverLimitPerPlatform(): number {
+    const rawValue = this.configService.get<string | number>(
+      'SNAPSHOT_DISCOVER_LIMIT_PER_PLATFORM',
+      DEFAULT_DISCOVER_LIMIT_PER_PLATFORM,
+    );
+    if (
+      rawValue === undefined ||
+      rawValue === null ||
+      (typeof rawValue === 'string' && rawValue.trim() === '')
+    ) {
+      return DEFAULT_DISCOVER_LIMIT_PER_PLATFORM;
+    }
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) {
+      return DEFAULT_DISCOVER_LIMIT_PER_PLATFORM;
+    }
+    return Math.min(MAX_DISCOVER_LIMIT_PER_PLATFORM, Math.max(1, Math.trunc(parsed)));
+  }
+
+  get intervalMs(): number {
+    const raw = Number(
+      this.configService.get<string | number>(
+        'SNAPSHOT_SYNC_INTERVAL_MS',
+        DEFAULT_SYNC_INTERVAL_MS,
+      ),
+    );
+    return Number.isFinite(raw) && raw >= 60_000 ? raw : DEFAULT_SYNC_INTERVAL_MS;
+  }
+
+  onModuleInit(): void {
+    if (!this.isEnabled) {
+      this.logger.log('定时价格快照任务未启用（SNAPSHOT_SYNC_ENABLED != true）');
+      return;
+    }
+
+    this.logger.log(`定时价格快照任务已启动，间隔 ${this.intervalMs}ms`);
+    this.timer = setInterval(() => {
+      void this.runScheduledSync().catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`定时价格快照任务异常: ${message}`);
+      });
+    }, this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  getStatus(): SnapshotsStatusDto {
+    return {
+      enabled: this.isEnabled,
+      discoverEnabled: this.isDiscoverEnabled,
+      intervalMs: this.intervalMs,
+      isRunning: this.isRunning,
+      adapters: this.adaptersService.getStatus(),
+      lastRun: this.lastRun,
+    };
+  }
+
+  /**
+   * 同步单个商品下已配置平台的最新报价
+   */
+  async syncProductListings(productId: string): Promise<{
+    checked: number;
+    updated: number;
+    errors: number;
+  }> {
+    const listings = await this.prisma.platformListing.findMany({
+      where: { productId },
+    });
+
+    let checked = 0;
+    let updated = 0;
+    let errors = 0;
+
+    for (const listing of listings) {
+      const platform = listing.platform as PlatformCode;
+      const adapter = this.adaptersService.getAdapter(platform);
+      if (!adapter || !adapter.isConfigured) {
+        continue;
+      }
+
+      checked += 1;
+      try {
+        const offer = await this.adaptersService.fetchByExternalId(
+          platform,
+          listing.externalItemId,
+        );
+        if (!offer) {
+          continue;
+        }
+
+        const cnyPriceCents = convertToCnyCents(
+          offer.originalPriceAmount,
+          offer.currency as CurrencyCode,
+        );
+
+        await this.prisma.platformListing.update({
+          where: { id: listing.id },
+          data: {
+            title: offer.title,
+            ...(offer.shopName ? { shopName: offer.shopName } : {}),
+            currency: offer.currency,
+            originalPriceAmount: offer.originalPriceAmount,
+            cnyPriceCents,
+            inStock: offer.inStock,
+            jumpType: offer.jumpType,
+            jumpPayload: offer.jumpPayload,
+            lastSyncedAt: new Date(),
+          },
+        });
+        updated += 1;
+      } catch (error) {
+        errors += 1;
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn(
+          `刷新报价失败 productId=${productId} platform=${platform} externalItemId=${listing.externalItemId}: ${message}`,
+        );
+      }
+    }
+
+    return { checked, updated, errors };
+  }
+
+  /**
+   * 汇总所有商品各平台当前有货最低价，幂等写入当日 PriceSnapshot
+   */
+  async captureDailySnapshots(date: Date = new Date()): Promise<number> {
+    const { dateObj } = normalizeSnapshotDate(date);
+    const listings = await this.prisma.platformListing.findMany({
+      where: { inStock: true },
+      select: {
+        productId: true,
+        platform: true,
+        cnyPriceCents: true,
+      },
+    });
+
+    const lowestMap = new Map<
+      string,
+      { productId: string; platform: PlatformCode; cnyPriceCents: number }
+    >();
+
+    for (const listing of listings) {
+      const key = `${listing.productId}::${listing.platform}`;
+      const existing = lowestMap.get(key);
+      if (!existing || listing.cnyPriceCents < existing.cnyPriceCents) {
+        lowestMap.set(key, {
+          productId: listing.productId,
+          platform: listing.platform as PlatformCode,
+          cnyPriceCents: listing.cnyPriceCents,
+        });
+      }
+    }
+
+    let upserted = 0;
+    for (const entry of lowestMap.values()) {
+      const existingSnap = await this.prisma.priceSnapshot.findUnique({
+        where: {
+          productId_platform_snapshotDate: {
+            productId: entry.productId,
+            platform: entry.platform,
+            snapshotDate: dateObj,
+          },
+        },
+        select: { cnyPriceCents: true },
+      });
+      if (existingSnap && existingSnap.cnyPriceCents <= entry.cnyPriceCents) {
+        continue;
+      }
+
+      await this.prisma.priceSnapshot.upsert({
+        where: {
+          productId_platform_snapshotDate: {
+            productId: entry.productId,
+            platform: entry.platform,
+            snapshotDate: dateObj,
+          },
+        },
+        update: {
+          cnyPriceCents: entry.cnyPriceCents,
+        },
+        create: {
+          productId: entry.productId,
+          platform: entry.platform,
+          cnyPriceCents: entry.cnyPriceCents,
+          snapshotDate: dateObj,
+        },
+      });
+      upserted += 1;
+    }
+
+    return upserted;
+  }
+
+  /**
+   * 执行一次完整的价格同步 + 每日快照写入（带进程内锁与 Redis 分布式锁防重入）
+   */
+  async runScheduledSync(date: Date = new Date()): Promise<SnapshotRunSummary> {
+    const startedAt = new Date().toISOString();
+    const { dateStr } = normalizeSnapshotDate(date);
+
+    if (this.isRunning) {
+      return {
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        snapshotDate: dateStr,
+        listingsChecked: 0,
+        listingsUpdated: 0,
+        snapshotsUpserted: 0,
+        errors: 0,
+        skipped: true,
+        reason: '任务正在执行中',
+      };
+    }
+
+    const lockToken = randomUUID();
+    const acquired = await this.redisService.acquireLock(
+      SNAPSHOT_LOCK_KEY,
+      lockToken,
+      SNAPSHOT_LOCK_TTL_SECONDS,
+    );
+    if (!acquired) {
+      return {
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        snapshotDate: dateStr,
+        listingsChecked: 0,
+        listingsUpdated: 0,
+        snapshotsUpserted: 0,
+        errors: 0,
+        skipped: true,
+        reason: '未获取到分布式锁，其他实例正在执行',
+      };
+    }
+
+    this.isRunning = true;
+    let listingsChecked = 0;
+    let listingsUpdated = 0;
+    let discoveredMatched = 0;
+    let discoveredPersisted = 0;
+    let discoverRan = false;
+    let snapshotsUpserted: number;
+    let errors = 0;
+    let alerts: AlertEvaluationSummary | undefined;
+
+    try {
+      if (this.adaptersService.hasConfiguredAdapter()) {
+        const products = await this.prisma.toyProduct.findMany({
+          select: { id: true, name: true, modelCode: true },
+        });
+
+        if (this.isDiscoverEnabled && this.offerClassifyService) {
+          discoverRan = true;
+          const limitPerPlatform = this.discoverLimitPerPlatform;
+          const seenKeywords = new Set<string>();
+          for (const product of products) {
+            const keyword = product.modelCode?.trim() || product.name?.trim();
+            if (!keyword || seenKeywords.has(keyword)) {
+              continue;
+            }
+            seenKeywords.add(keyword);
+            try {
+              const report = await this.offerClassifyService.discoverAndClassify(
+                keyword,
+                limitPerPlatform,
+                {
+                  dryRun: false,
+                  writeSnapshots: false,
+                  now: date,
+                },
+              );
+              discoveredMatched += report.matched.length;
+              discoveredPersisted += report.persistedCount;
+            } catch (error) {
+              errors += 1;
+              const message = error instanceof Error ? error.message : String(error);
+              this.logger.warn(
+                `自动发现报价失败 productId=${product.id} keyword=${keyword}: ${message}`,
+              );
+            }
+          }
+        }
+
+        for (const product of products) {
+          const result = await this.syncProductListings(product.id);
+          listingsChecked += result.checked;
+          listingsUpdated += result.updated;
+          errors += result.errors;
+        }
+      }
+
+      snapshotsUpserted = await this.captureDailySnapshots(date);
+
+      if (listingsUpdated > 0 || snapshotsUpserted > 0 || discoveredPersisted > 0) {
+        await this.redisService.delByPrefix(SEARCH_CACHE_PREFIX);
+      }
+
+      if (this.priceAlertsService) {
+        alerts = await this.priceAlertsService.evaluateAndNotify(lockToken, date);
+      }
+    } finally {
+      this.isRunning = false;
+      await this.redisService.releaseLock(SNAPSHOT_LOCK_KEY, lockToken);
+    }
+
+    const summary: SnapshotRunSummary = {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      snapshotDate: dateStr,
+      listingsChecked,
+      listingsUpdated,
+      snapshotsUpserted,
+      ...(discoverRan ? { discoveredMatched, discoveredPersisted } : {}),
+      errors,
+      skipped: false,
+      ...(alerts ? { alerts } : {}),
+    };
+    this.lastRun = summary;
+    this.logger.log(
+      `价格快照任务完成 date=${dateStr} checked=${listingsChecked} updated=${listingsUpdated} snapshots=${snapshotsUpserted}${discoverRan ? ` discoveredMatched=${discoveredMatched} discoveredPersisted=${discoveredPersisted}` : ''} errors=${errors}`,
+    );
+    return summary;
+  }
+}

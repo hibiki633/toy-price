@@ -59,6 +59,51 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** 按前缀批量删除缓存（使用 SCAN 避免阻塞 Redis） */
+  async delByPrefix(prefix: string): Promise<number> {
+    try {
+      let cursor = '0';
+      let deleted = 0;
+      do {
+        const [nextCursor, keys] = await this.client.scan(
+          cursor,
+          'MATCH',
+          `${prefix}*`,
+          'COUNT',
+          100,
+        );
+        cursor = nextCursor;
+        if (keys.length > 0) {
+          deleted += await this.client.del(...keys);
+        }
+      } while (cursor !== '0');
+      return deleted;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** 获取短期分布式锁；Redis 不可用时返回 true 以允许单机进程内锁兜底 */
+  async acquireLock(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    try {
+      const result = await this.client.set(key, token, 'EX', ttlSeconds, 'NX');
+      return result === 'OK';
+    } catch {
+      return true;
+    }
+  }
+
+  /** 仅释放当前持有者对应的分布式锁 */
+  async releaseLock(key: string, token: string): Promise<void> {
+    try {
+      const script =
+        'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+      await this.client.eval(script, 1, key, token);
+    } catch {
+      // 忽略锁释放异常，交由 TTL 自动过期
+    }
+  }
+
   async ping(): Promise<boolean> {
     try {
       const result = await this.client.ping();

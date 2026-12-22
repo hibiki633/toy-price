@@ -18,6 +18,100 @@ import type { SearchProductsDto } from './dto/search-products.dto';
 
 const SEARCH_CACHE_TTL_SECONDS = 300;
 
+type ProductSummaryRecord = Prisma.ToyProductGetPayload<{
+  include: {
+    brand: true;
+    listings: true;
+  };
+}>;
+
+export interface SearchSortCandidate {
+  id: string;
+  officialPriceCents: number | null;
+  updatedAt: Date;
+  lowestCnyPriceCents?: number;
+}
+
+/** 构造规范化的搜索缓存 Key（固定字段顺序并去除关键词首尾空白） */
+export function buildSearchCacheKey(
+  query: SearchProductsDto,
+  page: number,
+  pageSize: number,
+  sort: SortOrder,
+): string {
+  const normalizedPayload = {
+    keyword: query.keyword?.trim() || undefined,
+    category: query.category,
+    brandId: query.brandId,
+    platform: query.platform,
+    minPriceCents: query.minPriceCents,
+    maxPriceCents: query.maxPriceCents,
+    sort,
+    page,
+    pageSize,
+  };
+  return `products:search:${JSON.stringify(normalizedPayload)}`;
+}
+
+function compareTieBreaker(a: SearchSortCandidate, b: SearchSortCandidate): number {
+  const updatedDiff = b.updatedAt.getTime() - a.updatedAt.getTime();
+  if (updatedDiff !== 0) return updatedDiff;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+}
+
+/**
+ * 对全量搜索候选商品执行确定性全局排序：
+ * - PRICE_ASC / PRICE_DESC：有在售最低价者按价格升/降序，无报价统一沉底
+ * - DISCOUNT_DESC：按溢价率升序（折扣越大/溢价越低越靠前），无报价或无官方价统一沉底
+ * - 主键相等时按 updatedAt 降序、id 字典序升序稳定打破平局
+ */
+export function sortSearchCandidates<T extends SearchSortCandidate>(
+  candidates: readonly T[],
+  sort: SortOrder,
+): T[] {
+  if (sort === SortOrder.DISCOUNT_DESC) {
+    return candidates
+      .map((candidate) => ({
+        candidate,
+        premiumRate:
+          candidate.lowestCnyPriceCents !== undefined
+            ? calculatePremiumRate(candidate.lowestCnyPriceCents, candidate.officialPriceCents)
+            : null,
+      }))
+      .sort((a, b) => {
+        const aHas = a.premiumRate !== null;
+        const bHas = b.premiumRate !== null;
+        if (aHas && bHas) {
+          const diff = a.premiumRate! - b.premiumRate!;
+          if (diff !== 0) return diff;
+        } else if (aHas !== bHas) {
+          return aHas ? -1 : 1;
+        }
+        return compareTieBreaker(a.candidate, b.candidate);
+      })
+      .map((entry) => entry.candidate);
+  }
+
+  return [...candidates].sort((a, b) => {
+    if (sort === SortOrder.PRICE_ASC || sort === SortOrder.PRICE_DESC) {
+      const aHas = a.lowestCnyPriceCents !== undefined;
+      const bHas = b.lowestCnyPriceCents !== undefined;
+      if (aHas && bHas) {
+        const diff =
+          sort === SortOrder.PRICE_ASC
+            ? a.lowestCnyPriceCents! - b.lowestCnyPriceCents!
+            : b.lowestCnyPriceCents! - a.lowestCnyPriceCents!;
+        if (diff !== 0) return diff;
+      } else if (aHas !== bHas) {
+        return aHas ? -1 : 1;
+      }
+    }
+    return compareTieBreaker(a, b);
+  });
+}
+
 @Injectable()
 export class ProductsService {
   constructor(
@@ -29,7 +123,22 @@ export class ProductsService {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const sort = query.sort ?? SortOrder.RELEVANCE;
-    const cacheKey = `products:search:${JSON.stringify({ ...query, page, pageSize, sort })}`;
+
+    if (
+      query.minPriceCents !== undefined &&
+      query.maxPriceCents !== undefined &&
+      query.minPriceCents > query.maxPriceCents
+    ) {
+      return {
+        items: [],
+        total: 0,
+        page,
+        pageSize,
+        hasMore: false,
+      };
+    }
+
+    const cacheKey = buildSearchCacheKey(query, page, pageSize, sort);
 
     const cached = await this.redisService.getJson<PaginatedResponse<ProductSummaryDto>>(cacheKey);
     if (cached) return cached;
@@ -52,10 +161,15 @@ export class ProductsService {
       ];
     }
 
+    const inStockListingWhere: Prisma.PlatformListingWhereInput = {
+      inStock: true,
+      ...(query.platform ? { platform: query.platform } : {}),
+    };
+
     if (query.platform || query.minPriceCents !== undefined || query.maxPriceCents !== undefined) {
       where.listings = {
         some: {
-          ...(query.platform ? { platform: query.platform } : {}),
+          ...inStockListingWhere,
           ...(query.minPriceCents !== undefined || query.maxPriceCents !== undefined
             ? {
                 cnyPriceCents: {
@@ -68,49 +182,78 @@ export class ProductsService {
       };
     }
 
-    const [total, records] = await Promise.all([
-      this.prisma.toyProduct.count({ where }),
-      this.prisma.toyProduct.findMany({
+    let total: number;
+    let items: ProductSummaryDto[];
+
+    if (sort === SortOrder.RELEVANCE) {
+      const [count, records] = await Promise.all([
+        this.prisma.toyProduct.count({ where }),
+        this.prisma.toyProduct.findMany({
+          where,
+          include: {
+            brand: true,
+            listings: {
+              where: inStockListingWhere,
+              orderBy: { cnyPriceCents: 'asc' },
+            },
+          },
+          orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+      ]);
+      total = count;
+      items = records.map((record) => this.toProductSummary(record));
+    } else {
+      const candidates = await this.prisma.toyProduct.findMany({
         where,
-        include: {
-          brand: true,
+        select: {
+          id: true,
+          officialPriceCents: true,
+          updatedAt: true,
           listings: {
-            where: { inStock: true },
+            where: inStockListingWhere,
             orderBy: { cnyPriceCents: 'asc' },
+            take: 1,
+            select: { cnyPriceCents: true },
           },
         },
-        orderBy: { updatedAt: 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-    ]);
+      });
 
-    const items: ProductSummaryDto[] = records.map((record) => {
-      const lowestListing = record.listings[0];
-      const lowestCnyPriceCents = lowestListing?.cnyPriceCents;
-      const premiumRatePercent =
-        lowestCnyPriceCents !== undefined
-          ? calculatePremiumRate(lowestCnyPriceCents, record.officialPriceCents)
-          : null;
+      total = candidates.length;
+      const sorted = sortSearchCandidates(
+        candidates.map((candidate) => ({
+          id: candidate.id,
+          officialPriceCents: candidate.officialPriceCents,
+          updatedAt: candidate.updatedAt,
+          lowestCnyPriceCents: candidate.listings[0]?.cnyPriceCents,
+        })),
+        sort,
+      );
 
-      return {
-        id: record.id,
-        name: record.name,
-        ...(record.series ? { series: record.series } : {}),
-        ...(record.modelCode ? { modelCode: record.modelCode } : {}),
-        brandName: record.brand.nameZh,
-        category: record.category as ToyCategory,
-        coverUrl: record.coverUrl,
-        ...(record.officialPriceCents !== null
-          ? { officialPriceCents: record.officialPriceCents }
-          : {}),
-        ...(lowestCnyPriceCents !== undefined ? { lowestCnyPriceCents } : {}),
-        premiumRatePercent,
-        offerCount: record.listings.length,
-      };
-    });
+      const offset = (page - 1) * pageSize;
+      const pageIds = sorted.slice(offset, offset + pageSize).map((item) => item.id);
 
-    this.applySort(items, sort);
+      if (pageIds.length > 0) {
+        const records = await this.prisma.toyProduct.findMany({
+          where: { id: { in: pageIds } },
+          include: {
+            brand: true,
+            listings: {
+              where: inStockListingWhere,
+              orderBy: { cnyPriceCents: 'asc' },
+            },
+          },
+        });
+        const recordById = new Map(records.map((record) => [record.id, record]));
+        items = pageIds
+          .map((id) => recordById.get(id))
+          .filter((record): record is ProductSummaryRecord => record !== undefined)
+          .map((record) => this.toProductSummary(record));
+      } else {
+        items = [];
+      }
+    }
 
     const response: PaginatedResponse<ProductSummaryDto> = {
       items,
@@ -172,7 +315,9 @@ export class ProductsService {
       category: product.category as ToyCategory,
       coverUrl: product.coverUrl,
       ...(product.barcode ? { barcode: product.barcode } : {}),
-      ...(product.releaseDate ? { releaseDate: product.releaseDate.toISOString().slice(0, 10) } : {}),
+      ...(product.releaseDate
+        ? { releaseDate: product.releaseDate.toISOString().slice(0, 10) }
+        : {}),
       ...(product.officialCurrency
         ? { officialCurrency: product.officialCurrency as CurrencyCode }
         : {}),
@@ -209,28 +354,28 @@ export class ProductsService {
     };
   }
 
-  private applySort(items: ProductSummaryDto[], sort: SortOrder): void {
-    switch (sort) {
-      case SortOrder.PRICE_ASC:
-        items.sort(
-          (a, b) =>
-            (a.lowestCnyPriceCents ?? Number.MAX_SAFE_INTEGER) -
-            (b.lowestCnyPriceCents ?? Number.MAX_SAFE_INTEGER),
-        );
-        break;
-      case SortOrder.PRICE_DESC:
-        items.sort((a, b) => (b.lowestCnyPriceCents ?? -1) - (a.lowestCnyPriceCents ?? -1));
-        break;
-      case SortOrder.DISCOUNT_DESC:
-        items.sort(
-          (a, b) =>
-            (a.premiumRatePercent ?? Number.MAX_SAFE_INTEGER) -
-            (b.premiumRatePercent ?? Number.MAX_SAFE_INTEGER),
-        );
-        break;
-      case SortOrder.RELEVANCE:
-      default:
-        break;
-    }
+  private toProductSummary(record: ProductSummaryRecord): ProductSummaryDto {
+    const lowestListing = record.listings[0];
+    const lowestCnyPriceCents = lowestListing?.cnyPriceCents;
+    const premiumRatePercent =
+      lowestCnyPriceCents !== undefined
+        ? calculatePremiumRate(lowestCnyPriceCents, record.officialPriceCents)
+        : null;
+
+    return {
+      id: record.id,
+      name: record.name,
+      ...(record.series ? { series: record.series } : {}),
+      ...(record.modelCode ? { modelCode: record.modelCode } : {}),
+      brandName: record.brand.nameZh,
+      category: record.category as ToyCategory,
+      coverUrl: record.coverUrl,
+      ...(record.officialPriceCents !== null
+        ? { officialPriceCents: record.officialPriceCents }
+        : {}),
+      ...(lowestCnyPriceCents !== undefined ? { lowestCnyPriceCents } : {}),
+      premiumRatePercent,
+      offerCount: record.listings.length,
+    };
   }
 }

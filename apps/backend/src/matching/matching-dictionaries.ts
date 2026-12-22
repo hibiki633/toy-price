@@ -1,0 +1,253 @@
+import type { BlindBoxSpec, Grade, GundamFlag, Scale } from './matching.types';
+
+/** 高达品牌词典（含第三方品牌，按长度/精确度排序） */
+export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> = [
+  { key: 'DABAN', patterns: ['大班', 'DABAN'] },
+  { key: 'LONGTAOZI', patterns: ['龙桃子', 'LONGTAOZI'] },
+  { key: 'GAOGAO', patterns: ['高高', 'GAOGAO'] },
+  { key: 'MJH', patterns: ['模匠魂', 'MJH'] },
+  { key: 'MOTOR_NUCLEAR', patterns: ['摩动核', '魔动核'] },
+  { key: 'KUKU', patterns: ['库库'] },
+  { key: 'BANDAI', patterns: ['BANDAI SPIRITS', 'BANDAI', '万代南梦宫', '万代'] },
+];
+
+/** 高达线别与固定比例映射 */
+export const GRADE_DEFAULT_SCALE: Readonly<Record<Grade, Scale | null>> = {
+  PG: '1/60',
+  MG: '1/100',
+  MGEX: '1/100',
+  MGSD: null,
+  FM: '1/100',
+  RE100: '1/100',
+  RG: '1/144',
+  HG: '1/144',
+  HGUC: '1/144',
+  HGCE: '1/144',
+  HGIBO: '1/144',
+  HGTWFM: '1/144',
+  EG: '1/144',
+  SD: null,
+};
+
+/** 线别匹配顺序（长前缀优先，避免 MGEX 被 MG 误吞） */
+export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
+  { grade: 'MGEX', regex: /(?<![A-Z0-9])MGEX(?![A-Z0-9])/gi },
+  { grade: 'MGSD', regex: /(?<![A-Z0-9])MGSD(?![A-Z0-9])/gi },
+  { grade: 'HGUC', regex: /(?<![A-Z0-9])HGUC(?![A-Z0-9])/gi },
+  { grade: 'HGCE', regex: /(?<![A-Z0-9])HGCE(?![A-Z0-9])/gi },
+  { grade: 'HGIBO', regex: /(?<![A-Z0-9])HGIBO(?![A-Z0-9])/gi },
+  { grade: 'HGTWFM', regex: /(?<![A-Z0-9])HGTWFM(?![A-Z0-9])/gi },
+  { grade: 'RE100', regex: /(?<![A-Z0-9])RE\s*[/-]?\s*100(?![0-9])/gi },
+  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?![A-Z0-9])/gi },
+  { grade: 'MG', regex: /(?<![A-Z0-9])MG(?![A-Z0-9])/gi },
+  { grade: 'RG', regex: /(?<![A-Z0-9])RG(?![A-Z0-9])/gi },
+  { grade: 'HG', regex: /(?<![A-Z0-9])HG(?![A-Z0-9])/gi },
+  { grade: 'FM', regex: /(?<![A-Z0-9])FM(?![A-Z0-9])/gi },
+  { grade: 'EG', regex: /(?<![A-Z0-9])EG(?![A-Z0-9])/gi },
+  { grade: 'SD', regex: /(?<![A-Z0-9])SD(?![A-Z0-9])/gi },
+];
+
+export const VALID_SCALES: readonly Scale[] = ['1/12', '1/48', '1/60', '1/72', '1/100', '1/144'];
+
+/** 高达版本词典 */
+export const GUNDAM_VERSION_PATTERNS: ReadonlyArray<{ version: string; regex: RegExp }> = [
+  { version: 'Ver.Ka', regex: /(?<![A-Z0-9])VER\.?\s*KA(?![A-Z0-9])|卡版/gi },
+  { version: 'Ver.GFT', regex: /(?<![A-Z0-9])VER\.?\s*GFT(?![A-Z0-9])/gi },
+  { version: 'Ver.OVA', regex: /(?<![A-Z0-9])VER\.?\s*OVA(?![A-Z0-9])/gi },
+  { version: 'Ver.RM', regex: /(?<![A-Z0-9])VER\.?\s*RM(?![A-Z0-9])|RM版/gi },
+  {
+    version: 'Ver.3.0',
+    regex: /(?<![A-Z0-9])VER\.?\s*3\.0(?![0-9])|(?:高达|版|\s)3\.0(?![0-9])/gi,
+  },
+  {
+    version: 'Ver.2.0',
+    regex: /(?<![A-Z0-9])VER\.?\s*2\.0(?![0-9])|(?:高达|版|\s)2\.0(?![0-9])/gi,
+  },
+  {
+    version: 'Ver.1.5',
+    regex: /(?<![A-Z0-9])VER\.?\s*1\.5(?![0-9])|(?:高达|版|\s)1\.5(?![0-9])/gi,
+  },
+];
+
+/** 高达工艺/限定标记（不对称时触发 Hard Veto） */
+export const GUNDAM_ASYMMETRIC_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFlag>([
+  'LIMITED',
+  'PB',
+  'GUNDAM_BASE',
+  'PLATED',
+  'CLEAR_COLOR',
+  'TITANIUM',
+  'METALLIC',
+  'GLOW',
+]);
+
+export const GUNDAM_FLAG_PATTERNS: ReadonlyArray<{
+  flag: GundamFlag;
+  regex: RegExp;
+  negateRegex?: RegExp;
+}> = [
+  { flag: 'GUNDAM_BASE', regex: /高达基地|GUNDAM\s*BASE|基地限定/gi },
+  { flag: 'PB', regex: /(?<![A-Z0-9])PB(?![A-Z0-9])|魂限|魂商店|网络限定|PREMIUM\s*BANDAI/gi },
+  { flag: 'LIMITED', regex: /限定/, negateRegex: /非限定|非基地限定/ },
+  { flag: 'PLATED', regex: /电镀|镀金|镀银/g },
+  { flag: 'CLEAR_COLOR', regex: /彩透|透明版|透明色|机械透明|(?<![A-Z0-9])CLEAR(?![A-Z0-9])/gi },
+  { flag: 'TITANIUM', regex: /钛合金|(?<![A-Z0-9])TITANIUM(?![A-Z0-9])/gi },
+  { flag: 'METALLIC', regex: /金属色|金属涂装|珠光|(?<![A-Z0-9])METALLIC(?![A-Z0-9])/gi },
+  { flag: 'GLOW', regex: /夜光|荧光/g },
+  { flag: 'REISSUE', regex: /再版/g },
+  { flag: 'PREORDER', regex: /预售|预定|预订/g },
+];
+
+/** 机体名称 canonical 别名表（长词优先，避免“强袭自由”误命中“自由”，“海牛”误命中“牛”） */
+export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
+  key: string;
+  patterns: readonly RegExp[];
+}> = [
+  {
+    key: 'HI_NU',
+    patterns: [
+      /HI[\s-]*[νΝNU]+/gi,
+      /海牛/g,
+      /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'NU_GUNDAM',
+    patterns: [
+      /牛高达/g,
+      /[νΝ]\s*高达/g,
+      /(?<![A-Z0-9])NU\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX-93(?!FF|-?[Vν]2|[A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'STRIKE_FREEDOM',
+    patterns: [/强袭自由/g, /STRIKE\s*FREEDOM/gi, /(?<![A-Z0-9])ZGMF-X20A(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'FREEDOM',
+    patterns: [/自由高达/g, /MG自由/g, /自由2\.0/g, /FREEDOM\s*GUNDAM/gi, /(?<![A-Z0-9])ZGMF-X10A(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'BANSHEE',
+    patterns: [/报丧女妖/g, /BANSHEE/gi, /(?<![A-Z0-9])RX-0\[N\](?![A-Z0-9])/gi],
+  },
+  {
+    key: 'UNICORN',
+    patterns: [/独角兽/g, /UNICORN/gi],
+  },
+  {
+    key: 'SAZABI',
+    patterns: [/沙扎比/g, /SAZABI/gi, /(?<![A-Z0-9])MSN-04(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SINANJU',
+    patterns: [/新安洲/g, /SINANJU/gi, /(?<![A-Z0-9])MSN-06S(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'WING_ZERO',
+    patterns: [/飞翼零式/g, /掉毛/g, /WING\s*(?:GUNDAM\s*)?ZERO/gi, /(?<![A-Z0-9])XXXG-00W0(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'AERIAL',
+    patterns: [/风灵/g, /AERIAL/gi, /(?<![A-Z0-9])XVX-016(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'EXIA',
+    patterns: [/能天使/g, /EXIA/gi, /(?<![A-Z0-9])GN-001(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'BARBATOS',
+    patterns: [/巴巴托斯/g, /BARBATOS/gi, /(?<![A-Z0-9])ASW-G-08(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GUNDAM_X',
+    patterns: [/高达X/gi, /GUNDAM\s*X(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'RX78_2',
+    patterns: [/元祖高达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
+  },
+];
+
+/** 高达作品线词典 */
+export const GUNDAM_WORK_SERIES: ReadonlyArray<{ key: string; regex: RegExp }> = [
+  { key: 'UC', regex: /(?<![A-Z0-9])UC(?![A-Z0-9])|逆袭的夏亚|独角兽|0079|0083/gi },
+  { key: 'SEED', regex: /(?<![A-Z0-9])SEED(?![A-Z0-9])|DESTINY/gi },
+  { key: '00', regex: /机动战士高达00|高达00/gi },
+  { key: 'IBO', regex: /铁血的奥尔芬斯|(?<![A-Z0-9])IBO(?![A-Z0-9])/gi },
+  { key: 'W', regex: /无尽的华尔兹|(?<![A-Z0-9])EW(?![A-Z0-9])/gi },
+  { key: 'WITCH', regex: /水星的魔女|(?<![A-Z0-9])TWFM(?![A-Z0-9])/gi },
+];
+
+/** 盲盒品牌词典 */
+export const BLINDBOX_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> = [
+  { key: 'POPMART', patterns: ['泡泡玛特', 'POP MART', 'POPMART'] },
+  { key: '52TOYS', patterns: ['52TOYS'] },
+  { key: 'TOPTOY', patterns: ['TOPTOY', 'TOP TOY'] },
+  { key: 'MINISO', patterns: ['名创优品', 'MINISO'] },
+  { key: 'KAYOU', patterns: ['卡游', 'KAYOU'] },
+  { key: 'TNT', patterns: ['TNT SPACE', 'TNTSPACE'] },
+  { key: 'ROLIFE', patterns: ['若来', 'ROLIFE'] },
+];
+
+/** 盲盒 IP 词典 */
+export const BLINDBOX_IP_PATTERNS: ReadonlyArray<{ key: string; regex: RegExp }> = [
+  { key: 'SKULLPANDA', regex: /SKULLPANDA|(?<![A-Z0-9])SP(?![A-Z0-9])/gi },
+  { key: 'LABUBU', regex: /LABUBU|拉布布|THE\s*MONSTERS/gi },
+  { key: 'MOLLY', regex: /(?<![A-Z0-9])MOLLY(?![A-Z0-9])|茉莉/gi },
+  { key: 'DIMOO', regex: /(?<![A-Z0-9])DIMOO(?![A-Z0-9])|迪莫/gi },
+  { key: 'CRYBABY', regex: /CRYBABY|哭娃/gi },
+  { key: 'HIRONO', regex: /HIRONO|小野/gi },
+  { key: 'PUCKY', regex: /PUCKY|毕奇/gi },
+  { key: 'ZSIGA', regex: /(?<![A-Z0-9])ZSIGA(?![A-Z0-9])/gi },
+  { key: 'HACIPUPU', regex: /HACIPUPU/gi },
+  { key: 'KUBO', regex: /(?<![A-Z0-9])KUBO(?![A-Z0-9])/gi },
+  { key: 'CHIIKAWA', regex: /CHIIKAWA|吉伊卡哇/gi },
+  { key: 'NANCI', regex: /NANCI|囡茜/gi },
+];
+
+/** 盲盒非玩具本体排除词（卡牌包/集卡册等） */
+export const BLINDBOX_NON_TOY_REGEX = /卡包|集卡册|集换式卡牌|卡牌|贴纸|卡砖/;
+
+/** 盲盒规格匹配 */
+export const BLINDBOX_SPEC_PATTERNS: ReadonlyArray<{ spec: BlindBoxSpec; regex: RegExp }> = [
+  { spec: 'MEGA_1000', regex: /(?:MEGA|SPACE\s*MOLLY)[^%]*1000%|1000%/gi },
+  { spec: 'MEGA_400', regex: /(?:MEGA|SPACE\s*MOLLY)[^%]*400%|400%/gi },
+  { spec: 'CASE', regex: /整箱|一箱|端箱|(?:×|\*|共)?\s*(?:24|36|48|72|144)\s*[盒只个]/g },
+  {
+    spec: 'BOX_SET',
+    regex: /端盒|整盒|一整盒|一整套|端套|一套\s*\d+\s*[只个盒]|一盒\s*\d+\s*[只个]/g,
+  },
+  { spec: 'MINI_BEAN', regex: /萌粒/g },
+  { spec: 'PLUSH', regex: /毛绒公仔|毛绒玩偶|大娃/g },
+  { spec: 'PENDANT', regex: /钥匙扣|吊坠|(?:萌粒|金属|亚克力)挂件/g },
+  { spec: 'SINGLE_BOX', regex: /单盒|单抽|单个|随机1[只个盒]|(?:^|[\s(（])1[只个盒](?:$|[\s)）])/g },
+];
+
+/** 系列名提取时需要剥离的通用噪声词 */
+export const SERIES_NOISE_PATTERNS: readonly RegExp[] = [
+  /泡泡玛特|POP\s*MART|POPMART|52TOYS|TOPTOY|TOP\s*TOY|MINISO|名创优品/gi,
+  /SKULLPANDA|THE\s*MONSTERS|LABUBU|拉布布|MOLLY|DIMOO|CRYBABY|HIRONO|PUCKY|ZSIGA|HACIPUPU|KUBO|CHIIKAWA|NANCI|SPACE/gi,
+  /(?<![A-Z0-9])SP(?![A-Z0-9])/gi,
+  /系列|盲盒|潮玩|手办|摆件|正品|正版|现货|全款|全新|未拆|封膜|塑封/gi,
+  /单盒|端盒|整盒|整箱|一箱|套装|一套|随机发?|确认款|拆盒未拆袋|拆盒不拆袋|拆盒|明盒|隐藏款|小隐藏|大隐藏|超隐/gi,
+  /搪胶脸|搪胶|挂件|萌粒|毛绒|公仔|顺丰|包邮|百亿补贴|券后|特价|热销|官方|旗舰店/gi,
+  /(?<![A-Z0-9])MEGA(?![A-Z0-9])|(?:400|1000)%/gi,
+  /一代|二代|三代|第[一二三四五六七八九十\d]+弹|复刻版?|(?<![A-Z0-9])V[1-9](?![A-Z0-9])/gi,
+  /\d+\s*[只个盒]/g,
+  /[【】[\]()（）\-—_·.,，。!！?？/\\|:：]+/g,
+];
+
+/** 模型号误报黑名单（防止把版本号或比例前缀当成机体编号） */
+export const MODEL_CODE_FALSE_POSITIVES: ReadonlySet<string> = new Set([
+  'VER-1',
+  'VER-2',
+  'VER-3',
+  'MG-100',
+  'HG-144',
+  'RG-144',
+  'PG-60',
+  'FM-100',
+  'RE-100',
+]);

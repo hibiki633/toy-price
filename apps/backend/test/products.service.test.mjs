@@ -1,0 +1,438 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { SortOrder } from '@toy-price/api-types';
+import {
+  ProductsService,
+  buildSearchCacheKey,
+  sortSearchCandidates,
+} from '../dist/products/products.service.js';
+
+function createMemoryRedis() {
+  const store = new Map();
+  const getCalls = [];
+  const setCalls = [];
+
+  return {
+    store,
+    getCalls,
+    setCalls,
+    async getJson(key) {
+      getCalls.push(key);
+      return store.has(key) ? store.get(key) : null;
+    },
+    async setJson(key, value, ttlSeconds) {
+      setCalls.push({ key, value, ttlSeconds });
+      store.set(key, value);
+    },
+  };
+}
+
+function makeProductRecord({
+  id,
+  name = `商品-${id}`,
+  officialPriceCents = 20000,
+  updatedAt = new Date('2026-12-20T00:00:00.000Z'),
+  listings = [],
+}) {
+  return {
+    id,
+    name,
+    series: 'MG',
+    modelCode: `CODE-${id}`,
+    brandId: 'brand-1',
+    brand: { id: 'brand-1', nameZh: '万代' },
+    category: 'GUNDAM',
+    coverUrl: `https://example.com/${id}.jpg`,
+    officialPriceCents,
+    updatedAt,
+    listings,
+  };
+}
+
+function createTwoStagePrismaMock(allRecords) {
+  const findManyCalls = [];
+  const countCalls = [];
+
+  const filterListings = (listings, where = {}) => {
+    const filtered = listings.filter((item) => {
+      if (where.inStock !== undefined && item.inStock !== where.inStock) return false;
+      if (where.platform !== undefined && item.platform !== where.platform) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => a.cnyPriceCents - b.cnyPriceCents);
+  };
+
+  const prisma = {
+    findManyCalls,
+    countCalls,
+    toyProduct: {
+      async count(args) {
+        countCalls.push(args);
+        return allRecords.length;
+      },
+      async findMany(args) {
+        findManyCalls.push(args);
+
+        // 阶段 1：仅 select 轻量排序键
+        if (args.select) {
+          const listingWhere = args.select.listings?.where ?? {};
+          const take = args.select.listings?.take;
+          return allRecords.map((record) => {
+            const matchedListings = filterListings(record.listings, listingWhere);
+            const sliced = take !== undefined ? matchedListings.slice(0, take) : matchedListings;
+            return {
+              id: record.id,
+              officialPriceCents: record.officialPriceCents,
+              updatedAt: record.updatedAt,
+              listings: sliced.map((l) => ({ cnyPriceCents: l.cnyPriceCents })),
+            };
+          });
+        }
+
+        // 阶段 2：按 id in (...) 回表（故意反序返回以验证按 pageIds 顺序重组）
+        if (args.where?.id?.in) {
+          const idSet = new Set(args.where.id.in);
+          const listingWhere = args.include?.listings?.where ?? {};
+          return allRecords
+            .filter((record) => idSet.has(record.id))
+            .reverse()
+            .map((record) => ({
+              ...record,
+              listings: filterListings(record.listings, listingWhere),
+            }));
+        }
+
+        // RELEVANCE 直接分页路径
+        const listingWhere = args.include?.listings?.where ?? {};
+        const skip = args.skip ?? 0;
+        const take = args.take ?? allRecords.length;
+        return allRecords.slice(skip, skip + take).map((record) => ({
+          ...record,
+          listings: filterListings(record.listings, listingWhere),
+        }));
+      },
+    },
+  };
+
+  return prisma;
+}
+
+describe('ProductsService.search', () => {
+  it('supports deterministic global cross-page sorting for PRICE_ASC, PRICE_DESC, and DISCOUNT_DESC', async () => {
+    const records = [
+      // p1: 最低价 30000，官方 20000 -> 溢价率 +50%
+      makeProductRecord({
+        id: 'p1',
+        officialPriceCents: 20000,
+        updatedAt: new Date('2026-12-21T10:00:00.000Z'),
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 30000 }],
+      }),
+      // p2: 最低价 15000，官方 20000 -> 溢价率 -25%
+      makeProductRecord({
+        id: 'p2',
+        officialPriceCents: 20000,
+        updatedAt: new Date('2026-12-21T09:00:00.000Z'),
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+      // p3: 最低价 24000，官方 40000 -> 溢价率 -40%（折扣最大）
+      makeProductRecord({
+        id: 'p3',
+        officialPriceCents: 40000,
+        updatedAt: new Date('2026-12-21T08:00:00.000Z'),
+        listings: [{ platform: 'PINDUODUO', inStock: true, cnyPriceCents: 24000 }],
+      }),
+      // p4: 最低价 18000，官方 20000 -> 溢价率 -10%
+      makeProductRecord({
+        id: 'p4',
+        officialPriceCents: 20000,
+        updatedAt: new Date('2026-12-21T07:00:00.000Z'),
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 18000 }],
+      }),
+    ];
+
+    const expectedOrders = [
+      { sort: SortOrder.PRICE_ASC, ids: ['p2', 'p4', 'p3', 'p1'] },
+      { sort: SortOrder.PRICE_DESC, ids: ['p1', 'p3', 'p4', 'p2'] },
+      { sort: SortOrder.DISCOUNT_DESC, ids: ['p3', 'p2', 'p4', 'p1'] },
+    ];
+
+    for (const { sort, ids } of expectedOrders) {
+      const prisma = createTwoStagePrismaMock(records);
+      const redis = createMemoryRedis();
+      const service = new ProductsService(prisma, redis);
+
+      const page1 = await service.search({ sort, page: 1, pageSize: 2 });
+      const page2 = await service.search({ sort, page: 2, pageSize: 2 });
+
+      assert.equal(page1.total, 4);
+      assert.equal(page1.hasMore, true);
+      assert.equal(page2.total, 4);
+      assert.equal(page2.hasMore, false);
+
+      const combinedIds = [...page1.items.map((i) => i.id), ...page2.items.map((i) => i.id)];
+      assert.deepEqual(combinedIds, ids);
+      assert.equal(new Set(combinedIds).size, 4);
+
+      // 每页仅执行 1 次阶段 1 查询 + 1 次仅包含当前页 2 个 ID 的回表查询
+      assert.equal(prisma.findManyCalls.length, 4);
+      assert.deepEqual(prisma.findManyCalls[1].where, { id: { in: ids.slice(0, 2) } });
+      assert.deepEqual(prisma.findManyCalls[3].where, { id: { in: ids.slice(2, 4) } });
+    }
+  });
+
+  it('sinks missing prices/official prices to bottom and breaks ties by updatedAt DESC then id ASC', () => {
+    const t1 = new Date('2026-12-20T00:00:00.000Z');
+    const t2 = new Date('2026-12-21T00:00:00.000Z');
+
+    const candidates = [
+      // 同价 10000，同官方价 10000（溢价 0%），时间较早
+      { id: 'p-old', officialPriceCents: 10000, updatedAt: t1, lowestCnyPriceCents: 10000 },
+      // 同价 10000，同官方价 10000（溢价 0%），时间最新，id 较大
+      { id: 'p-new-b', officialPriceCents: 10000, updatedAt: t2, lowestCnyPriceCents: 10000 },
+      // 同价 10000，同官方价 10000（溢价 0%），时间最新，id 较小
+      { id: 'p-new-a', officialPriceCents: 10000, updatedAt: t2, lowestCnyPriceCents: 10000 },
+      // 有报价 8000，但无官方发售价（DISCOUNT_DESC 应沉底）
+      { id: 'p-no-official', officialPriceCents: null, updatedAt: t2, lowestCnyPriceCents: 8000 },
+      // 无报价，时间较早
+      {
+        id: 'p-no-offer-old',
+        officialPriceCents: 10000,
+        updatedAt: t1,
+        lowestCnyPriceCents: undefined,
+      },
+      // 无报价，时间较新
+      {
+        id: 'p-no-offer-new',
+        officialPriceCents: 10000,
+        updatedAt: t2,
+        lowestCnyPriceCents: undefined,
+      },
+    ];
+
+    assert.deepEqual(
+      sortSearchCandidates(candidates, SortOrder.PRICE_ASC).map((c) => c.id),
+      ['p-no-official', 'p-new-a', 'p-new-b', 'p-old', 'p-no-offer-new', 'p-no-offer-old'],
+    );
+
+    assert.deepEqual(
+      sortSearchCandidates(candidates, SortOrder.PRICE_DESC).map((c) => c.id),
+      ['p-new-a', 'p-new-b', 'p-old', 'p-no-official', 'p-no-offer-new', 'p-no-offer-old'],
+    );
+
+    assert.deepEqual(
+      sortSearchCandidates(candidates, SortOrder.DISCOUNT_DESC).map((c) => c.id),
+      ['p-new-a', 'p-new-b', 'p-old', 'p-no-offer-new', 'p-no-official', 'p-no-offer-old'],
+    );
+  });
+
+  it('applies consistent inStock + platform filter to both sorting and returned listings', async () => {
+    const records = [
+      makeProductRecord({
+        id: 'p1',
+        officialPriceCents: 20000,
+        listings: [
+          // 淘宝更便宜，但按 PINDUODUO 筛选时不应计入最低价和报价数
+          { platform: 'TAOBAO', inStock: true, cnyPriceCents: 10000 },
+          { platform: 'PINDUODUO', inStock: true, cnyPriceCents: 18000 },
+          { platform: 'PINDUODUO', inStock: false, cnyPriceCents: 9000 },
+        ],
+      }),
+      makeProductRecord({
+        id: 'p2',
+        officialPriceCents: 20000,
+        listings: [
+          { platform: 'TAOBAO', inStock: true, cnyPriceCents: 19000 },
+          { platform: 'PINDUODUO', inStock: true, cnyPriceCents: 16000 },
+          { platform: 'PINDUODUO', inStock: true, cnyPriceCents: 17000 },
+        ],
+      }),
+    ];
+
+    // 1. 两阶段排序（PRICE_ASC）
+    const prismaPrice = createTwoStagePrismaMock(records);
+    const servicePrice = new ProductsService(prismaPrice, createMemoryRedis());
+    const priceRes = await servicePrice.search({
+      platform: 'PINDUODUO',
+      sort: SortOrder.PRICE_ASC,
+      page: 1,
+      pageSize: 10,
+    });
+
+    assert.deepEqual(
+      priceRes.items.map((item) => ({
+        id: item.id,
+        lowestCnyPriceCents: item.lowestCnyPriceCents,
+        offerCount: item.offerCount,
+      })),
+      [
+        { id: 'p2', lowestCnyPriceCents: 16000, offerCount: 2 },
+        { id: 'p1', lowestCnyPriceCents: 18000, offerCount: 1 },
+      ],
+    );
+
+    assert.deepEqual(prismaPrice.findManyCalls[0].where.listings.some, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
+    assert.deepEqual(prismaPrice.findManyCalls[0].select.listings.where, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
+    assert.deepEqual(prismaPrice.findManyCalls[1].include.listings.where, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
+
+    // 2. RELEVANCE 直接分页路径
+    const prismaRel = createTwoStagePrismaMock(records);
+    const serviceRel = new ProductsService(prismaRel, createMemoryRedis());
+    const relRes = await serviceRel.search({
+      platform: 'PINDUODUO',
+      sort: SortOrder.RELEVANCE,
+      page: 1,
+      pageSize: 10,
+    });
+
+    assert.equal(relRes.items[0].lowestCnyPriceCents, 18000);
+    assert.equal(relRes.items[0].offerCount, 1);
+    assert.deepEqual(prismaRel.findManyCalls[0].include.listings.where, {
+      inStock: true,
+      platform: 'PINDUODUO',
+    });
+    assert.deepEqual(prismaRel.findManyCalls[0].orderBy, [{ updatedAt: 'desc' }, { id: 'asc' }]);
+  });
+
+  it('short-circuits with empty pagination without querying DB when minPriceCents > maxPriceCents', async () => {
+    let dbQueried = false;
+    const prisma = {
+      toyProduct: {
+        async count() {
+          dbQueried = true;
+          return 1;
+        },
+        async findMany() {
+          dbQueried = true;
+          return [];
+        },
+      },
+    };
+    const redis = createMemoryRedis();
+    const service = new ProductsService(prisma, redis);
+
+    const res = await service.search({
+      minPriceCents: 30000,
+      maxPriceCents: 10000,
+      page: 2,
+      pageSize: 10,
+      sort: SortOrder.PRICE_ASC,
+    });
+
+    assert.deepEqual(res, {
+      items: [],
+      total: 0,
+      page: 2,
+      pageSize: 10,
+      hasMore: false,
+    });
+    assert.equal(dbQueried, false);
+    assert.equal(redis.getCalls.length, 0);
+    assert.equal(redis.setCalls.length, 0);
+  });
+
+  it('normalizes cache keys across whitespace-padded keywords and different property orders', async () => {
+    const keyA = buildSearchCacheKey(
+      {
+        keyword: '  自由高达  ',
+        category: 'GUNDAM',
+        brandId: 'b1',
+        platform: 'TAOBAO',
+        minPriceCents: 10000,
+        maxPriceCents: 50000,
+      },
+      1,
+      20,
+      SortOrder.PRICE_ASC,
+    );
+    const keyB = buildSearchCacheKey(
+      {
+        maxPriceCents: 50000,
+        platform: 'TAOBAO',
+        minPriceCents: 10000,
+        brandId: 'b1',
+        category: 'GUNDAM',
+        keyword: '自由高达',
+      },
+      1,
+      20,
+      SortOrder.PRICE_ASC,
+    );
+    assert.equal(keyA, keyB);
+
+    // 仅包含空白字符的 keyword 与省略 keyword 应规范化为同一个 Key
+    assert.equal(
+      buildSearchCacheKey({ keyword: '   ' }, 1, 20, SortOrder.RELEVANCE),
+      buildSearchCacheKey({}, 1, 20, SortOrder.RELEVANCE),
+    );
+
+    const records = [
+      makeProductRecord({
+        id: 'p1',
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 19900 }],
+      }),
+    ];
+    const prisma = createTwoStagePrismaMock(records);
+    const redis = createMemoryRedis();
+    const service = new ProductsService(prisma, redis);
+
+    const first = await service.search({
+      keyword: '  自由高达  ',
+      category: 'GUNDAM',
+      page: 1,
+      pageSize: 10,
+      sort: SortOrder.RELEVANCE,
+    });
+    const second = await service.search({
+      sort: SortOrder.RELEVANCE,
+      pageSize: 10,
+      page: 1,
+      category: 'GUNDAM',
+      keyword: '自由高达',
+    });
+
+    assert.deepEqual(second, first);
+    assert.equal(redis.getCalls.length, 2);
+    assert.equal(redis.getCalls[0], redis.getCalls[1]);
+    assert.equal(redis.setCalls.length, 1);
+    assert.equal(redis.setCalls[0].ttlSeconds, 300);
+    // 第二次命中缓存，不重复查库
+    assert.equal(prisma.countCalls.length, 1);
+    assert.equal(prisma.findManyCalls.length, 1);
+  });
+
+  it('skips second-stage hydration query when requested page is beyond total results', async () => {
+    const records = [
+      makeProductRecord({
+        id: 'p1',
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+    ];
+    const prisma = createTwoStagePrismaMock(records);
+    const service = new ProductsService(prisma, createMemoryRedis());
+
+    const res = await service.search({
+      sort: SortOrder.PRICE_ASC,
+      page: 3,
+      pageSize: 2,
+    });
+
+    assert.deepEqual(res, {
+      items: [],
+      total: 1,
+      page: 3,
+      pageSize: 2,
+      hasMore: false,
+    });
+    // 仅调用一次阶段 1 查询，不发空 id: { in: [] } 的阶段 2 查询
+    assert.equal(prisma.findManyCalls.length, 1);
+  });
+});

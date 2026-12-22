@@ -131,4 +131,28 @@ describe('Toy Price API integration', () => {
     });
     assert.equal(favDel.status, 200);
   });
+
+  it('reports snapshot status and runs idempotent daily snapshot sync', async () => {
+    const statusRes = await fetch(`${BASE_URL}/snapshots/status`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.code, 0);
+    assert.equal(Array.isArray(statusBody.data.adapters), true);
+    assert.equal(statusBody.data.adapters.length, 2);
+    assert.equal(typeof statusBody.data.enabled, 'boolean');
+
+    const runRes = await fetch(`${BASE_URL}/snapshots/run`, {
+      method: 'POST',
+    });
+    assert.equal(runRes.status, 201);
+    const runBody = await runRes.json();
+    assert.equal(runBody.code, 0);
+    assert.equal(runBody.data.skipped, false);
+    assert.ok(runBody.data.snapshotsUpserted >= 1);
+    assert.equal(runBody.data.errors, 0);
+
+    const statusAfterRes = await fetch(`${BASE_URL}/snapshots/status`);
+    const statusAfterBody = await statusAfterRes.json();
+    assert.equal(statusAfterBody.data.lastRun?.snapshotDate, runBody.data.snapshotDate);
+  });
 });

@@ -1,0 +1,249 @@
+import type { ToyCategory } from '@toy-price/api-types';
+import type { RejectedOffer } from '../adapters/offer-filter';
+import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+
+export type OfferCategory = 'GUNDAM' | 'BLIND_BOX' | 'UNKNOWN';
+
+export type Scale = '1/12' | '1/48' | '1/60' | '1/72' | '1/100' | '1/144';
+
+export type Grade =
+  | 'PG'
+  | 'MG'
+  | 'MGEX'
+  | 'MGSD'
+  | 'RG'
+  | 'HG'
+  | 'HGUC'
+  | 'HGCE'
+  | 'HGIBO'
+  | 'HGTWFM'
+  | 'FM'
+  | 'RE100'
+  | 'SD'
+  | 'EG';
+
+export type GundamFlag =
+  | 'LIMITED'
+  | 'PB'
+  | 'GUNDAM_BASE'
+  | 'PLATED'
+  | 'CLEAR_COLOR'
+  | 'TITANIUM'
+  | 'METALLIC'
+  | 'GLOW'
+  | 'REISSUE'
+  | 'PREORDER';
+
+export type BlindBoxSpec =
+  | 'SINGLE_BOX'
+  | 'BOX_SET'
+  | 'CASE'
+  | 'MEGA_400'
+  | 'MEGA_1000'
+  | 'PLUSH'
+  | 'PENDANT'
+  | 'MINI_BEAN'
+  | 'FIGURINE';
+
+export type Determinacy = 'RANDOM' | 'CONFIRM' | 'HIDDEN' | 'FULL_SET';
+
+export interface GundamSignals {
+  readonly brandKey: string | null;
+  readonly scales: readonly Scale[];
+  readonly grades: readonly Grade[];
+  readonly modelFamilies: readonly string[];
+  readonly modelVariants: readonly string[];
+  readonly version: string | null;
+  readonly flags: readonly GundamFlag[];
+  readonly workSeries: string | null;
+  readonly aliasKeys: readonly string[];
+  readonly internalConflicts: readonly string[];
+}
+
+export interface BlindBoxSignals {
+  readonly brandKey: string | null;
+  readonly ipKey: string | null;
+  readonly seriesKey: string | null;
+  readonly specs: readonly BlindBoxSpec[];
+  readonly determinacy: Determinacy | null;
+  readonly edition: string | null;
+  readonly sizePct: number | null;
+  readonly internalConflicts: readonly string[];
+}
+
+export type OfferSignals =
+  | {
+      readonly category: 'GUNDAM';
+      readonly barcodes: readonly string[];
+      readonly gundam: GundamSignals;
+      readonly nameTokens: readonly string[];
+      readonly normalizedTitle: string;
+    }
+  | {
+      readonly category: 'BLIND_BOX';
+      readonly barcodes: readonly string[];
+      readonly blindBox: BlindBoxSignals;
+      readonly nameTokens: readonly string[];
+      readonly normalizedTitle: string;
+    }
+  | {
+      readonly category: 'UNKNOWN';
+      readonly barcodes: readonly string[];
+      readonly reason: string;
+      readonly nameTokens: readonly string[];
+      readonly normalizedTitle: string;
+    };
+
+export interface ProductSignals {
+  readonly productId: string;
+  readonly category: OfferCategory;
+  readonly brandKey: string | null;
+  readonly barcode: string | null;
+  readonly gundam?: GundamSignals;
+  readonly blindBox?: BlindBoxSignals;
+  readonly officialPriceCents: number | null;
+  readonly nameTokens: readonly string[];
+}
+
+export interface ProductMatchProjection {
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: unknown;
+  readonly category: ToyCategory | OfferCategory | string;
+  readonly series: string | null;
+  readonly modelCode: string | null;
+  readonly barcode: string | null;
+  readonly officialPriceCents: number | null;
+  readonly brand?: {
+    readonly name: string;
+    readonly nameZh: string;
+  } | null;
+}
+
+export type DimensionName =
+  | 'barcode'
+  | 'modelFamily'
+  | 'modelVariant'
+  | 'grade'
+  | 'scale'
+  | 'version'
+  | 'flags'
+  | 'workSeries'
+  | 'alias'
+  | 'ip'
+  | 'seriesKey'
+  | 'spec'
+  | 'determinacy'
+  | 'edition'
+  | 'sizePct'
+  | 'nameTokens';
+
+export interface DimensionResult {
+  readonly dimension: DimensionName;
+  readonly status: 'match' | 'partial' | 'mismatch' | 'unknown';
+  readonly weight: number;
+  readonly earned: number;
+}
+
+export interface ScoredCandidate {
+  readonly productId: string;
+  readonly score: number;
+  readonly observedWeight: number;
+  readonly structuralObservedWeight: number;
+  readonly sufficientEvidence: boolean;
+  readonly criticalMissing: readonly DimensionName[];
+  readonly hardVetoes: readonly string[];
+  readonly strongEvidence: readonly DimensionName[];
+  readonly dimensions: readonly DimensionResult[];
+}
+
+export type ConfidenceLevel = 'MATCHED' | 'AMBIGUOUS' | 'UNMATCHED';
+
+export type MatchReasonCode =
+  | 'ok'
+  | 'unclassifiable_category'
+  | 'title_internal_conflict'
+  | 'no_candidate'
+  | 'all_vetoed'
+  | 'missing_strong_evidence'
+  | 'insufficient_evidence_weight'
+  | 'critical_field_missing'
+  | 'low_score'
+  | 'ambiguous_margin'
+  | 'price_outlier'
+  | 'price_suspicious'
+  | 'manual_locked';
+
+export interface MatchPolicy {
+  readonly matchedScore: number;
+  readonly ambiguousScore: number;
+  readonly minMargin: number;
+  readonly minGundamStructuralWeight: number;
+  readonly minBlindBoxStructuralWeight: number;
+  readonly priceRatioFloor: number;
+  readonly priceRatioCeil: number;
+  readonly specialPriceRatioFloor: number;
+  readonly specialPriceRatioCeil: number;
+  readonly medianDeviationRatio: number;
+  readonly maxCandidatesReported: number;
+}
+
+export const DEFAULT_MATCH_POLICY: MatchPolicy = {
+  matchedScore: 0.8,
+  ambiguousScore: 0.4,
+  minMargin: 0.12,
+  minGundamStructuralWeight: 0.45,
+  minBlindBoxStructuralWeight: 0.6,
+  priceRatioFloor: 0.4,
+  priceRatioCeil: 3.0,
+  specialPriceRatioFloor: 0.5,
+  specialPriceRatioCeil: 5.0,
+  medianDeviationRatio: 0.3,
+  maxCandidatesReported: 3,
+};
+
+export function createMatchPolicy(overrides: Partial<MatchPolicy> = {}): MatchPolicy {
+  return {
+    ...DEFAULT_MATCH_POLICY,
+    ...overrides,
+  };
+}
+
+export interface ClassificationResult {
+  readonly offerKey: string;
+  readonly confidence: ConfidenceLevel;
+  readonly category: OfferCategory;
+  readonly productId: string | null;
+  readonly score: number | null;
+  readonly margin: number | null;
+  readonly reason: MatchReasonCode;
+  readonly candidates: readonly ScoredCandidate[];
+  readonly warnings: readonly string[];
+}
+
+export type PriceGuardStatus = 'ok' | 'price_outlier' | 'price_suspicious';
+
+export interface ClassifiedOfferEntry {
+  readonly offer: NormalizedOffer;
+  readonly cnyPriceCents: number;
+  readonly classification: ClassificationResult;
+  readonly action?:
+    | 'created'
+    | 'updated'
+    | 'manual_binding_preserved'
+    | 'rebind_pending'
+    | 'rebound'
+    | 'skipped_price_guard'
+    | 'dry_run';
+}
+
+export interface ClassifyReport {
+  readonly totalInput: number;
+  readonly matched: readonly ClassifiedOfferEntry[];
+  readonly ambiguous: readonly ClassifiedOfferEntry[];
+  readonly unmatched: readonly ClassifiedOfferEntry[];
+  readonly rejected: readonly RejectedOffer[];
+  readonly persistedCount: number;
+  readonly snapshotsUpserted: number;
+  readonly warnings: readonly string[];
+}

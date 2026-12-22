@@ -8,6 +8,35 @@ import {
 } from '../../utils/format';
 import type { PlatformOfferDto, PricePointDto, ProductDetailDto } from '../../utils/types';
 
+/** 微信订阅消息模板 ID（需在微信小程序后台配置，与后端 WECHAT_SUBSCRIBE_TEMPLATE_ID 保持一致，默认留空） */
+const PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID = '';
+
+type SubscribeStatus = 'accepted' | 'rejected' | 'skipped';
+
+/**
+ * 请求微信降价订阅消息授权。
+ * 必须在用户点击手势直接触发的调用链内同步发起，且无论结果如何均不阻塞提醒保存。
+ */
+function requestPriceAlertSubscribe(templateId: string): Promise<SubscribeStatus> {
+  const trimmedId = templateId.trim();
+  if (!trimmedId || typeof wx.requestSubscribeMessage !== 'function') {
+    return Promise.resolve('skipped');
+  }
+
+  return new Promise<SubscribeStatus>((resolve) => {
+    wx.requestSubscribeMessage({
+      tmplIds: [trimmedId],
+      success(res) {
+        resolve(res[trimmedId] === 'accept' ? 'accepted' : 'rejected');
+      },
+      fail(err) {
+        // 20004 表示用户关闭了小程序订阅消息主开关
+        resolve(err.errCode === 20004 ? 'rejected' : 'skipped');
+      },
+    });
+  });
+}
+
 interface OfferView extends PlatformOfferDto {
   platformLabel: string;
   conditionLabel: string;
@@ -216,13 +245,21 @@ Page({
           return;
         }
         const targetCnyPriceCents = Math.round(yuan * 100);
-        void request({
-          url: '/me/price-alerts',
-          method: 'POST',
-          data: { productId: detail.id, targetCnyPriceCents },
-        })
-          .then(() => {
-            wx.showToast({ title: '提醒已设置', icon: 'success' });
+        // 在用户点击“确定”的手势回调中直接触发订阅授权，避免置于异步请求之后失效
+        void requestPriceAlertSubscribe(PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID)
+          .then((subscribeStatus) =>
+            request({
+              url: '/me/price-alerts',
+              method: 'POST',
+              data: { productId: detail.id, targetCnyPriceCents },
+            }).then(() => subscribeStatus),
+          )
+          .then((subscribeStatus) => {
+            if (subscribeStatus === 'rejected') {
+              wx.showToast({ title: '已保存提醒，未开启微信通知', icon: 'none' });
+            } else {
+              wx.showToast({ title: '提醒已设置', icon: 'success' });
+            }
           })
           .catch((err: unknown) => {
             wx.showToast({

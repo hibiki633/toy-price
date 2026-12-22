@@ -132,16 +132,17 @@ model Favorite {
 }
 
 model PriceAlert {
-  id                  String     @id @default(cuid())
-  userId              String
-  user                User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  productId           String
-  product             ToyProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
-  targetCnyPriceCents Int
-  enabled             Boolean    @default(true)
-  lastNotifiedAt      DateTime?
-  createdAt           DateTime   @default(now())
-  updatedAt           DateTime   @updatedAt
+  id                     String     @id @default(cuid())
+  userId                 String
+  user                   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId              String
+  product                ToyProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  targetCnyPriceCents    Int
+  enabled                Boolean    @default(true)
+  lastNotifiedAt         DateTime?
+  lastNotifiedPriceCents Int?
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
 
   @@unique([userId, productId])
 }

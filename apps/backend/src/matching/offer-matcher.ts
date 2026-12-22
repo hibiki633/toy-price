@@ -1,0 +1,1232 @@
+import { normalizeOfferTitle } from '../adapters/offer-filter';
+import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+import {
+  BLINDBOX_BRAND_PATTERNS,
+  BLINDBOX_IP_PATTERNS,
+  BLINDBOX_NON_TOY_REGEX,
+  BLINDBOX_SPEC_PATTERNS,
+  GRADE_DEFAULT_SCALE,
+  GRADE_PATTERNS,
+  GUNDAM_ALIAS_CANONICAL,
+  GUNDAM_ASYMMETRIC_FLAGS,
+  GUNDAM_BRAND_PATTERNS,
+  GUNDAM_FLAG_PATTERNS,
+  GUNDAM_VERSION_PATTERNS,
+  GUNDAM_WORK_SERIES,
+  MODEL_CODE_FALSE_POSITIVES,
+  SERIES_NOISE_PATTERNS,
+} from './matching-dictionaries';
+import {
+  type BlindBoxSignals,
+  type BlindBoxSpec,
+  type ClassificationResult,
+  DEFAULT_MATCH_POLICY,
+  type Determinacy,
+  type DimensionName,
+  type DimensionResult,
+  type Grade,
+  type GundamFlag,
+  type GundamSignals,
+  type MatchPolicy,
+  type OfferCategory,
+  type OfferSignals,
+  type PriceGuardStatus,
+  type ProductMatchProjection,
+  type ProductSignals,
+  type Scale,
+  type ScoredCandidate,
+} from './matching.types';
+
+function roundScore(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
+function uniqueOrdered<T>(items: readonly T[]): T[] {
+  return Array.from(new Set(items));
+}
+
+function maskSpan(text: string, start: number, length: number): string {
+  return `${text.slice(0, start)}${' '.repeat(length)}${text.slice(start + length)}`;
+}
+
+/** 校验 EAN-13 / JAN-13 条形码校验位 */
+export function isValidEan13(code: string): boolean {
+  if (!/^\d{13}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const digit = Number(code[i]);
+    sum += i % 2 === 0 ? digit : digit * 3;
+  }
+  const checkDigit = (10 - (sum % 10)) % 10;
+  return checkDigit === Number(code[12]);
+}
+
+/** 校验 12 位 UPC-A 校验位 */
+export function isValidUpc12(code: string): boolean {
+  if (!/^\d{12}$/.test(code)) return false;
+  return isValidEan13(`0${code}`);
+}
+
+/** 将合法的 12 位 UPC-A 或 13 位 EAN/JAN-13 统一归一化为 13 位字符串 */
+export function normalizeBarcode13(code: string): string {
+  const trimmed = code.trim();
+  return /^\d{12}$/.test(trimmed) ? `0${trimmed}` : trimmed;
+}
+
+/** 从标题提取合法的 13 位 EAN/JAN 或 12 位 UPC-A 条形码 */
+export function extractBarcodes(title: string): string[] {
+  const normalized = normalizeOfferTitle(title);
+  const ean13 = (normalized.match(/(?<!\d)\d{13}(?!\d)/g) ?? []).filter(isValidEan13);
+  const upc12 = (normalized.match(/(?<!\d)\d{12}(?!\d)/g) ?? [])
+    .filter(isValidUpc12)
+    .map(normalizeBarcode13);
+  return uniqueOrdered([...ean13, ...upc12]);
+}
+
+/** 将文本切分为用于温和相似度比对的词元集合 */
+export function tokenizeForSimilarity(text: string): string[] {
+  const normalized = normalizeOfferTitle(text)
+    .toLowerCase()
+    .replace(/[【】[\]()（）\-—_·.,，。!！?？/\\|:：]+/g, ' ');
+  const tokens: string[] = [];
+  for (const part of normalized.split(/\s+/)) {
+    if (!part) continue;
+    if (/^[a-z0-9]+$/.test(part)) {
+      if (part.length >= 2) tokens.push(part);
+      continue;
+    }
+    const cjkSegments = part.match(/[\u4e00-\u9fa5]+|[a-z0-9]+/g) ?? [];
+    for (const seg of cjkSegments) {
+      if (/^[a-z0-9]+$/.test(seg)) {
+        if (seg.length >= 2) tokens.push(seg);
+      } else if (seg.length <= 2) {
+        tokens.push(seg);
+      } else {
+        for (let i = 0; i < seg.length - 1; i += 1) {
+          tokens.push(seg.slice(i, i + 2));
+        }
+      }
+    }
+  }
+  return uniqueOrdered(tokens);
+}
+
+function computeTokenDice(a: readonly string[], b: readonly string[]): number {
+  if (a.length === 0 || b.length === 0) return 0;
+  const setB = new Set(b);
+  let intersection = 0;
+  for (const token of a) {
+    if (setB.has(token)) intersection += 1;
+  }
+  return (2 * intersection) / (a.length + b.length);
+}
+
+function matchBrandKey(
+  normalizedUpper: string,
+  patterns: ReadonlyArray<{ key: string; patterns: readonly string[] }>,
+): string | null {
+  for (const entry of patterns) {
+    for (const pat of entry.patterns) {
+      const target = pat.toUpperCase();
+      if (/^[A-Z0-9\s]+$/.test(target)) {
+        const escaped = target.replace(/\s+/g, '\\s*');
+        if (new RegExp(`(?<![A-Z0-9])${escaped}(?![A-Z0-9])`).test(normalizedUpper)) {
+          return entry.key;
+        }
+      } else if (normalizedUpper.includes(target)) {
+        return entry.key;
+      }
+    }
+  }
+  return null;
+}
+
+/** 解析高达拼装模型标题特征 */
+export function parseGundamSignals(title: string): GundamSignals {
+  const normalized = normalizeOfferTitle(title);
+  const upper = normalized.toUpperCase();
+
+  const brandKey = matchBrandKey(upper, GUNDAM_BRAND_PATTERNS);
+
+  // 1. 提取线别（长前缀优先并遮罩，避免 MGEX 再次触发 MG）
+  const grades: Grade[] = [];
+  let gradeWork = upper;
+  for (const { grade, regex } of GRADE_PATTERNS) {
+    regex.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(gradeWork)) !== null) {
+      grades.push(grade);
+      gradeWork = maskSpan(gradeWork, match.index, match[0].length);
+      regex.lastIndex = match.index + match[0].length;
+    }
+  }
+  const uniqueGrades = uniqueOrdered(grades);
+
+  // 2. 提取比例
+  const scales: Scale[] = [];
+  const scaleRegex = /1\s*[/／:：]\s*(12|48|60|72|100|144)(?!\d)/g;
+  let scaleMatch: RegExpExecArray | null;
+  while ((scaleMatch = scaleRegex.exec(gradeWork)) !== null) {
+    scales.push(`1/${scaleMatch[1]}` as Scale);
+  }
+  const uniqueScales = uniqueOrdered(scales);
+
+  // 3. 提取版本号
+  let version: string | null = null;
+  let codeWork = upper;
+  for (const entry of GUNDAM_VERSION_PATTERNS) {
+    entry.regex.lastIndex = 0;
+    const match = entry.regex.exec(codeWork);
+    if (match) {
+      version = entry.version;
+      codeWork = maskSpan(codeWork, match.index, match[0].length);
+      break;
+    }
+  }
+
+  // 4. 提取机体型号与变体（RX-93-v2 / RX-93ff / RX-93 / RX-78-2）
+  const modelFamilies: string[] = [];
+  const modelVariants: string[] = [];
+
+  const hiNuCodeRegex = /(?<![A-Z0-9])RX-93-?[VΝ]2(?![A-Z0-9])/g;
+  let hiNuMatch: RegExpExecArray | null;
+  while ((hiNuMatch = hiNuCodeRegex.exec(codeWork)) !== null) {
+    modelFamilies.push('RX-93-V2');
+    codeWork = maskSpan(codeWork, hiNuMatch.index, hiNuMatch[0].length);
+    hiNuCodeRegex.lastIndex = hiNuMatch.index + hiNuMatch[0].length;
+  }
+
+  const ffCodeRegex = /(?<![A-Z0-9])(RX-93)(FF)(?![A-Z0-9])/g;
+  let ffMatch: RegExpExecArray | null;
+  while ((ffMatch = ffCodeRegex.exec(codeWork)) !== null) {
+    modelFamilies.push(ffMatch[1]);
+    modelVariants.push('ff');
+    codeWork = maskSpan(codeWork, ffMatch.index, ffMatch[0].length);
+    ffCodeRegex.lastIndex = ffMatch.index + ffMatch[0].length;
+  }
+
+  const genericCodeRegex = /(?<![A-Z0-9])([A-Z]{1,5}(?:-[A-Z0-9]{1,5}){1,2})(?![A-Z0-9])/g;
+  let codeMatch: RegExpExecArray | null;
+  while ((codeMatch = genericCodeRegex.exec(codeWork)) !== null) {
+    const token = codeMatch[1];
+    if (
+      MODEL_CODE_FALSE_POSITIVES.has(token) ||
+      /^VER-/.test(token) ||
+      /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE)-/.test(token)
+    ) {
+      continue;
+    }
+    if (/^\d+-\d+$/.test(token)) {
+      continue;
+    }
+    modelFamilies.push(token);
+  }
+  const uniqueFamilies = uniqueOrdered(modelFamilies);
+  const uniqueVariants = uniqueOrdered(modelVariants);
+
+  // 5. 提取工艺与限定标记（先匹配基地/PB并遮罩，再匹配通用“限定”）
+  const flags: GundamFlag[] = [];
+  let flagWork = normalized;
+  for (const entry of GUNDAM_FLAG_PATTERNS) {
+    if (entry.negateRegex && entry.negateRegex.test(flagWork)) {
+      continue;
+    }
+    entry.regex.lastIndex = 0;
+    const match = entry.regex.exec(flagWork);
+    if (match) {
+      flags.push(entry.flag);
+      if (entry.flag === 'GUNDAM_BASE' || entry.flag === 'PB') {
+        flagWork = maskSpan(flagWork, match.index, match[0].length);
+      }
+    }
+  }
+
+  // 6. 提取作品线
+  let workSeries: string | null = null;
+  for (const entry of GUNDAM_WORK_SERIES) {
+    entry.regex.lastIndex = 0;
+    if (entry.regex.test(normalized)) {
+      workSeries = entry.key;
+      break;
+    }
+  }
+
+  // 7. 提取机体别名 canonical 键（长词优先并全量遮罩，防止“海牛高达”中的“牛高达”二次触发）
+  const aliasKeys: string[] = [];
+  let aliasWork = normalized;
+  for (const entry of GUNDAM_ALIAS_CANONICAL) {
+    let matchedEntry = false;
+    for (const pat of entry.patterns) {
+      pat.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pat.exec(aliasWork)) !== null) {
+        matchedEntry = true;
+        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
+        pat.lastIndex = match.index + match[0].length;
+      }
+    }
+    if (matchedEntry) {
+      aliasKeys.push(entry.key);
+    }
+  }
+  const uniqueAliases = uniqueOrdered(aliasKeys);
+
+  // 8. 标题自检
+  const internalConflicts: string[] = [];
+  if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
+  if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
+  if (uniqueFamilies.length > 1 || uniqueAliases.length > 1) {
+    internalConflicts.push('multi_model');
+  }
+  if (uniqueGrades.length === 1 && uniqueScales.length === 1) {
+    const expectedScale = GRADE_DEFAULT_SCALE[uniqueGrades[0]];
+    if (expectedScale !== null && expectedScale !== uniqueScales[0]) {
+      internalConflicts.push('grade_scale_conflict');
+    }
+  }
+
+  return {
+    brandKey,
+    scales: uniqueScales,
+    grades: uniqueGrades,
+    modelFamilies: uniqueFamilies,
+    modelVariants: uniqueVariants,
+    version,
+    flags: uniqueOrdered(flags),
+    workSeries,
+    aliasKeys: uniqueAliases,
+    internalConflicts: uniqueOrdered(internalConflicts),
+  };
+}
+
+/** 解析盲盒/潮玩标题特征 */
+export function parseBlindBoxSignals(title: string): BlindBoxSignals {
+  const normalized = normalizeOfferTitle(title);
+  const upper = normalized.toUpperCase();
+
+  const brandKey = matchBrandKey(upper, BLINDBOX_BRAND_PATTERNS);
+
+  // 提取 IP（多个不同 IP 共现视为标题自检冲突）
+  const ips: string[] = [];
+  let ipWork = normalized;
+  for (const entry of BLINDBOX_IP_PATTERNS) {
+    entry.regex.lastIndex = 0;
+    const match = entry.regex.exec(ipWork);
+    if (match) {
+      ips.push(entry.key);
+      ipWork = maskSpan(ipWork, match.index, match[0].length);
+    }
+  }
+  const uniqueIps = uniqueOrdered(ips);
+
+  // 提取规格（MEGA / 整箱 / 端盒 先于单盒匹配并遮罩）
+  const specs: BlindBoxSpec[] = [];
+  let specWork = normalized;
+  for (const entry of BLINDBOX_SPEC_PATTERNS) {
+    entry.regex.lastIndex = 0;
+    const match = entry.regex.exec(specWork);
+    if (match) {
+      specs.push(entry.spec);
+      specWork = maskSpan(specWork, match.index, match[0].length);
+    }
+  }
+  const uniqueSpecs = uniqueOrdered(specs);
+
+  // 提取确定性（隐藏/确认/整套/随机）
+  const determinacies: Determinacy[] = [];
+  if (/隐藏款|小隐藏|大隐藏|超隐|异色隐藏/.test(normalized)) determinacies.push('HIDDEN');
+  if (/确认款|拆盒不拆袋|拆盒未拆袋|明盒|指定款/.test(normalized)) determinacies.push('CONFIRM');
+  if (/整套不重复|端盒不重复|不重款|全套不重复/.test(normalized)) determinacies.push('FULL_SET');
+  if (/随机盲盒|随机单盒|随机发|盲抽/.test(normalized)) determinacies.push('RANDOM');
+
+  // 提取百分比尺寸
+  let sizePct: number | null = null;
+  if (/1000%/.test(normalized)) sizePct = 1000;
+  else if (/400%/.test(normalized)) sizePct = 400;
+
+  // 提取代数/版本
+  let edition: string | null = null;
+  if (/一代|第一代|第一弹|(?<![A-Z0-9])V1(?![A-Z0-9])/i.test(normalized)) edition = '1';
+  else if (/二代|第二代|第二弹|(?<![A-Z0-9])V2(?![A-Z0-9])/i.test(normalized)) edition = '2';
+  else if (/三代|第三代|第三弹|(?<![A-Z0-9])V3(?![A-Z0-9])/i.test(normalized)) edition = '3';
+  else if (/复刻/.test(normalized)) edition = 'REISSUE';
+
+  // 提取纯系列名（剥离品牌、IP、通用噪词）
+  let seriesWork = normalized;
+  for (const noiseRegex of SERIES_NOISE_PATTERNS) {
+    seriesWork = seriesWork.replace(noiseRegex, ' ');
+  }
+  const seriesKey = seriesWork.replace(/\s+/g, '').trim();
+
+  const internalConflicts: string[] = [];
+  if (uniqueIps.length > 1) internalConflicts.push('multi_ip');
+  if (uniqueSpecs.length > 1 && !(uniqueSpecs.includes('MINI_BEAN') && uniqueSpecs.includes('PENDANT'))) {
+    internalConflicts.push('multi_spec');
+  }
+  if (determinacies.length > 1) internalConflicts.push('multi_determinacy');
+
+  return {
+    brandKey,
+    ipKey: uniqueIps[0] ?? null,
+    seriesKey: seriesKey.length >= 2 ? seriesKey : null,
+    specs: uniqueSpecs,
+    determinacy: determinacies[0] ?? null,
+    edition,
+    sizePct,
+    internalConflicts: uniqueOrdered(internalConflicts),
+  };
+}
+
+/** 根据已提取特征路由报价所属品类 */
+export function detectCategory(
+  gundam: GundamSignals,
+  blindBox: BlindBoxSignals,
+  normalizedTitle = '',
+): OfferCategory {
+  if (BLINDBOX_NON_TOY_REGEX.test(normalizedTitle)) {
+    return 'UNKNOWN';
+  }
+
+  const gundamScore =
+    gundam.grades.length * 2 +
+    gundam.scales.length * 2 +
+    gundam.modelFamilies.length * 2 +
+    gundam.aliasKeys.length * 2 +
+    (gundam.brandKey ? 1 : 0) +
+    (/高达|拼装模型|GUNPLA/i.test(normalizedTitle) ? 1 : 0);
+
+  const blindBoxScore =
+    (blindBox.ipKey ? 3 : 0) +
+    blindBox.specs.length * 2 +
+    (blindBox.determinacy ? 2 : 0) +
+    (blindBox.brandKey ? 1 : 0) +
+    (/盲盒|潮玩/.test(normalizedTitle) ? 1 : 0);
+
+  if (gundamScore === 0 && blindBoxScore === 0) {
+    return 'UNKNOWN';
+  }
+  if (gundamScore > 0 && blindBoxScore === 0) {
+    return 'GUNDAM';
+  }
+  if (blindBoxScore > 0 && gundamScore === 0) {
+    return 'BLIND_BOX';
+  }
+  if (gundamScore > blindBoxScore) return 'GUNDAM';
+  if (blindBoxScore > gundamScore) return 'BLIND_BOX';
+  return 'UNKNOWN';
+}
+
+/** 解析外部报价标题的完整特征 */
+export function parseOfferSignals(title: string): OfferSignals {
+  const normalizedTitle = normalizeOfferTitle(title);
+  const barcodes = extractBarcodes(normalizedTitle);
+  const gundam = parseGundamSignals(normalizedTitle);
+  const blindBox = parseBlindBoxSignals(normalizedTitle);
+  const category = detectCategory(gundam, blindBox, normalizedTitle);
+  const nameTokens = tokenizeForSimilarity(normalizedTitle);
+
+  if (category === 'GUNDAM') {
+    return { category: 'GUNDAM', barcodes, gundam, nameTokens, normalizedTitle };
+  }
+  if (category === 'BLIND_BOX') {
+    return { category: 'BLIND_BOX', barcodes, blindBox, nameTokens, normalizedTitle };
+  }
+  return {
+    category: 'UNKNOWN',
+    barcodes,
+    reason: BLINDBOX_NON_TOY_REGEX.test(normalizedTitle) ? 'non_toy_category' : 'insufficient_signals',
+    nameTokens,
+    normalizedTitle,
+  };
+}
+
+interface StructuredAliasesV2 {
+  v?: number;
+  brandKey?: string | null;
+  names?: string[];
+  gundam?: Partial<{
+    modelFamily: string | null;
+    modelVariant: string | null;
+    grade: Grade | null;
+    scale: Scale | null;
+    version: string | null;
+    flags: GundamFlag[];
+    workSeries: string | null;
+    aliasKeys: string[];
+  }>;
+  blindBox?: Partial<{
+    ipKey: string | null;
+    seriesKey: string | null;
+    spec: BlindBoxSpec | null;
+    determinacy: Determinacy | null;
+    edition: string | null;
+    sizePct: number | null;
+  }>;
+}
+
+function resolveBrandKeyFromProduct(
+  product: ProductMatchProjection,
+  category: OfferCategory,
+): string | null {
+  const brandText = `${product.brand?.name ?? ''} ${product.brand?.nameZh ?? ''}`.toUpperCase();
+  if (!brandText.trim()) return null;
+  return category === 'GUNDAM'
+    ? matchBrandKey(brandText, GUNDAM_BRAND_PATTERNS)
+    : matchBrandKey(brandText, BLINDBOX_BRAND_PATTERNS);
+}
+
+/** 从标准库 ToyProduct 投影提取用于比对的结构化特征（兼容旧版 string[] 与新版 v2 aliases） */
+export function extractProductSignals(product: ProductMatchProjection): ProductSignals {
+  const category: OfferCategory =
+    product.category === 'GUNDAM' || product.category === 'BLIND_BOX' ? product.category : 'UNKNOWN';
+
+  const legacyAliases: string[] = [];
+  let structured: StructuredAliasesV2 | null = null;
+  if (Array.isArray(product.aliases)) {
+    for (const item of product.aliases) {
+      if (typeof item === 'string' && item.trim()) {
+        legacyAliases.push(item.trim());
+      }
+    }
+  } else if (product.aliases && typeof product.aliases === 'object') {
+    structured = product.aliases as StructuredAliasesV2;
+    if (Array.isArray(structured.names)) {
+      for (const item of structured.names) {
+        if (typeof item === 'string' && item.trim()) {
+          legacyAliases.push(item.trim());
+        }
+      }
+    }
+  }
+
+  const combinedText = [product.name, product.series ?? '', product.modelCode ?? '', ...legacyAliases]
+    .filter(Boolean)
+    .join(' ');
+  const nameTokens = tokenizeForSimilarity(combinedText);
+
+  if (category === 'GUNDAM') {
+    const parsed = parseGundamSignals(combinedText);
+    const s = structured?.gundam;
+    const brandKey =
+      structured?.brandKey ?? parsed.brandKey ?? resolveBrandKeyFromProduct(product, 'GUNDAM');
+    const gundam: GundamSignals = {
+      brandKey,
+      scales: s?.scale ? [s.scale] : parsed.scales,
+      grades: s?.grade ? [s.grade] : parsed.grades,
+      modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
+      modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
+      version: s?.version ?? parsed.version,
+      flags: s?.flags ? s.flags : parsed.flags,
+      workSeries: s?.workSeries ?? parsed.workSeries,
+      aliasKeys: s?.aliasKeys ? s.aliasKeys : parsed.aliasKeys,
+      internalConflicts: [],
+    };
+    return {
+      productId: product.id,
+      category,
+      brandKey,
+      barcode: product.barcode?.trim() || null,
+      gundam,
+      officialPriceCents: product.officialPriceCents ?? null,
+      nameTokens,
+    };
+  }
+
+  if (category === 'BLIND_BOX') {
+    const parsedName = parseBlindBoxSignals(product.name);
+    const parsedSeries = parseBlindBoxSignals(product.series || product.name);
+    const s = structured?.blindBox;
+    const brandKey =
+      structured?.brandKey ??
+      parsedName.brandKey ??
+      resolveBrandKeyFromProduct(product, 'BLIND_BOX');
+    const blindBox: BlindBoxSignals = {
+      brandKey,
+      ipKey: s?.ipKey ?? parsedSeries.ipKey ?? parsedName.ipKey,
+      seriesKey: s?.seriesKey !== undefined ? s.seriesKey : (parsedSeries.seriesKey ?? parsedName.seriesKey),
+      specs: s?.spec ? [s.spec] : parsedName.specs,
+      determinacy: s?.determinacy !== undefined ? s.determinacy : parsedName.determinacy,
+      edition: s?.edition !== undefined ? s.edition : parsedName.edition,
+      sizePct: s?.sizePct !== undefined ? s.sizePct : parsedName.sizePct,
+      internalConflicts: [],
+    };
+    return {
+      productId: product.id,
+      category,
+      brandKey,
+      barcode: product.barcode?.trim() || null,
+      blindBox,
+      officialPriceCents: product.officialPriceCents ?? null,
+      nameTokens,
+    };
+  }
+
+  return {
+    productId: product.id,
+    category: 'UNKNOWN',
+    brandKey: null,
+    barcode: product.barcode?.trim() || null,
+    officialPriceCents: product.officialPriceCents ?? null,
+    nameTokens,
+  };
+}
+
+function hasIntersection(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  const setB = new Set(b);
+  return a.some((item) => setB.has(item));
+}
+
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setB = new Set(b);
+  return a.every((item) => setB.has(item));
+}
+
+function makeVetoedCandidate(
+  productId: string,
+  hardVetoes: readonly string[],
+  strongEvidence: readonly DimensionName[] = [],
+  dimensions: readonly DimensionResult[] = [],
+): ScoredCandidate {
+  return {
+    productId,
+    score: 0,
+    observedWeight: 0,
+    structuralObservedWeight: 0,
+    sufficientEvidence: false,
+    criticalMissing: [],
+    hardVetoes,
+    strongEvidence,
+    dimensions,
+  };
+}
+
+/** 评估单个候选标准商品对外部报价的匹配度与 Hard Veto（v2：显式证据 + 可比维度归一化 + 关键缺失门禁） */
+export function evaluateCandidate(
+  offer: OfferSignals,
+  product: ProductSignals,
+  policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+): ScoredCandidate {
+  const hardVetoes: string[] = [];
+  const strongEvidence: DimensionName[] = [];
+  const criticalMissing: DimensionName[] = [];
+  const dimensions: DimensionResult[] = [];
+
+  if (offer.category === 'UNKNOWN' || offer.category !== product.category) {
+    hardVetoes.push('category_mismatch');
+    return makeVetoedCandidate(product.productId, hardVetoes, strongEvidence, dimensions);
+  }
+
+  let barcodeMatched = false;
+  if (offer.barcodes.length > 0 && product.barcode) {
+    const normalizedProdBarcode = normalizeBarcode13(product.barcode);
+    if (offer.barcodes.includes(normalizedProdBarcode) || offer.barcodes.includes(product.barcode)) {
+      barcodeMatched = true;
+      strongEvidence.push('barcode');
+      dimensions.push({ dimension: 'barcode', status: 'match', weight: 1, earned: 1 });
+    } else {
+      hardVetoes.push('barcode_mismatch');
+      dimensions.push({ dimension: 'barcode', status: 'mismatch', weight: 1, earned: 0 });
+    }
+  }
+
+  if (offer.category === 'GUNDAM' && product.gundam) {
+    const og = offer.gundam;
+    const pg = product.gundam;
+
+    if (og.brandKey && pg.brandKey && og.brandKey !== pg.brandKey) {
+      hardVetoes.push('brand_mismatch');
+    }
+    if (og.grades.length > 0 && pg.grades.length > 0 && !hasIntersection(og.grades, pg.grades)) {
+      hardVetoes.push('grade_mismatch');
+    }
+    if (og.scales.length > 0 && pg.scales.length > 0 && !hasIntersection(og.scales, pg.scales)) {
+      hardVetoes.push('scale_mismatch');
+    }
+    if (
+      og.modelFamilies.length > 0 &&
+      pg.modelFamilies.length > 0 &&
+      !hasIntersection(og.modelFamilies, pg.modelFamilies)
+    ) {
+      hardVetoes.push('model_family_mismatch');
+    }
+    if (
+      og.aliasKeys.length > 0 &&
+      pg.aliasKeys.length > 0 &&
+      !hasIntersection(og.aliasKeys, pg.aliasKeys)
+    ) {
+      hardVetoes.push('alias_mismatch');
+    }
+    if (!sameStringSet(og.modelVariants, pg.modelVariants)) {
+      hardVetoes.push('model_variant_mismatch');
+    }
+    if (og.version && pg.version && og.version !== pg.version) {
+      hardVetoes.push('version_mismatch');
+    }
+
+    const offerAsym = og.flags.filter((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
+    const prodAsym = pg.flags.filter((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
+    if (!sameStringSet(offerAsym, prodAsym)) {
+      hardVetoes.push('flag_asymmetry');
+    }
+
+    const familyMatch = hasIntersection(og.modelFamilies, pg.modelFamilies);
+    if (familyMatch) strongEvidence.push('modelFamily');
+
+    const aliasMatch = hasIntersection(og.aliasKeys, pg.aliasKeys);
+    if (aliasMatch) strongEvidence.push('alias');
+
+    if (hardVetoes.length > 0) {
+      return makeVetoedCandidate(product.productId, hardVetoes, strongEvidence, dimensions);
+    }
+
+    if (barcodeMatched) {
+      return {
+        productId: product.productId,
+        score: 1,
+        observedWeight: 1,
+        structuralObservedWeight: 1,
+        sufficientEvidence: true,
+        criticalMissing: [],
+        hardVetoes,
+        strongEvidence,
+        dimensions,
+      };
+    }
+
+    let earned = 0;
+    let structuralWeight = 0;
+    let totalWeight = 0;
+
+    const addDim = (
+      dimension: DimensionName,
+      status: DimensionResult['status'],
+      weight: number,
+      dimEarned: number,
+      structural: boolean,
+    ) => {
+      dimensions.push({ dimension, status, weight, earned: roundScore(dimEarned) });
+      totalWeight += weight;
+      earned += dimEarned;
+      if (structural && status === 'match') structuralWeight += weight;
+    };
+
+    // 1. 核心型号（0.35）：双方已知命中才计入，不惩罚标题省略型号的真实报价
+    if (familyMatch) {
+      addDim('modelFamily', 'match', 0.35, 0.35, true);
+    }
+
+    // 2. canonical 别名（0.30）：双方有交集才计入，单边有别名不得分
+    if (aliasMatch) {
+      addDim('alias', 'match', 0.3, 0.3, true);
+    }
+
+    // 3. 线别（0.15）
+    if (og.grades.length > 0 && pg.grades.length > 0) {
+      addDim('grade', 'match', 0.15, 0.15, true);
+    }
+
+    // 4. 比例（0.05）
+    if (og.scales.length > 0 && pg.scales.length > 0) {
+      addDim('scale', 'match', 0.05, 0.05, true);
+    }
+
+    // 5. 变体（0.10）：仅双方非空一致时加分（双方均空不白拿分）
+    if (og.modelVariants.length > 0 && pg.modelVariants.length > 0) {
+      addDim('modelVariant', 'match', 0.1, 0.1, true);
+    }
+
+    // 6. 版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；双方均空不计入
+    if (og.version && pg.version) {
+      addDim('version', 'match', 0.15, 0.15, true);
+    } else if (og.version || pg.version) {
+      addDim('version', 'unknown', 0.15, 0, true);
+      criticalMissing.push('version');
+    }
+
+    // 7. 工艺/限定标记（0.10）：仅双方非空一致时加分（双方均空不白拿分）
+    if (offerAsym.length > 0 && prodAsym.length > 0) {
+      addDim('flags', 'match', 0.1, 0.1, true);
+    }
+
+    // 8. 作品线（0.05）：双方已知才计入
+    if (og.workSeries && pg.workSeries) {
+      const matched = og.workSeries === pg.workSeries;
+      addDim('workSeries', matched ? 'match' : 'mismatch', 0.05, matched ? 0.05 : 0, true);
+    }
+
+    // 9. 名称词元相似度（0.05）：常驻归一化分母，但不计入 structuralObservedWeight 门槛
+    const dice = computeTokenDice(offer.nameTokens, product.nameTokens);
+    addDim('nameTokens', dice > 0 ? 'partial' : 'unknown', 0.05, 0.05 * dice, false);
+
+    const observedWeight = roundScore(totalWeight);
+    const structuralObservedWeight = roundScore(structuralWeight);
+    const score = observedWeight > 0 ? roundScore(earned / observedWeight) : 0;
+    const sufficientEvidence =
+      strongEvidence.length > 0 && structuralObservedWeight >= policy.minGundamStructuralWeight;
+
+    return {
+      productId: product.productId,
+      score,
+      observedWeight,
+      structuralObservedWeight,
+      sufficientEvidence,
+      criticalMissing,
+      hardVetoes,
+      strongEvidence,
+      dimensions,
+    };
+  }
+
+  if (offer.category === 'BLIND_BOX' && product.blindBox) {
+    const ob = offer.blindBox;
+    const pb = product.blindBox;
+
+    if (ob.brandKey && pb.brandKey && ob.brandKey !== pb.brandKey) {
+      hardVetoes.push('brand_mismatch');
+    }
+    if (ob.ipKey && pb.ipKey && ob.ipKey !== pb.ipKey) {
+      hardVetoes.push('ip_mismatch');
+    }
+    if (ob.specs.length > 0 && pb.specs.length > 0 && !hasIntersection(ob.specs, pb.specs)) {
+      hardVetoes.push('spec_mismatch');
+    }
+    // 规格双向护栏：任一方为特殊非单盒规格而另一方缺省时硬否决
+    if (ob.specs.length === 0 && pb.specs.some((s) => s !== 'SINGLE_BOX')) {
+      hardVetoes.push('spec_missing_for_special_product');
+    }
+    if (pb.specs.length === 0 && ob.specs.some((s) => s !== 'SINGLE_BOX')) {
+      hardVetoes.push('spec_missing_for_special_offer');
+    }
+    if (ob.sizePct !== null && pb.sizePct !== null && ob.sizePct !== pb.sizePct) {
+      hardVetoes.push('size_pct_mismatch');
+    }
+    if (ob.edition && pb.edition && ob.edition !== pb.edition) {
+      hardVetoes.push('edition_mismatch');
+    }
+    if ((ob.determinacy === 'HIDDEN') !== (pb.determinacy === 'HIDDEN')) {
+      hardVetoes.push('hidden_mismatch');
+    }
+    if (
+      (ob.determinacy === 'CONFIRM' && pb.determinacy === 'RANDOM') ||
+      (ob.determinacy === 'RANDOM' && pb.determinacy === 'CONFIRM') ||
+      (ob.determinacy === 'FULL_SET' && pb.determinacy === 'RANDOM') ||
+      (ob.determinacy === 'RANDOM' && pb.determinacy === 'FULL_SET')
+    ) {
+      hardVetoes.push('determinacy_conflict');
+    }
+
+    const seriesExact = Boolean(ob.seriesKey && pb.seriesKey && ob.seriesKey === pb.seriesKey);
+    if (seriesExact) {
+      strongEvidence.push('seriesKey');
+    }
+
+    if (hardVetoes.length > 0) {
+      return makeVetoedCandidate(product.productId, hardVetoes, strongEvidence, dimensions);
+    }
+
+    if (barcodeMatched) {
+      return {
+        productId: product.productId,
+        score: 1,
+        observedWeight: 1,
+        structuralObservedWeight: 1,
+        sufficientEvidence: true,
+        criticalMissing: [],
+        hardVetoes,
+        strongEvidence,
+        dimensions,
+      };
+    }
+
+    let earned = 0;
+    let structuralWeight = 0;
+    let totalWeight = 0;
+
+    const addDim = (
+      dimension: DimensionName,
+      status: DimensionResult['status'],
+      weight: number,
+      dimEarned: number,
+      structural: boolean,
+    ) => {
+      dimensions.push({ dimension, status, weight, earned: roundScore(dimEarned) });
+      totalWeight += weight;
+      earned += dimEarned;
+      if (structural && status === 'match') structuralWeight += weight;
+    };
+
+    // 1. 系列名（0.50）：双方均空不计入分母；单边缺失计入分母得 0；部分包含需最短子串 >= 3 字且非强证据
+    if (ob.seriesKey && pb.seriesKey) {
+      if (seriesExact) {
+        addDim('seriesKey', 'match', 0.5, 0.5, true);
+      } else {
+        const shorterLen = Math.min(ob.seriesKey.length, pb.seriesKey.length);
+        const isPartial =
+          shorterLen >= 3 &&
+          (pb.seriesKey.includes(ob.seriesKey) || ob.seriesKey.includes(pb.seriesKey));
+        addDim('seriesKey', isPartial ? 'partial' : 'mismatch', 0.5, isPartial ? 0.25 : 0, true);
+      }
+    } else if (ob.seriesKey || pb.seriesKey) {
+      addDim('seriesKey', 'unknown', 0.5, 0, true);
+    }
+
+    // 2. IP（0.25）：双方均空不计入分母；单边缺失计入分母得 0；不等已 Veto
+    if (ob.ipKey && pb.ipKey) {
+      addDim('ip', 'match', 0.25, 0.25, true);
+    } else if (ob.ipKey || pb.ipKey) {
+      addDim('ip', 'unknown', 0.25, 0, true);
+    }
+
+    // 3. 代数/版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；双方均空不计入
+    if (ob.edition && pb.edition) {
+      addDim('edition', 'match', 0.15, 0.15, true);
+    } else if (ob.edition || pb.edition) {
+      addDim('edition', 'unknown', 0.15, 0, true);
+      criticalMissing.push('edition');
+    }
+
+    // 4. 尺寸档位（0.10）：双方已知才计入；不等已 Veto；单边缺失记入 criticalMissing 防 400%/1000% 混配
+    if (ob.sizePct !== null && pb.sizePct !== null) {
+      addDim('sizePct', 'match', 0.1, 0.1, true);
+    } else if (ob.sizePct !== null || pb.sizePct !== null) {
+      addDim('sizePct', 'unknown', 0.1, 0, true);
+      criticalMissing.push('sizePct');
+    }
+
+    // 5. 确定性（0.10）：双方均为 null 或 (offer=null, product=RANDOM) 不计入；单边为 CONFIRM/FULL_SET 记 criticalMissing
+    if (ob.determinacy && pb.determinacy && ob.determinacy === pb.determinacy) {
+      addDim('determinacy', 'match', 0.1, 0.1, true);
+    } else if (
+      (ob.determinacy === 'CONFIRM' || ob.determinacy === 'FULL_SET') &&
+      pb.determinacy === null
+    ) {
+      addDim('determinacy', 'unknown', 0.1, 0, true);
+      criticalMissing.push('determinacy');
+    } else if (
+      (pb.determinacy === 'CONFIRM' || pb.determinacy === 'FULL_SET') &&
+      ob.determinacy === null
+    ) {
+      addDim('determinacy', 'unknown', 0.1, 0, true);
+      criticalMissing.push('determinacy');
+    }
+
+    // 6. 名称词元相似度（0.10）：常驻归一化分母，不计入 structuralObservedWeight 门槛
+    const dice = computeTokenDice(offer.nameTokens, product.nameTokens);
+    addDim('nameTokens', dice > 0 ? 'partial' : 'unknown', 0.1, 0.1 * dice, false);
+
+    const observedWeight = roundScore(totalWeight);
+    const structuralObservedWeight = roundScore(structuralWeight);
+    const score = observedWeight > 0 ? roundScore(earned / observedWeight) : 0;
+    const sufficientEvidence =
+      strongEvidence.length > 0 && structuralObservedWeight >= policy.minBlindBoxStructuralWeight;
+
+    return {
+      productId: product.productId,
+      score,
+      observedWeight,
+      structuralObservedWeight,
+      sufficientEvidence,
+      criticalMissing,
+      hardVetoes,
+      strongEvidence,
+      dimensions,
+    };
+  }
+
+  return makeVetoedCandidate(product.productId, ['category_mismatch'], strongEvidence, dimensions);
+}
+
+/** 对同品类候选商品执行 Hard Veto 过滤并按“证据充足优先 → 得分降序 → 结构权重降序”排序 */
+export function rankCandidates(
+  offer: OfferSignals,
+  products: readonly ProductSignals[],
+  policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+): readonly ScoredCandidate[] {
+  const scored: ScoredCandidate[] = [];
+  for (const product of products) {
+    if (product.category !== offer.category) continue;
+    const candidate = evaluateCandidate(offer, product, policy);
+    if (candidate.hardVetoes.length === 0) {
+      scored.push(candidate);
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (a.sufficientEvidence !== b.sufficientEvidence) {
+      return a.sufficientEvidence ? -1 : 1;
+    }
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.structuralObservedWeight !== a.structuralObservedWeight) {
+      return b.structuralObservedWeight - a.structuralObservedWeight;
+    }
+    return a.productId.localeCompare(b.productId);
+  });
+  return scored;
+}
+
+/** L4 产品级价格二次守卫（相对官方发售价 + 历史快照中位数） */
+export function applyPriceGuard(
+  offerCnyPriceCents: number,
+  productOfficialPriceCents: number | null,
+  historicalMedianCents: number | null,
+  isSpecialEdition = false,
+  policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+): PriceGuardStatus {
+  if (!Number.isFinite(offerCnyPriceCents) || offerCnyPriceCents <= 0) {
+    return 'price_outlier';
+  }
+
+  if (productOfficialPriceCents !== null && productOfficialPriceCents > 0) {
+    const floorRatio = isSpecialEdition ? policy.specialPriceRatioFloor : policy.priceRatioFloor;
+    const ceilRatio = isSpecialEdition ? policy.specialPriceRatioCeil : policy.priceRatioCeil;
+    if (
+      offerCnyPriceCents < Math.floor(productOfficialPriceCents * floorRatio) ||
+      offerCnyPriceCents > Math.ceil(productOfficialPriceCents * ceilRatio)
+    ) {
+      return 'price_outlier';
+    }
+  }
+
+  if (historicalMedianCents !== null && historicalMedianCents > 0) {
+    if (
+      offerCnyPriceCents > Math.ceil(historicalMedianCents * 3) ||
+      offerCnyPriceCents < Math.floor(historicalMedianCents * (1 - policy.medianDeviationRatio))
+    ) {
+      return 'price_suspicious';
+    }
+  }
+
+  return 'ok';
+}
+
+export function isSpecialProductSignals(product?: ProductSignals): boolean {
+  if (!product) return false;
+  if (product.category === 'GUNDAM' && product.gundam) {
+    return product.gundam.flags.some((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
+  }
+  if (product.category === 'BLIND_BOX' && product.blindBox) {
+    return (
+      product.blindBox.determinacy === 'HIDDEN' ||
+      product.blindBox.specs.some((s) => s !== 'SINGLE_BOX')
+    );
+  }
+  return false;
+}
+
+/** 结合候选排序与价格守卫产出确定性归类决策 */
+export function decide(
+  offerKey: string,
+  offer: OfferSignals,
+  ranked: readonly ScoredCandidate[],
+  priceGuard: PriceGuardStatus,
+  policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+  totalCategoryCandidates = ranked.length,
+): ClassificationResult {
+  const reported = ranked.slice(0, policy.maxCandidatesReported);
+  const warnings: string[] = [];
+
+  if (offer.category === 'UNKNOWN') {
+    return {
+      offerKey,
+      confidence: 'UNMATCHED',
+      category: 'UNKNOWN',
+      productId: null,
+      score: null,
+      margin: null,
+      reason: 'unclassifiable_category',
+      candidates: [],
+      warnings,
+    };
+  }
+
+  const internalConflicts =
+    offer.category === 'GUNDAM' ? offer.gundam.internalConflicts : offer.blindBox.internalConflicts;
+  if (internalConflicts.length > 0) {
+    warnings.push(...internalConflicts);
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: null,
+      margin: null,
+      reason: 'title_internal_conflict',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (totalCategoryCandidates === 0) {
+    return {
+      offerKey,
+      confidence: 'UNMATCHED',
+      category: offer.category,
+      productId: null,
+      score: null,
+      margin: null,
+      reason: 'no_candidate',
+      candidates: [],
+      warnings,
+    };
+  }
+
+  if (ranked.length === 0) {
+    return {
+      offerKey,
+      confidence: 'UNMATCHED',
+      category: offer.category,
+      productId: null,
+      score: null,
+      margin: null,
+      reason: 'all_vetoed',
+      candidates: [],
+      warnings,
+    };
+  }
+
+  const top1 = ranked[0];
+  const sameTierSecond =
+    ranked.slice(1).find((c) => c.sufficientEvidence === top1.sufficientEvidence) ?? null;
+  const margin = sameTierSecond ? roundScore(top1.score - sameTierSecond.score) : null;
+
+  if (top1.strongEvidence.length === 0) {
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'missing_strong_evidence',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (!top1.sufficientEvidence) {
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'insufficient_evidence_weight',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (top1.criticalMissing.length > 0) {
+    warnings.push(...top1.criticalMissing.map((field) => `missing:${field}`));
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'critical_field_missing',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (top1.score < policy.ambiguousScore) {
+    return {
+      offerKey,
+      confidence: 'UNMATCHED',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'low_score',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (top1.score <= policy.matchedScore) {
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'low_score',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (margin !== null && margin < policy.minMargin) {
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: 'ambiguous_margin',
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  if (priceGuard !== 'ok') {
+    return {
+      offerKey,
+      confidence: 'AMBIGUOUS',
+      category: offer.category,
+      productId: null,
+      score: top1.score,
+      margin,
+      reason: priceGuard,
+      candidates: reported,
+      warnings,
+    };
+  }
+
+  return {
+    offerKey,
+    confidence: 'MATCHED',
+    category: offer.category,
+    productId: top1.productId,
+    score: top1.score,
+    margin,
+    reason: 'ok',
+    candidates: reported,
+    warnings,
+  };
+}
+
+/** 组合纯函数：完成单条报价的解析、候选排序、价格校验与归类决策 */
+export function classifyOffer(
+  offer: Pick<NormalizedOffer, 'platform' | 'externalItemId' | 'title'>,
+  products: readonly ProductSignals[],
+  priceGuardOrResolver:
+    | PriceGuardStatus
+    | ((topProduct: ProductSignals) => PriceGuardStatus) = 'ok',
+  policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+): ClassificationResult {
+  const offerKey = `${offer.platform}:${offer.externalItemId}`;
+  const signals = parseOfferSignals(offer.title);
+  const categoryCount = products.filter((p) => p.category === signals.category).length;
+  const ranked = rankCandidates(signals, products, policy);
+
+  let priceGuard: PriceGuardStatus = 'ok';
+  if (typeof priceGuardOrResolver === 'function') {
+    const topId = ranked[0]?.productId;
+    const topProduct = topId ? products.find((p) => p.productId === topId) : undefined;
+    if (topProduct) {
+      priceGuard = priceGuardOrResolver(topProduct);
+    }
+  } else {
+    priceGuard = priceGuardOrResolver;
+  }
+
+  return decide(offerKey, signals, ranked, priceGuard, policy, categoryCount);
+}
