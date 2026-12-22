@@ -338,7 +338,7 @@ Page({
       success() {
         wx.showToast({
           title: `已复制${label}信息`,
-          icon: 'success',
+          icon: 'none',
         });
       },
     });
