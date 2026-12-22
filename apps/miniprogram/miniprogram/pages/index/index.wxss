@@ -59,10 +59,24 @@
   margin: 8rpx 0;
 }
 
+.price-block {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4rpx;
+}
+
 .price-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12rpx;
+}
+
+.price-main {
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .price-symbol {
@@ -75,9 +89,23 @@
   color: #e34d59;
   font-size: 38rpx;
   font-weight: 700;
-  margin-right: 12rpx;
+  line-height: 1.1;
+}
+
+.premium-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.official-line {
+  min-width: 0;
 }
 
 .official {
   font-size: 22rpx;
+  line-height: 1.4;
+  margin-top: 4rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

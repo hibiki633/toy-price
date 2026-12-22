@@ -32,20 +32,23 @@
           <t-tag size="small" variant="light">{{item.categoryLabel}}</t-tag>
           <text class="muted-text">{{item.offerCount}} 个报价</text>
         </view>
-        <view class="price-row">
-          <view>
-            <text class="price-symbol">¥</text>
-            <text class="price-value">{{item.lowestPriceText}}</text>
-            <text class="muted-text official">官方参考价 ¥{{item.officialPriceText}}</text>
+        <view class="price-block">
+          <view class="price-row">
+            <view class="price-main">
+              <text class="price-symbol">¥</text>
+              <text class="price-value">{{item.lowestPriceText}}</text>
+            </view>
+            <t-tag
+              wx:if="{{item.premiumText}}"
+              class="premium-tag"
+              size="small"
+              variant="light"
+              theme="{{item.isDiscount ? 'success' : 'danger'}}"
+            >
+              {{item.premiumText}}
+            </t-tag>
           </view>
-          <t-tag
-            wx:if="{{item.premiumText}}"
-            size="small"
-            variant="light"
-            theme="{{item.isDiscount ? 'success' : 'danger'}}"
-          >
-            {{item.premiumText}}
-          </t-tag>
+          <view class="official-line muted-text official">官方参考价 ¥{{item.officialPriceText}}</view>
         </view>
       </view>
     </view>
