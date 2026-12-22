@@ -1,3 +1,8 @@
+.page-container {
+  padding-bottom: calc(140rpx + constant(safe-area-inset-bottom));
+  padding-bottom: calc(140rpx + env(safe-area-inset-bottom));
+}
+
 .sort-bar {
   display: flex;
   gap: 32rpx;

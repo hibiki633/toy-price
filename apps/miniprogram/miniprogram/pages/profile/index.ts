@@ -28,6 +28,10 @@ Page({
   },
 
   onShow() {
+    const tabBar = this.getTabBar?.();
+    if (tabBar && typeof tabBar.setData === 'function') {
+      tabBar.setData({ value: 'profile' });
+    }
     const token = getAccessToken();
     const user = getStoredUser();
     this.setData({ loggedIn: Boolean(token), user });

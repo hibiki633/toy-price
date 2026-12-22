@@ -1,0 +1,21 @@
+<t-tab-bar
+  class="custom-tab-bar"
+  value="{{value}}"
+  bind:change="onChange"
+  theme="normal"
+  split="{{false}}"
+  bordered="{{true}}"
+  fixed="{{true}}"
+  safeAreaInsetBottom="{{true}}"
+  zIndex="{{100}}"
+>
+  <t-tab-bar-item value="index" icon="shop">
+    <text class="tab-label">比价</text>
+  </t-tab-bar-item>
+  <t-tab-bar-item value="search" icon="search">
+    <text class="tab-label">搜索</text>
+  </t-tab-bar-item>
+  <t-tab-bar-item value="profile" icon="user">
+    <text class="tab-label">我的</text>
+  </t-tab-bar-item>
+</t-tab-bar>

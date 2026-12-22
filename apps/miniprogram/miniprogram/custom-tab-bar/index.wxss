@@ -1,0 +1,20 @@
+/* 底栏内容区高度 88rpx + 上下间距 2 * 14rpx = 116rpx（另含 safe-area），与 Tab 页 140rpx 留白保留 24rpx 余量 */
+.custom-tab-bar {
+  --td-tab-bar-bg-color: #ffffff;
+  --td-tab-bar-border-color: #e2e8f0;
+  --td-tab-bar-color: #64748b;
+  --td-tab-bar-active-color: #0052d9;
+  --td-tab-bar-height: 88rpx;
+  --td-spacer: 14rpx;
+  --td-font-body-extraSmall: 22rpx / 30rpx -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Helvetica Neue', sans-serif;
+}
+
+.tab-label {
+  display: inline-block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  line-height: 30rpx;
+  color: inherit;
+  font-weight: inherit;
+}

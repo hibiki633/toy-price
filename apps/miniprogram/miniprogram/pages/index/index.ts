@@ -22,6 +22,13 @@ Page({
     void this.loadProducts();
   },
 
+  onShow() {
+    const tabBar = this.getTabBar?.();
+    if (tabBar && typeof tabBar.setData === 'function') {
+      tabBar.setData({ value: 'index' });
+    }
+  },
+
   onPullDownRefresh() {
     void this.loadProducts().finally(() => {
       wx.stopPullDownRefresh();

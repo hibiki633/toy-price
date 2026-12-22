@@ -27,6 +27,13 @@ Page({
     }
   },
 
+  onShow() {
+    const tabBar = this.getTabBar?.();
+    if (tabBar && typeof tabBar.setData === 'function') {
+      tabBar.setData({ value: 'search' });
+    }
+  },
+
   onKeywordChange(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.setData({ keyword: e.detail.value });
   },
