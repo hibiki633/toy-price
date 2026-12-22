@@ -110,8 +110,13 @@ Page({
     }
   },
 
-  drawPriceChart(history: PricePointDto[]) {
-    if (!history || history.length === 0) return;
+  redrawPriceChart() {
+    if (this.data.alertDialogVisible || !this.data.detail) return;
+    this.drawPriceChart(this.data.detail.priceHistory);
+  },
+
+  drawPriceChart(history: PricePointDto[], retryCount = 0) {
+    if (this.data.alertDialogVisible || !history || history.length === 0) return;
 
     // 按日期聚合每日全平台最低价
     const dailyMap = new Map<string, number>();
@@ -129,15 +134,27 @@ Page({
       .select('#priceChart')
       .fields({ node: true, size: true })
       .exec((res) => {
+        if (this.data.alertDialogVisible) return;
+
         const info = res[0] as {
           node: WechatMiniprogram.Canvas;
           width: number;
           height: number;
         } | null;
-        if (!info?.node) return;
+        if (!info?.node || info.width <= 0 || info.height <= 0) {
+          if (retryCount < 2) {
+            wx.nextTick(() => {
+              if (!this.data.alertDialogVisible) {
+                this.drawPriceChart(history, retryCount + 1);
+              }
+            });
+          }
+          return;
+        }
 
         const canvas = info.node;
         const ctx = canvas.getContext('2d') as {
+          setTransform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
           scale(x: number, y: number): void;
           clearRect(x: number, y: number, w: number, h: number): void;
           beginPath(): void;
@@ -145,29 +162,46 @@ Page({
           lineTo(x: number, y: number): void;
           stroke(): void;
           fillText(text: string, x: number, y: number): void;
+          measureText?(text: string): { width: number };
           strokeStyle: string;
           fillStyle: string;
           lineWidth: number;
           font: string;
+          textAlign: 'left' | 'right' | 'center' | 'start' | 'end';
         };
         const dpr = wx.getWindowInfo().pixelRatio || 2;
         canvas.width = info.width * dpr;
         canvas.height = info.height * dpr;
+        ctx.setTransform?.(1, 0, 0, 1, 0, 0);
         ctx.scale(dpr, dpr);
-
-        const padLeft = 56;
-        const padRight = 16;
-        const padTop = 18;
-        const padBottom = 26;
-        const w = info.width - padLeft - padRight;
-        const h = info.height - padTop - padBottom;
+        ctx.clearRect(0, 0, info.width, info.height);
 
         const values = entries.map(([, v]) => v);
         const minV = Math.min(...values);
         const maxV = Math.max(...values);
         const span = Math.max(100, maxV - minV);
 
-        ctx.clearRect(0, 0, info.width, info.height);
+        const maxLabel = `¥${formatYuan(maxV)}`;
+        const minLabel = `¥${formatYuan(minV)}`;
+        const labelGap = 6;
+        const minLeftMargin = 6;
+
+        ctx.font = '10px sans-serif';
+        const measuredMaxWidth =
+          typeof ctx.measureText === 'function'
+            ? Math.max(ctx.measureText(maxLabel).width, ctx.measureText(minLabel).width)
+            : 0;
+        const maxPadLeft = Math.max(56, Math.floor(info.width * 0.35));
+        const padLeft = Math.min(
+          maxPadLeft,
+          Math.max(56, Math.ceil(measuredMaxWidth) + labelGap + minLeftMargin),
+        );
+        const padRight = 16;
+        const padTop = 18;
+        const padBottom = 26;
+        const w = Math.max(1, info.width - padLeft - padRight);
+        const h = Math.max(1, info.height - padTop - padBottom);
+
         ctx.strokeStyle = '#e2e8f0';
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -176,11 +210,13 @@ Page({
         ctx.lineTo(padLeft + w, padTop + h);
         ctx.stroke();
 
-        // Y 轴高低价刻度
+        // Y 轴高低价刻度（右对齐贴在轴线左侧，避免左侧文字被裁剪）
         ctx.fillStyle = '#64748b';
         ctx.font = '10px sans-serif';
-        ctx.fillText(`¥${formatYuan(maxV)}`, 4, padTop + 4);
-        ctx.fillText(`¥${formatYuan(minV)}`, 4, padTop + h);
+        ctx.textAlign = 'right';
+        ctx.fillText(maxLabel, padLeft - labelGap, padTop + 4);
+        ctx.fillText(minLabel, padLeft - labelGap, padTop + h);
+        ctx.textAlign = 'left';
 
         // 折线路径
         ctx.strokeStyle = '#0052d9';
@@ -194,10 +230,14 @@ Page({
         });
         ctx.stroke();
 
-        // 首尾日期标签
-        ctx.fillText(entries[0][0].slice(5), padLeft, info.height - 6);
+        // 首尾日期标签（尾日期右对齐折线右端，避免被右侧截断）
+        const dateLabelY = padTop + h + 16;
+        ctx.textAlign = 'left';
+        ctx.fillText(entries[0][0].slice(5), padLeft, dateLabelY);
         const lastLabel = entries[entries.length - 1][0].slice(5);
-        ctx.fillText(lastLabel, padLeft + w - 34, info.height - 6);
+        ctx.textAlign = 'right';
+        ctx.fillText(lastLabel, padLeft + w, dateLabelY);
+        ctx.textAlign = 'left';
       });
   },
 
@@ -253,10 +293,15 @@ Page({
 
   onCloseAlertDialog() {
     if (!this.data.alertDialogVisible || this.alertSubmitLock || this.data.alertSubmitting) return;
-    this.setData({
-      alertDialogVisible: false,
-      alertTargetPrice: '',
-    });
+    this.setData(
+      {
+        alertDialogVisible: false,
+        alertTargetPrice: '',
+      },
+      () => {
+        this.redrawPriceChart();
+      },
+    );
   },
 
   onConfirmAlertDialog() {
@@ -294,10 +339,15 @@ Page({
         }).then(() => subscribeStatus),
       )
       .then((subscribeStatus) => {
-        this.setData({
-          alertDialogVisible: false,
-          alertTargetPrice: '',
-        });
+        this.setData(
+          {
+            alertDialogVisible: false,
+            alertTargetPrice: '',
+          },
+          () => {
+            this.redrawPriceChart();
+          },
+        );
         if (subscribeStatus === 'rejected') {
           wx.showToast({ title: '已保存提醒，未开启微信通知', icon: 'none' });
         } else {

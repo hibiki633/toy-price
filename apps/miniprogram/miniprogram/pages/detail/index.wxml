@@ -31,7 +31,8 @@
 
     <view class="card">
       <view class="section-title">近期最低价走势</view>
-      <canvas type="2d" id="priceChart" class="price-chart"></canvas>
+      <canvas wx:if="{{!alertDialogVisible}}" type="2d" id="priceChart" class="price-chart"></canvas>
+      <view wx:else class="price-chart"></view>
     </view>
 
     <view class="card">
