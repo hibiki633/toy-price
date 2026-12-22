@@ -1,3 +1,4 @@
+import { PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID } from '../../config';
 import { request } from '../../utils/request';
 import {
   CATEGORY_LABELS,
@@ -7,9 +8,6 @@ import {
   formatYuan,
 } from '../../utils/format';
 import type { PlatformOfferDto, PricePointDto, ProductDetailDto } from '../../utils/types';
-
-/** 微信订阅消息模板 ID（需在微信小程序后台配置，与后端 WECHAT_SUBSCRIBE_TEMPLATE_ID 保持一致，默认留空） */
-const PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID = '';
 
 type SubscribeStatus = 'accepted' | 'rejected' | 'skipped';
 
@@ -55,11 +53,18 @@ interface DetailView extends ProductDetailDto {
 }
 
 Page({
+  alertSubmitLock: false,
+
   data: {
     productId: '',
     loading: true,
     errorMessage: '',
     detail: null as DetailView | null,
+    alertDialogVisible: false,
+    alertTargetPrice: '',
+    alertSubmitting: false,
+    alertConfirmBtn: { content: '确定', disabled: false, loading: false },
+    alertCancelBtn: { content: '取消', disabled: false },
   },
 
   onLoad(query: Record<string, string | undefined>) {
@@ -231,43 +236,87 @@ Page({
   },
 
   onSetAlert() {
-    const detail = this.data.detail;
-    if (!detail) return;
-    wx.showModal({
-      title: '设置降价提醒',
-      editable: true,
-      placeholderText: `输入目标价格（元），当前 ¥${detail.lowestPriceText}`,
-      success: (res) => {
-        if (!res.confirm || !res.content) return;
-        const yuan = Number(res.content.trim());
-        if (!Number.isFinite(yuan) || yuan <= 0) {
-          wx.showToast({ title: '请输入有效的正数金额', icon: 'none' });
-          return;
-        }
-        const targetCnyPriceCents = Math.round(yuan * 100);
-        // 在用户点击“确定”的手势回调中直接触发订阅授权，避免置于异步请求之后失效
-        void requestPriceAlertSubscribe(PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID)
-          .then((subscribeStatus) =>
-            request({
-              url: '/me/price-alerts',
-              method: 'POST',
-              data: { productId: detail.id, targetCnyPriceCents },
-            }).then(() => subscribeStatus),
-          )
-          .then((subscribeStatus) => {
-            if (subscribeStatus === 'rejected') {
-              wx.showToast({ title: '已保存提醒，未开启微信通知', icon: 'none' });
-            } else {
-              wx.showToast({ title: '提醒已设置', icon: 'success' });
-            }
-          })
-          .catch((err: unknown) => {
-            wx.showToast({
-              title: err instanceof Error ? err.message : '设置失败',
-              icon: 'none',
-            });
-          });
-      },
+    if (!this.data.detail || this.alertSubmitLock || this.data.alertSubmitting) return;
+    this.setData({
+      alertDialogVisible: true,
+      alertTargetPrice: '',
     });
+  },
+
+  onAlertPriceChange(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    this.setData({ alertTargetPrice: e.detail?.value ?? '' });
+  },
+
+  onAlertPriceClear() {
+    this.setData({ alertTargetPrice: '' });
+  },
+
+  onCloseAlertDialog() {
+    if (!this.data.alertDialogVisible || this.alertSubmitLock || this.data.alertSubmitting) return;
+    this.setData({
+      alertDialogVisible: false,
+      alertTargetPrice: '',
+    });
+  },
+
+  onConfirmAlertDialog() {
+    const detail = this.data.detail;
+    if (!detail || this.alertSubmitLock || this.data.alertSubmitting) return;
+
+    const trimmed = this.data.alertTargetPrice.trim();
+    const yuan = Number(trimmed);
+    const targetCnyPriceCents = Math.round(yuan * 100);
+    if (
+      !trimmed ||
+      !Number.isFinite(yuan) ||
+      yuan <= 0 ||
+      targetCnyPriceCents <= 0 ||
+      targetCnyPriceCents > 2147483647
+    ) {
+      wx.showToast({ title: '请输入有效的正数金额', icon: 'none' });
+      return;
+    }
+
+    this.alertSubmitLock = true;
+    this.setData({
+      alertSubmitting: true,
+      alertConfirmBtn: { content: '保存中...', disabled: true, loading: true },
+      alertCancelBtn: { content: '取消', disabled: true },
+    });
+
+    // 在确认按钮的原生 tap 手势调用链内直接同步触发微信订阅消息授权，规避 iOS 真机回调丢失手势上下文
+    void requestPriceAlertSubscribe(PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID)
+      .then((subscribeStatus) =>
+        request({
+          url: '/me/price-alerts',
+          method: 'POST',
+          data: { productId: detail.id, targetCnyPriceCents },
+        }).then(() => subscribeStatus),
+      )
+      .then((subscribeStatus) => {
+        this.setData({
+          alertDialogVisible: false,
+          alertTargetPrice: '',
+        });
+        if (subscribeStatus === 'rejected') {
+          wx.showToast({ title: '已保存提醒，未开启微信通知', icon: 'none' });
+        } else {
+          wx.showToast({ title: '提醒已设置', icon: 'success' });
+        }
+      })
+      .catch((err: unknown) => {
+        wx.showToast({
+          title: err instanceof Error ? err.message : '设置失败',
+          icon: 'none',
+        });
+      })
+      .finally(() => {
+        this.alertSubmitLock = false;
+        this.setData({
+          alertSubmitting: false,
+          alertConfirmBtn: { content: '确定', disabled: false, loading: false },
+          alertCancelBtn: { content: '取消', disabled: false },
+        });
+      });
   },
 });

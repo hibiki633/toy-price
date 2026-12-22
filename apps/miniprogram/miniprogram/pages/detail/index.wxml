@@ -75,5 +75,31 @@
       </t-button>
       <t-button class="action-btn" theme="primary" bind:tap="onSetAlert">降价提醒</t-button>
     </view>
+
+    <t-dialog
+      visible="{{alertDialogVisible}}"
+      title="设置降价提醒"
+      confirm-btn="{{alertConfirmBtn}}"
+      cancel-btn="{{alertCancelBtn}}"
+      close-on-overlay-click="{{!alertSubmitting}}"
+      bind:confirm="onConfirmAlertDialog"
+      bind:cancel="onCloseAlertDialog"
+      bind:close="onCloseAlertDialog"
+    >
+      <view slot="content" class="alert-dialog-body">
+        <view class="alert-dialog-tip">当前全网最低 ¥{{detail.lowestPriceText}}</view>
+        <t-input
+          class="alert-price-input"
+          type="digit"
+          value="{{alertTargetPrice}}"
+          placeholder="输入目标价格（元）"
+          clearable
+          borderless
+          disabled="{{alertSubmitting}}"
+          bind:change="onAlertPriceChange"
+          bind:clear="onAlertPriceClear"
+        />
+      </view>
+    </t-dialog>
   </block>
 </view>

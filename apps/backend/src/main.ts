@@ -33,9 +33,14 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup('docs', app, document);
 
   const port = Number(process.env['PORT'] ?? 3000);
-  await app.listen(port);
-  console.log(`Toy Price API running at http://localhost:${port}/${apiPrefix}/${apiVersion}`);
-  console.log(`Swagger docs available at http://localhost:${port}/docs`);
+  const host = process.env['HOST']?.trim() || '0.0.0.0';
+  await app.listen(port, host);
+  const previewHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+  console.log(`Toy Price API listening at http://${host}:${port}/${apiPrefix}/${apiVersion}`);
+  console.log(
+    `Local preview available at http://${previewHost}:${port}/${apiPrefix}/${apiVersion}`,
+  );
+  console.log(`Swagger docs available at http://${previewHost}:${port}/docs`);
 }
 
 void bootstrap();

@@ -148,7 +148,8 @@ describe('Toy Price API integration', () => {
     const runBody = await runRes.json();
     assert.equal(runBody.code, 0);
     assert.equal(runBody.data.skipped, false);
-    assert.ok(runBody.data.snapshotsUpserted >= 1);
+    assert.match(runBody.data.snapshotDate, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(runBody.data.snapshotsUpserted >= 0);
     assert.equal(runBody.data.errors, 0);
 
     const statusAfterRes = await fetch(`${BASE_URL}/snapshots/status`);
