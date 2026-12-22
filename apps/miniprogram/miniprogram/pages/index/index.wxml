@@ -36,7 +36,7 @@
           <view>
             <text class="price-symbol">¥</text>
             <text class="price-value">{{item.lowestPriceText}}</text>
-            <text class="muted-text official">官价 ¥{{item.officialPriceText}}</text>
+            <text class="muted-text official">官方参考价 ¥{{item.officialPriceText}}</text>
           </view>
           <t-tag
             wx:if="{{item.premiumText}}"

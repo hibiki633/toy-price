@@ -33,7 +33,7 @@ export function formatPremiumText(rate?: number | null): string {
     return `溢价 +${rate}%`;
   }
   if (rate < 0) {
-    return `低于官价 ${rate}%`;
+    return `低于官方参考价 ${rate}%`;
   }
-  return '持平官价';
+  return '持平官方参考价';
 }
