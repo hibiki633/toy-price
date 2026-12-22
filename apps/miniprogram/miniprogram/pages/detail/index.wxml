@@ -26,7 +26,7 @@
           {{detail.premiumText}}
         </t-tag>
       </view>
-      <view class="muted-text">官方参考价：¥{{detail.officialPriceText}}</view>
+      <view class="muted-text">官方参考价：¥{{detail.officialPriceText}}<text wx:if="{{detail.officialJpyNote}}">（{{detail.officialJpyNote}}）</text></view>
     </view>
 
     <view class="card">

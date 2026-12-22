@@ -4,6 +4,7 @@ import {
   CATEGORY_LABELS,
   CONDITION_LABELS,
   PLATFORM_LABELS,
+  formatOfficialJpyNote,
   formatPremiumText,
   formatYuan,
 } from '../../utils/format';
@@ -61,6 +62,7 @@ interface DetailView extends ProductDetailDto {
   categoryLabel: string;
   lowestPriceText: string;
   officialPriceText: string;
+  officialJpyNote: string;
   premiumText: string;
   isDiscount: boolean;
   offerViews: OfferView[];
@@ -130,6 +132,11 @@ Page({
         categoryLabel: CATEGORY_LABELS[data.category],
         lowestPriceText: formatYuan(data.lowestCnyPriceCents),
         officialPriceText: formatYuan(data.officialPriceCents),
+        officialJpyNote: formatOfficialJpyNote(
+          data.officialCurrency,
+          data.officialOriginalAmount,
+          data.lowestCnyPriceCents,
+        ),
         premiumText: formatPremiumText(data.premiumRatePercent),
         isDiscount: (data.premiumRatePercent ?? 0) < 0,
         offerViews,

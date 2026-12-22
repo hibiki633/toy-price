@@ -72,3 +72,24 @@ export function calculatePremiumRate(
   const rate = ((currentCnyCents - officialCnyCents) / officialCnyCents) * 100;
   return Math.round(rate * 10) / 10;
 }
+
+/**
+ * 计算当前人民币价格折合日元官价的“算率”（保留 1 位小数）
+ * 例如：官价 4500 日元、现价 ¥219.00（21900 分）-> 21900 / 4500 = 4.866... -> 返回 4.9
+ */
+export function calculateYenMultiplier(
+  currentCnyCents: number,
+  officialJpyAmount: number | null | undefined,
+): number | null {
+  if (
+    officialJpyAmount == null ||
+    !Number.isFinite(officialJpyAmount) ||
+    officialJpyAmount <= 0 ||
+    !Number.isFinite(currentCnyCents) ||
+    currentCnyCents < 0
+  ) {
+    return null;
+  }
+
+  return Math.round((currentCnyCents * 10) / officialJpyAmount) / 10;
+}

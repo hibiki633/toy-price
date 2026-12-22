@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CurrencyCode } from '@toy-price/api-types';
 import {
   calculatePremiumRate,
+  calculateYenMultiplier,
   centsToYuan,
   convertToCnyCents,
   yuanToCents,
@@ -26,5 +27,20 @@ describe('price utilities', () => {
     assert.equal(calculatePremiumRate(8000, 10000), -20);
     assert.equal(calculatePremiumRate(8000, 0), null);
     assert.equal(calculatePremiumRate(8000, null), null);
+  });
+
+  it('calculates Gundam yen multiplier with boundary validation', () => {
+    assert.equal(calculateYenMultiplier(21900, 4500), 4.9);
+    assert.equal(calculateYenMultiplier(20000, 4000), 5);
+    assert.equal(calculateYenMultiplier(0, 4500), 0);
+    assert.equal(calculateYenMultiplier(21900, null), null);
+    assert.equal(calculateYenMultiplier(21900, undefined), null);
+    assert.equal(calculateYenMultiplier(21900, 0), null);
+    assert.equal(calculateYenMultiplier(21900, -4500), null);
+    assert.equal(calculateYenMultiplier(21900, Number.NaN), null);
+    assert.equal(calculateYenMultiplier(21900, Number.POSITIVE_INFINITY), null);
+    assert.equal(calculateYenMultiplier(-100, 4500), null);
+    assert.equal(calculateYenMultiplier(Number.NaN, 4500), null);
+    assert.equal(calculateYenMultiplier(Number.POSITIVE_INFINITY, 4500), null);
   });
 });

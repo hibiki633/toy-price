@@ -37,3 +37,43 @@ export function formatPremiumText(rate?: number | null): string {
   }
   return '持平官方参考价';
 }
+
+export function calculateYenMultiplier(
+  currentCnyCents?: number | null,
+  officialJpyAmount?: number | null,
+): number | null {
+  if (
+    typeof officialJpyAmount !== 'number' ||
+    !Number.isFinite(officialJpyAmount) ||
+    officialJpyAmount <= 0 ||
+    typeof currentCnyCents !== 'number' ||
+    !Number.isFinite(currentCnyCents) ||
+    currentCnyCents < 0
+  ) {
+    return null;
+  }
+  return Math.round((currentCnyCents * 10) / officialJpyAmount) / 10;
+}
+
+export function formatOfficialJpyNote(
+  officialCurrency?: string,
+  officialOriginalAmount?: number | null,
+  lowestCnyPriceCents?: number | null,
+): string {
+  if (
+    officialCurrency !== 'JPY' ||
+    typeof officialOriginalAmount !== 'number' ||
+    !Number.isFinite(officialOriginalAmount) ||
+    officialOriginalAmount <= 0 ||
+    typeof lowestCnyPriceCents !== 'number' ||
+    !Number.isFinite(lowestCnyPriceCents) ||
+    lowestCnyPriceCents <= 0
+  ) {
+    return '';
+  }
+  const multiplier = calculateYenMultiplier(lowestCnyPriceCents, officialOriginalAmount);
+  if (multiplier === null) {
+    return '';
+  }
+  return `${officialOriginalAmount}日元 · 约${multiplier.toFixed(1)}算`;
+}
