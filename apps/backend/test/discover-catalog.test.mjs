@@ -1,0 +1,587 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
+import {
+  DISCOVER_TABLE_HEADER,
+  buildCatalogTargets,
+  classifyMatchBreakdown,
+  formatDiscoverRow,
+  formatDiscoverSummary,
+  resolveTargetProduct,
+  runDiscover,
+} from '../../../scripts/discover-catalog.mjs';
+
+function makeMatchedEntry(productId, offerKey = 'TAOBAO:1001') {
+  return {
+    offer: { platform: 'TAOBAO', externalItemId: offerKey },
+    cnyPriceCents: 120000,
+    classification: {
+      offerKey,
+      confidence: 'MATCHED',
+      category: 'GUNDAM',
+      productId,
+      score: 0.92,
+      margin: 0.3,
+      reason: 'ok',
+      candidates: [],
+      warnings: [],
+    },
+    action: 'dry_run',
+  };
+}
+
+describe('discover-catalog target vs cross-product match breakdown', () => {
+  it('counts all target matches when every matched offer belongs to target productId', () => {
+    const report = {
+      totalInput: 8,
+      matched: [
+        makeMatchedEntry('prod-mb-red', 'TAOBAO:1'),
+        makeMatchedEntry('prod-mb-red', 'PINDUODUO:2'),
+        makeMatchedEntry('prod-mb-red', 'TAOBAO:3'),
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+
+    const breakdown = classifyMatchBreakdown(report, 'prod-mb-red');
+
+    assert.equal(breakdown.targetResolved, true);
+    assert.equal(breakdown.matched, 3);
+    assert.equal(breakdown.targetMatched, 3);
+    assert.equal(breakdown.crossMatched, 0);
+    assert.equal(breakdown.unknownTargetMatched, 0);
+    assert.equal(breakdown.unknownProductIdMatched, 0);
+  });
+
+  it('counts pure cross-product matches (e.g. searching MB hits MG, searching GFFMC hits PGU)', () => {
+    const mbReport = {
+      totalInput: 10,
+      matched: [
+        makeMatchedEntry('prod-mg-red', 'TAOBAO:101'),
+        makeMatchedEntry('prod-mg-red', 'PINDUODUO:102'),
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+    const mbBreakdown = classifyMatchBreakdown(mbReport, 'prod-mb-red');
+    assert.equal(mbBreakdown.targetResolved, true);
+    assert.equal(mbBreakdown.matched, 2);
+    assert.equal(mbBreakdown.targetMatched, 0);
+    assert.equal(mbBreakdown.crossMatched, 2);
+
+    const gffmcReport = {
+      totalInput: 10,
+      matched: [
+        makeMatchedEntry('prod-pgu-rx78', 'TAOBAO:201'),
+        makeMatchedEntry('prod-pgu-rx78', 'PINDUODUO:202'),
+        makeMatchedEntry('prod-pgu-rx78', 'TAOBAO:203'),
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+    const gffmcBreakdown = classifyMatchBreakdown(gffmcReport, 'prod-gffmc-rx78');
+    assert.equal(gffmcBreakdown.targetResolved, true);
+    assert.equal(gffmcBreakdown.matched, 3);
+    assert.equal(gffmcBreakdown.targetMatched, 0);
+    assert.equal(gffmcBreakdown.crossMatched, 3);
+  });
+
+  it('splits mixed hits accurately with targetMatched + crossMatched === matched', () => {
+    const report = {
+      totalInput: 12,
+      matched: [
+        makeMatchedEntry('prod-mb-sf', 'TAOBAO:301'),
+        makeMatchedEntry('prod-mgex-sf', 'TAOBAO:302'),
+        makeMatchedEntry('prod-mb-sf', 'PINDUODUO:303'),
+        makeMatchedEntry('prod-mr-sf', 'PINDUODUO:304'),
+        makeMatchedEntry('prod-mb-sf', 'TAOBAO:305'),
+      ],
+      persistedCount: 5,
+      coversUpdated: 1,
+    };
+
+    const breakdown = classifyMatchBreakdown(report, 'prod-mb-sf');
+
+    assert.equal(breakdown.targetResolved, true);
+    assert.equal(breakdown.matched, 5);
+    assert.equal(breakdown.targetMatched, 3);
+    assert.equal(breakdown.crossMatched, 2);
+    assert.equal(breakdown.targetMatched + breakdown.crossMatched, breakdown.matched);
+    assert.equal(breakdown.persisted, 5);
+    assert.equal(breakdown.coversUpdated, 1);
+  });
+
+  it('safely falls back to unknown when targetProductId is missing or null', () => {
+    const report = {
+      totalInput: 6,
+      matched: [
+        makeMatchedEntry('prod-mg-red', 'TAOBAO:401'),
+        makeMatchedEntry('prod-pgu-rx78', 'TAOBAO:402'),
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+
+    const breakdown = classifyMatchBreakdown(report, null);
+
+    assert.equal(breakdown.targetResolved, false);
+    assert.equal(breakdown.matched, 2);
+    assert.equal(breakdown.targetMatched, null);
+    assert.equal(breakdown.crossMatched, null);
+    assert.equal(breakdown.unknownTargetMatched, 2);
+    assert.equal(breakdown.unknownProductIdMatched, 0);
+  });
+
+  it('tracks missing/empty/null classification.productId without miscounting as crossMatched', () => {
+    const report = {
+      totalInput: 5,
+      matched: [
+        makeMatchedEntry('prod-target', 'TAOBAO:1'),
+        makeMatchedEntry('prod-other', 'TAOBAO:2'),
+        makeMatchedEntry('', 'TAOBAO:3'),
+        makeMatchedEntry(null, 'TAOBAO:4'),
+        makeMatchedEntry(undefined, 'TAOBAO:5'),
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+
+    const breakdown = classifyMatchBreakdown(report, 'prod-target');
+
+    assert.equal(breakdown.matched, 5);
+    assert.equal(breakdown.targetMatched, 1);
+    assert.equal(breakdown.crossMatched, 1);
+    assert.equal(breakdown.unknownProductIdMatched, 3);
+    assert.equal(
+      breakdown.targetMatched +
+        breakdown.crossMatched +
+        breakdown.unknownTargetMatched +
+        breakdown.unknownProductIdMatched,
+      breakdown.matched,
+    );
+  });
+
+  it('handles null report or malformed matched field safely', () => {
+    const breakdownNull = classifyMatchBreakdown(null, 'prod-target');
+    assert.equal(breakdownNull.input, 0);
+    assert.equal(breakdownNull.matched, 0);
+    assert.equal(breakdownNull.targetMatched, 0);
+    assert.equal(breakdownNull.crossMatched, 0);
+
+    const breakdownBadMatched = classifyMatchBreakdown({ totalInput: 3, matched: 'bad' }, null);
+    assert.equal(breakdownBadMatched.input, 3);
+    assert.equal(breakdownBadMatched.matched, 0);
+    assert.equal(breakdownBadMatched.targetResolved, false);
+    assert.equal(breakdownBadMatched.targetMatched, null);
+  });
+});
+
+describe('discover-catalog target product resolution', () => {
+  const catalog = [
+    {
+      id: 'prod-mb-red',
+      name: 'METAL BUILD 异端高达红色机改',
+      modelCode: 'MBF-P02KAI',
+      barcode: '4573102000001',
+    },
+    {
+      id: 'prod-gffmc-rx78',
+      name: 'GFFMC RX-78-2 元祖高达',
+      modelCode: 'RX-78-2',
+    },
+    {
+      id: 'prod-pgu-rx78',
+      name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+      modelCode: 'RX-78-2',
+    },
+    {
+      id: 'prod-rg-nu',
+      name: 'RG 1/144 ν高达（牛高达）',
+      modelCode: 'RX-93',
+    },
+  ];
+
+  it('resolves unique product by exact name, buildSearchKeyword, cleaned keyword, and unique modelCode', () => {
+    assert.deepEqual(resolveTargetProduct('METAL BUILD 异端高达红色机改', catalog), {
+      productId: 'prod-mb-red',
+      productName: 'METAL BUILD 异端高达红色机改',
+      reason: 'exact_name',
+    });
+
+    assert.deepEqual(resolveTargetProduct('GFFMC　RX-78-2  元祖高达', catalog), {
+      productId: 'prod-gffmc-rx78',
+      productName: 'GFFMC RX-78-2 元祖高达',
+      reason: 'exact_name',
+    });
+
+    assert.deepEqual(resolveTargetProduct('RG ν高达', catalog), {
+      productId: 'prod-rg-nu',
+      productName: 'RG 1/144 ν高达（牛高达）',
+      reason: 'exact_keyword',
+    });
+
+    assert.deepEqual(resolveTargetProduct('RG 1/144 ν高达', catalog), {
+      productId: 'prod-rg-nu',
+      productName: 'RG 1/144 ν高达（牛高达）',
+      reason: 'cleaned_keyword',
+    });
+
+    assert.deepEqual(resolveTargetProduct('MBF-P02KAI', catalog), {
+      productId: 'prod-mb-red',
+      productName: 'METAL BUILD 异端高达红色机改',
+      reason: 'exact_code',
+    });
+  });
+
+  it('returns null when keyword is ambiguous or not found without falling through', () => {
+    // 多个商品共享 modelCode RX-78-2 -> 歧义返回 null
+    const ambiguousCode = resolveTargetProduct('RX-78-2', catalog);
+    assert.equal(ambiguousCode.productId, null);
+    assert.equal(ambiguousCode.reason, 'ambiguous');
+
+    // Tier 1 精确名称冲突时直接判歧义，不降级到更宽松层
+    const duplicateNameCatalog = [
+      { id: 'p1', name: '测试高达', modelCode: 'UNIQUE-A' },
+      { id: 'p2', name: '测试高达', modelCode: 'UNIQUE-B' },
+    ];
+    const tierConflict = resolveTargetProduct('测试高达', duplicateNameCatalog);
+    assert.equal(tierConflict.productId, null);
+    assert.equal(tierConflict.reason, 'ambiguous');
+
+    // 临时关键词不存在 -> not_found，不做子串误匹配
+    const notFound = resolveTargetProduct('异端高达', catalog);
+    assert.equal(notFound.productId, null);
+    assert.equal(notFound.reason, 'not_found');
+  });
+
+  it('builds catalog targets with collision detection and missing-id safety', () => {
+    const products = [
+      { id: 'p-1', name: 'METAL BUILD 异端高达红色机改', modelCode: 'MBF-P02KAI' },
+      { id: 'p-2', name: 'MG 1/100 自由高达（初版）', modelCode: 'ZGMF-X10A' },
+      { id: 'p-3', name: 'MG 1/100 自由高达（再版）', modelCode: 'ZGMF-X10A' },
+      { id: '', name: '缺ID商品', modelCode: 'NO-ID' },
+      { id: 'p-empty', name: '', modelCode: '' },
+    ];
+
+    const targets = buildCatalogTargets(products);
+
+    assert.equal(targets.length, 3);
+    assert.deepEqual(targets[0], {
+      name: 'METAL BUILD 异端高达红色机改',
+      keyword: 'METAL BUILD 异端高达红色机改',
+      targetProductId: 'p-1',
+      targetStatus: 'unique',
+    });
+    assert.equal(targets[1].targetProductId, null);
+    assert.equal(targets[1].targetStatus, 'ambiguous_keyword');
+    assert.match(targets[1].name, /同关键词2款商品/);
+    assert.equal(targets[2].targetProductId, null);
+    assert.equal(targets[2].targetStatus, 'missing_id');
+  });
+});
+
+describe('discover-catalog runDiscover formatting and end-to-end orchestration', () => {
+  it('outputs targetMatched=0 and crossMatched>0 for single --keyword dry-run with cross hits', async () => {
+    const logs = [];
+    const errors = [];
+    const warns = [];
+
+    const result = await runDiscover(
+      {
+        apply: false,
+        limit: 10,
+        delay: 0,
+        apiUrl: 'http://127.0.0.1:3000/api/v1',
+        keyword: 'METAL BUILD 异端高达红色机改',
+      },
+      {
+        adminToken: 'test-token',
+        fetchAllProducts: async () => [
+          { id: 'prod-mb-red', name: 'METAL BUILD 异端高达红色机改', modelCode: 'MBF-P02KAI' },
+          { id: 'prod-mg-red', name: 'MG 1/100 异端高达红色机改', modelCode: 'MBF-P02KAI' },
+        ],
+        discoverKeyword: async () => ({
+          totalInput: 10,
+          matched: [
+            makeMatchedEntry('prod-mg-red', 'TAOBAO:1'),
+            makeMatchedEntry('prod-mg-red', 'PINDUODUO:2'),
+          ],
+          persistedCount: 0,
+          coversUpdated: 0,
+        }),
+        log: (line) => logs.push(line),
+        warn: (line) => warns.push(line),
+        error: (line) => errors.push(line),
+      },
+    );
+
+    assert.equal(errors.length, 0);
+    assert.equal(warns.length, 0);
+    assert.equal(logs[1], DISCOVER_TABLE_HEADER);
+    assert.equal(
+      logs[2],
+      'METAL BUILD 异端高达红色机改 | METAL BUILD 异端高达红色机改 | 10 | 2 | 0 | 2 | 0 | 0',
+    );
+    assert.match(logs[3], /matched=2 targetMatched=0 crossMatched=2/);
+    assert.equal(result.totals.targetMatched, 0);
+    assert.equal(result.totals.crossMatched, 2);
+  });
+
+  it('safely degrades when --keyword cannot resolve unique target or product fetch fails', async () => {
+    const logs = [];
+    const warns = [];
+
+    const result = await runDiscover(
+      {
+        apply: false,
+        limit: 5,
+        delay: 0,
+        apiUrl: 'http://127.0.0.1:3000/api/v1',
+        keyword: '临时未知关键词',
+      },
+      {
+        adminToken: '',
+        fetchAllProducts: async () => {
+          throw new Error('ECONNREFUSED');
+        },
+        discoverKeyword: async () => ({
+          totalInput: 4,
+          matched: [makeMatchedEntry('prod-any', 'TAOBAO:99')],
+          persistedCount: 0,
+          coversUpdated: 0,
+        }),
+        log: (line) => logs.push(line),
+        warn: (line) => warns.push(line),
+        error: () => {},
+      },
+    );
+
+    assert.equal(warns.length, 1);
+    assert.match(warns[0], /反查标准商品失败/);
+    assert.equal(logs[2], '临时未知关键词 | 临时未知关键词 | 4 | 1 | unknown | unknown | 0 | 0');
+    assert.match(
+      logs[3],
+      /matched=1 targetMatched=unknown crossMatched=unknown unknownTargets=1 unknownTargetMatched=1/,
+    );
+    assert.match(logs[4], /未能反查到唯一标准商品/);
+    assert.equal(result.totals.unknownTargetMatched, 1);
+  });
+
+  it('preserves conservation identity across mixed resolved, unresolved, and failed targets', async () => {
+    const logs = [];
+    const errors = [];
+
+    const { totals } = await runDiscover(
+      {
+        apply: true,
+        limit: 10,
+        delay: 0,
+        apiUrl: 'http://127.0.0.1:3000/api/v1',
+        keyword: '',
+      },
+      {
+        adminToken: 'tok',
+        fetchAllProducts: async () => [
+          { id: 'p-a', name: '商品A' },
+          { id: 'p-b1', name: '商品B（一版）' },
+          { id: 'p-b2', name: '商品B（二版）' },
+          { id: 'p-c', name: '商品C' },
+        ],
+        discoverKeyword: async (_apiUrl, _token, keyword) => {
+          if (keyword === '商品A') {
+            return {
+              totalInput: 5,
+              matched: [makeMatchedEntry('p-a', 'T:1'), makeMatchedEntry('p-c', 'T:2')],
+              persistedCount: 2,
+              coversUpdated: 1,
+            };
+          }
+          if (keyword === '商品B') {
+            return {
+              totalInput: 3,
+              matched: [makeMatchedEntry('p-b1', 'T:3')],
+              persistedCount: 1,
+              coversUpdated: 0,
+            };
+          }
+          throw new Error('HTTP 502 Bad Gateway');
+        },
+        log: (line) => logs.push(line),
+        warn: () => {},
+        error: (line) => errors.push(line),
+      },
+    );
+
+    assert.equal(totals.targets, 3);
+    assert.equal(totals.failed, 1);
+    assert.equal(totals.resolvedTargets, 2);
+    assert.equal(totals.unresolvedTargets, 1);
+    assert.equal(totals.matched, 3);
+    assert.equal(totals.targetMatched, 1);
+    assert.equal(totals.crossMatched, 1);
+    assert.equal(totals.unknownTargetMatched, 1);
+    assert.equal(
+      totals.targetMatched +
+        totals.crossMatched +
+        totals.unknownTargetMatched +
+        totals.unknownProductIdMatched,
+      totals.matched,
+    );
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /ERROR: HTTP 502 Bad Gateway/);
+  });
+
+  it('truncates overly long --keyword consistently for lookup and discover request', async () => {
+    const longPrefix = 'A'.repeat(100);
+    const overlyLongKeyword = `${longPrefix}EXTRA_SUFFIX`;
+    let requestedKeyword = '';
+
+    const { totals } = await runDiscover(
+      {
+        apply: false,
+        limit: 5,
+        delay: 0,
+        apiUrl: 'http://127.0.0.1:3000/api/v1',
+        keyword: overlyLongKeyword,
+      },
+      {
+        adminToken: '',
+        fetchAllProducts: async () => [{ id: 'p-long', name: longPrefix }],
+        discoverKeyword: async (_apiUrl, _token, keyword) => {
+          requestedKeyword = keyword;
+          return {
+            totalInput: 2,
+            matched: [makeMatchedEntry('p-long', 'T:1')],
+            persistedCount: 0,
+            coversUpdated: 0,
+          };
+        },
+        log: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    );
+
+    assert.equal(requestedKeyword, longPrefix);
+    assert.equal(totals.targetMatched, 1);
+    assert.equal(totals.crossMatched, 0);
+  });
+
+  it('formats row and summary helpers cleanly', () => {
+    const row = formatDiscoverRow(
+      { name: 'MB 强袭自由', keyword: 'MB 强袭自由' },
+      {
+        input: 8,
+        matched: 3,
+        targetMatched: 1,
+        crossMatched: 2,
+        targetResolved: true,
+        persisted: 0,
+        coversUpdated: 0,
+      },
+    );
+    assert.equal(row, 'MB 强袭自由 | MB 强袭自由 | 8 | 3 | 1 | 2 | 0 | 0');
+
+    const summary = formatDiscoverSummary(
+      {
+        targets: 2,
+        resolvedTargets: 2,
+        unresolvedTargets: 0,
+        failed: 0,
+        input: 20,
+        matched: 5,
+        targetMatched: 2,
+        crossMatched: 3,
+        unknownTargetMatched: 0,
+        unknownProductIdMatched: 0,
+        persisted: 0,
+        coversUpdated: 0,
+      },
+      'DRY-RUN',
+    );
+    assert.equal(
+      summary,
+      '[db:discover] 总计 (DRY-RUN) targets=2 failed=0 input=20 matched=5 targetMatched=2 crossMatched=3 persisted=0 coversUpdated=0',
+    );
+  });
+
+  it('integrates directly with real OfferClassifyService ClassifyReport output', async () => {
+    const products = [
+      {
+        id: 'prod-mb-red',
+        name: 'METAL BUILD 异端高达红色机改',
+        aliases: ['MB红异端改', 'MB红色异端', 'METAL BUILD Astray Red Frame Kai'],
+        category: 'GUNDAM',
+        series: 'METAL BUILD',
+        modelCode: 'MBF-P02KAI',
+        barcode: null,
+        officialPriceCents: 132000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+      {
+        id: 'prod-mg-red',
+        name: 'MG 1/100 异端高达红色机改',
+        aliases: ['MG红异端改', 'MG红色异端', 'MBF-P02KAI'],
+        category: 'GUNDAM',
+        series: 'MG 1/100',
+        modelCode: 'MBF-P02KAI',
+        barcode: '4573102615000',
+        officialPriceCents: 24000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [
+          {
+            platform: 'TAOBAO',
+            externalItemId: 'tb-mg-red-1',
+            title: '万代拼装模型 MG 1/100 异端高达红色机改 MBF-P02KAI 正版现货',
+            shopName: '高达旗舰店',
+            condition: 'NEW',
+            currency: 'CNY',
+            originalPriceAmount: 23500,
+            inStock: true,
+            jumpType: 'H5_LINK',
+            jumpPayload: 'https://item.taobao.com/item.htm?id=tb-mg-red-1',
+          },
+        ];
+      },
+    };
+
+    const service = new OfferClassifyService(prisma, redis, adapters);
+    const report = await service.discoverAndClassify('METAL BUILD 异端高达红色机改', 5, {
+      dryRun: true,
+    });
+
+    const breakdown = classifyMatchBreakdown(report, 'prod-mb-red');
+    assert.equal(breakdown.targetResolved, true);
+    assert.equal(breakdown.matched, 1);
+    assert.equal(breakdown.targetMatched, 0);
+    assert.equal(breakdown.crossMatched, 1);
+    assert.equal(breakdown.unknownProductIdMatched, 0);
+  });
+});
