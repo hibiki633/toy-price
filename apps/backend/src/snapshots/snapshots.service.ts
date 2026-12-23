@@ -7,7 +7,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { CurrencyCode, PlatformCode } from '@toy-price/api-types';
+import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
@@ -27,6 +27,88 @@ const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
+const TAOBAO_GENERIC_DETAIL_HOSTS = new Set([
+  'item.taobao.com',
+  'detail.tmall.com',
+  'detail.tmall.hk',
+  'detail.m.tmall.com',
+  'chaoshi.detail.tmall.com',
+  'h5.m.taobao.com',
+  'a.m.taobao.com',
+]);
+const TAOBAO_PROMO_QUERY_KEYS = ['union_lens', 'ali_refid', 'ali_trackid', 'tk_cps_ut', 'cps'];
+
+function isValidHttpUrl(raw?: string | null): boolean {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || !/^https?:\/\/\S+$/i.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTaobaoGenericDetailUrl(raw?: string | null): boolean {
+  if (!isValidHttpUrl(raw)) {
+    return false;
+  }
+  const parsed = new URL(raw!.trim());
+  if (!TAOBAO_GENERIC_DETAIL_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return false;
+  }
+  // 详情页 URL 若携带明确联盟推广追踪参数，不视为普通详情页
+  for (const key of TAOBAO_PROMO_QUERY_KEYS) {
+    if (parsed.searchParams.get(key)?.trim()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasValidTaobaoJumpInfo(jumpType?: string | null, jumpPayload?: string | null): boolean {
+  if (typeof jumpPayload !== 'string') {
+    return false;
+  }
+  const trimmed = jumpPayload.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (jumpType === JumpType.H5_LINK) {
+    return isValidHttpUrl(trimmed);
+  }
+  if (jumpType === JumpType.COPY_CODE) {
+    // 历史遗留裸数字 ID 不应视为有效淘口令，允许刷新升级为合法链接
+    return !/^\d+$/.test(trimmed);
+  }
+  return jumpType === JumpType.MINI_PROGRAM;
+}
+
+/**
+ * 判断定时刷新淘宝报价时是否应保留库内既有跳转信息，避免推广链被普通详情页或无效跳转覆盖降级
+ */
+export function shouldPreserveExistingTaobaoJump(
+  existing: { jumpType?: string | null; jumpPayload?: string | null },
+  incoming: { jumpType?: string | null; jumpPayload?: string | null },
+): boolean {
+  if (!hasValidTaobaoJumpInfo(existing.jumpType, existing.jumpPayload)) {
+    return false;
+  }
+  if (!hasValidTaobaoJumpInfo(incoming.jumpType, incoming.jumpPayload)) {
+    return true;
+  }
+  if (incoming.jumpType === JumpType.H5_LINK && isTaobaoGenericDetailUrl(incoming.jumpPayload)) {
+    return true;
+  }
+  return false;
+}
 
 function stripPairedParentheses(text: string): string {
   let result = text;
@@ -219,6 +301,13 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
           offer.currency as CurrencyCode,
         );
 
+        const preserveJump =
+          platform === PlatformCode.TAOBAO &&
+          shouldPreserveExistingTaobaoJump(
+            { jumpType: listing.jumpType, jumpPayload: listing.jumpPayload },
+            { jumpType: offer.jumpType, jumpPayload: offer.jumpPayload },
+          );
+
         await this.prisma.platformListing.update({
           where: { id: listing.id },
           data: {
@@ -228,8 +317,12 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
             originalPriceAmount: offer.originalPriceAmount,
             cnyPriceCents,
             inStock: offer.inStock,
-            jumpType: offer.jumpType,
-            jumpPayload: offer.jumpPayload,
+            ...(!preserveJump
+              ? {
+                  jumpType: offer.jumpType,
+                  jumpPayload: offer.jumpPayload,
+                }
+              : {}),
             lastSyncedAt: new Date(),
           },
         });

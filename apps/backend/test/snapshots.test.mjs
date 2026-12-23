@@ -4,6 +4,7 @@ import {
   SnapshotsService,
   buildDiscoverKeyword,
   normalizeSnapshotDate,
+  shouldPreserveExistingTaobaoJump,
 } from '../dist/snapshots/snapshots.service.js';
 import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
 
@@ -487,5 +488,272 @@ describe('SnapshotsService', () => {
         now: runDate,
       });
     }
+  });
+
+  it('preserves existing Taobao promotion jump info during syncProductListings when refreshed offer downgrades or lacks valid jump', async () => {
+    const updateCalls = [];
+    const listings = [
+      {
+        id: 'tb-promo-keep-detail',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: '10001',
+        jumpType: 'H5_LINK',
+        jumpPayload: 'https://s.click.taobao.com/promo-10001',
+      },
+      {
+        id: 'tb-copy-keep-empty',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: 'open_10002',
+        jumpType: 'COPY_CODE',
+        jumpPayload: '￥ValidTKL10002￥',
+      },
+      {
+        id: 'tb-promo-upgrade',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: '10003',
+        jumpType: 'H5_LINK',
+        jumpPayload: 'https://s.click.taobao.com/old-10003',
+      },
+      {
+        id: 'tb-empty-backfill',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: '10004',
+        jumpType: 'H5_LINK',
+        jumpPayload: '',
+      },
+      {
+        id: 'tb-legacy-bare-copy-repair',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: '10005',
+        jumpType: 'COPY_CODE',
+        jumpPayload: '10005',
+      },
+      {
+        id: 'tb-promo-tracked-detail-update',
+        productId: 'p1',
+        platform: 'TAOBAO',
+        externalItemId: '10006',
+        jumpType: 'H5_LINK',
+        jumpPayload: 'https://s.click.taobao.com/old-10006',
+      },
+      {
+        id: 'pdd-normal',
+        productId: 'p1',
+        platform: 'PINDUODUO',
+        externalItemId: 'Y9pdd1',
+        jumpType: 'MINI_PROGRAM',
+        jumpPayload: 'pages/goods/detail?goods_sign=old',
+      },
+    ];
+
+    const refreshedById = new Map([
+      [
+        '10001',
+        {
+          platform: 'TAOBAO',
+          externalItemId: '10001',
+          title: '更新标题 10001',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 15900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://item.taobao.com/item.htm?id=10001',
+        },
+      ],
+      [
+        'open_10002',
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'open_10002',
+          title: '更新标题 10002',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 16900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: '',
+        },
+      ],
+      [
+        '10003',
+        {
+          platform: 'TAOBAO',
+          externalItemId: '10003',
+          title: '更新标题 10003',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 17900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://uland.taobao.com/coupon/edetail?e=newpromo',
+        },
+      ],
+      [
+        '10004',
+        {
+          platform: 'TAOBAO',
+          externalItemId: '10004',
+          title: '补齐链接 10004',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 18900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://item.taobao.com/item.htm?id=10004',
+        },
+      ],
+      [
+        '10005',
+        {
+          platform: 'TAOBAO',
+          externalItemId: '10005',
+          title: '修复旧裸ID 10005',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 19900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://item.taobao.com/item.htm?id=10005',
+        },
+      ],
+      [
+        '10006',
+        {
+          platform: 'TAOBAO',
+          externalItemId: '10006',
+          title: '带追踪参数深链 10006',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 20900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://detail.tmall.com/item.htm?id=10006&union_lens=track-xyz',
+        },
+      ],
+      [
+        'Y9pdd1',
+        {
+          platform: 'PINDUODUO',
+          externalItemId: 'Y9pdd1',
+          title: '拼多多刷新',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 9900,
+          inStock: true,
+          jumpType: 'MINI_PROGRAM',
+          jumpPayload: 'pages/goods/detail?goods_sign=Y9pdd1',
+        },
+      ],
+    ]);
+
+    const prisma = {
+      platformListing: {
+        async findMany() {
+          return listings;
+        },
+        async update(args) {
+          updateCalls.push(args);
+        },
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(_platform, externalItemId) {
+        return refreshedById.get(externalItemId) ?? null;
+      },
+    };
+
+    const service = new SnapshotsService(createConfig(), prisma, redis, adapters);
+    const result = await service.syncProductListings('p1');
+
+    assert.deepEqual(result, { checked: 7, updated: 7, errors: 0 });
+    const byId = new Map(updateCalls.map((call) => [call.where.id, call.data]));
+
+    // 1. 普通 item.taobao.com 详情页不覆盖既有推广链，但价格与标题照常刷新
+    assert.equal(byId.get('tb-promo-keep-detail').cnyPriceCents, 15900);
+    assert.equal('jumpType' in byId.get('tb-promo-keep-detail'), false);
+    assert.equal('jumpPayload' in byId.get('tb-promo-keep-detail'), false);
+
+    // 2. 空跳转不覆盖既有有效淘口令
+    assert.equal(byId.get('tb-copy-keep-empty').cnyPriceCents, 16900);
+    assert.equal('jumpType' in byId.get('tb-copy-keep-empty'), false);
+    assert.equal('jumpPayload' in byId.get('tb-copy-keep-empty'), false);
+
+    // 3. 新推广链允许更新替换旧推广链
+    assert.equal(byId.get('tb-promo-upgrade').jumpType, 'H5_LINK');
+    assert.equal(
+      byId.get('tb-promo-upgrade').jumpPayload,
+      'https://uland.taobao.com/coupon/edetail?e=newpromo',
+    );
+
+    // 4. 库内空跳转允许用新详情链接补齐
+    assert.equal(byId.get('tb-empty-backfill').jumpType, 'H5_LINK');
+    assert.equal(
+      byId.get('tb-empty-backfill').jumpPayload,
+      'https://item.taobao.com/item.htm?id=10004',
+    );
+
+    // 5. 历史遗留裸数字 COPY_CODE 不被误保护，允许修复为合法 H5_LINK
+    assert.equal(byId.get('tb-legacy-bare-copy-repair').jumpType, 'H5_LINK');
+    assert.equal(
+      byId.get('tb-legacy-bare-copy-repair').jumpPayload,
+      'https://item.taobao.com/item.htm?id=10005',
+    );
+
+    // 6. 带联盟推广追踪参数的详情深链允许更新
+    assert.equal(
+      byId.get('tb-promo-tracked-detail-update').jumpPayload,
+      'https://detail.tmall.com/item.htm?id=10006&union_lens=track-xyz',
+    );
+
+    // 7. 拼多多不受淘宝逻辑影响
+    assert.equal(byId.get('pdd-normal').jumpPayload, 'pages/goods/detail?goods_sign=Y9pdd1');
+
+    // 直接断言辅助函数对其他普通详情域名、空跳转回退及子串防误判
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: 'https://s.click.taobao.com/promo' },
+        { jumpType: 'H5_LINK', jumpPayload: 'https://detail.tmall.com/item.htm?id=123' },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: 'https://item.taobao.com/item.htm?id=123' },
+        { jumpType: 'H5_LINK', jumpPayload: '' },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: '' },
+        { jumpType: 'H5_LINK', jumpPayload: '' },
+      ),
+      false,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: 'https://s.click.taobao.com/promo' },
+        { jumpType: 'H5_LINK', jumpPayload: 'https://m.tb.cn/h.demo?r=item.taobao.com' },
+      ),
+      false,
+    );
   });
 });

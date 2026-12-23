@@ -5,7 +5,9 @@ import { URLSearchParams } from 'node:url';
 import { MockAdapter } from '../dist/adapters/mock.adapter.js';
 import {
   TaobaoAdapter,
+  formatTaobaoTimestamp,
   mapTaobaoItemToOffer,
+  normalizeTaobaoJumpUrl,
   signTaobaoParams,
 } from '../dist/adapters/taobao.adapter.js';
 import { PddAdapter, mapPddItemToOffer, signPddParams } from '../dist/adapters/pdd.adapter.js';
@@ -212,24 +214,421 @@ describe('platform adapters', () => {
   });
 
   it('returns null when Taobao API returns error_response', async (t) => {
+    let fetchCalls = 0;
     const originalFetch = globalThis.fetch;
     t.after(() => {
       globalThis.fetch = originalFetch;
     });
 
-    globalThis.fetch = async () =>
-      createJsonResponse({
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createJsonResponse({
         error_response: { code: 15, msg: 'Remote service error', sub_msg: 'invalid key' },
       });
+    };
 
     const taobao = new TaobaoAdapter(
       createConfig({
         TAOBAO_APP_KEY: 'bad-key',
         TAOBAO_APP_SECRET: 'bad-secret',
+        TAOBAO_ADZONE_ID: '123456',
       }),
     );
     const offer = await taobao.fetchByExternalId('999');
     assert.equal(offer, null);
+    assert.equal(fetchCalls, 1);
+  });
+
+  it('validates TaobaoAdapter isConfigured with required adzone_id and TAOBAO_ENABLED kill switch', async (t) => {
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createJsonResponse({});
+    };
+
+    const fullConfig = {
+      TAOBAO_APP_KEY: 'tb-key',
+      TAOBAO_APP_SECRET: 'tb-secret',
+      TAOBAO_ADZONE_ID: '11223344',
+    };
+
+    assert.equal(new TaobaoAdapter(createConfig(fullConfig)).isConfigured, true);
+    assert.equal(
+      new TaobaoAdapter(createConfig({ ...fullConfig, TAOBAO_ENABLED: '' })).isConfigured,
+      true,
+    );
+    assert.equal(
+      new TaobaoAdapter(createConfig({ ...fullConfig, TAOBAO_ENABLED: 'true' })).isConfigured,
+      true,
+    );
+    assert.equal(
+      new TaobaoAdapter(createConfig({ TAOBAO_APP_KEY: 'k', TAOBAO_APP_SECRET: 's' })).isConfigured,
+      false,
+    );
+    assert.equal(
+      new TaobaoAdapter(createConfig({ ...fullConfig, TAOBAO_ADZONE_ID: '   ' })).isConfigured,
+      false,
+    );
+    assert.equal(
+      new TaobaoAdapter(createConfig({ ...fullConfig, TAOBAO_APP_KEY: '  ' })).isConfigured,
+      false,
+    );
+    assert.equal(
+      new TaobaoAdapter(createConfig({ ...fullConfig, TAOBAO_APP_SECRET: '' })).isConfigured,
+      false,
+    );
+
+    for (const disabledValue of ['false', ' FALSE ', 'False', false]) {
+      const disabledAdapter = new TaobaoAdapter(
+        createConfig({ ...fullConfig, TAOBAO_ENABLED: disabledValue }),
+      );
+      assert.equal(disabledAdapter.isConfigured, false);
+      assert.deepEqual(await disabledAdapter.searchByKeyword('自由高达', 5), []);
+      assert.equal(await disabledAdapter.fetchByExternalId('123456'), null);
+    }
+
+    assert.equal(fetchCalls, 0);
+  });
+
+  it('formats Taobao TOP API Beijing timestamp deterministically', () => {
+    assert.equal(
+      formatTaobaoTimestamp(new Date('2026-12-23T01:02:03.000Z')),
+      '2026-12-23 09:02:03',
+    );
+    assert.equal(
+      formatTaobaoTimestamp(new Date('2024-02-28T16:05:09.999Z')),
+      '2024-02-29 00:05:09',
+    );
+    assert.equal(
+      formatTaobaoTimestamp(new Date('2026-12-31T16:30:00.000Z')),
+      '2027-01-01 00:30:00',
+    );
+  });
+
+  it('guards TaobaoAdapter searchByKeyword boundaries and forwards adzone_id', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      return createJsonResponse({
+        tbk_dg_material_optional_response: {
+          result_list: {
+            map_data: [
+              {
+                item_id: '10001',
+                title: '高达 A',
+                zk_final_price: '120.00',
+                click_url: 'https://s.click.taobao.com/a',
+              },
+              {
+                item_id: '10002',
+                title: '高达 B',
+                zk_final_price: '130.00',
+                click_url: 'https://s.click.taobao.com/b',
+              },
+              {
+                item_id: '10003',
+                title: '高达 C',
+                zk_final_price: '140.00',
+                click_url: 'https://s.click.taobao.com/c',
+              },
+            ],
+          },
+        },
+      });
+    };
+
+    const unconfigured = new TaobaoAdapter(
+      createConfig({ TAOBAO_APP_KEY: 'k', TAOBAO_APP_SECRET: 's' }),
+    );
+    assert.deepEqual(await unconfigured.searchByKeyword('自由高达', 5), []);
+
+    const configured = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: ' tb-key ',
+        TAOBAO_APP_SECRET: ' tb-secret ',
+        TAOBAO_ADZONE_ID: ' 987654321 ',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    assert.deepEqual(await configured.searchByKeyword('   ', 5), []);
+    assert.deepEqual(await configured.searchByKeyword('自由高达', 0), []);
+    assert.deepEqual(await configured.searchByKeyword('自由高达', -5), []);
+    assert.deepEqual(await configured.searchByKeyword('自由高达', Number.NaN), []);
+    assert.deepEqual(await configured.searchByKeyword('自由高达', Number.POSITIVE_INFINITY), []);
+    assert.deepEqual(await configured.searchByKeyword('自由高达', 0.5), []);
+    assert.equal(requests.length, 0);
+
+    const offers = await configured.searchByKeyword(' 自由高达 ', 2.9);
+    assert.equal(offers.length, 2);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'taobao.tbk.dg.material.optional');
+    assert.equal(requests[0].app_key, 'tb-key');
+    assert.equal(requests[0].q, '自由高达');
+    assert.equal(requests[0].adzone_id, '987654321');
+    assert.equal(requests[0].page_size, '2');
+    assert.equal(requests[0].page_no, '1');
+    assert.ok(requests[0].sign);
+
+    await configured.searchByKeyword('自由高达', 150);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].page_size, '100');
+  });
+
+  it('handles TaobaoAdapter fetchByExternalId success, non-2xx HTTP status, and network timeout', async (t) => {
+    const requests = [];
+    let mode = 'ok';
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      if (mode === 'http_502') {
+        return createJsonResponse({ message: 'bad gateway' }, 502);
+      }
+      if (mode === 'timeout') {
+        const timeoutErr = new Error('The operation was aborted due to timeout');
+        timeoutErr.name = 'TimeoutError';
+        throw timeoutErr;
+      }
+      return createJsonResponse({
+        tbk_item_info_get_response: {
+          results: {
+            n_tbk_item: [
+              {
+                num_iid: '654321000',
+                title: '万代 RG 沙扎比',
+                nick: '  官方模玩铺  ',
+                zk_final_price: '245.50',
+                item_url: 'https://item.taobao.com/item.htm?id=654321000',
+                pict_url: '//img.alicdn.com/sazabi.jpg',
+              },
+            ],
+          },
+        },
+      });
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    assert.equal(await taobao.fetchByExternalId('   '), null);
+    assert.equal(requests.length, 0);
+
+    const offer = await taobao.fetchByExternalId(' 654321000 ');
+    assert.ok(offer);
+    assert.equal(offer.externalItemId, '654321000');
+    assert.equal(offer.title, '万代 RG 沙扎比');
+    assert.equal(offer.shopName, '官方模玩铺');
+    assert.equal(offer.originalPriceAmount, 24550);
+    assert.equal(offer.jumpType, 'H5_LINK');
+    assert.equal(offer.jumpPayload, 'https://item.taobao.com/item.htm?id=654321000');
+    assert.equal(offer.imageUrl, 'https://img.alicdn.com/sazabi.jpg');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'taobao.tbk.item.info.get');
+    assert.equal(requests[0].num_iids, '654321000');
+    assert.equal(requests[0].platform, '2');
+
+    mode = 'http_502';
+    assert.equal(await taobao.fetchByExternalId('654321000'), null);
+
+    mode = 'timeout';
+    assert.equal(await taobao.fetchByExternalId('654321000'), null);
+    assert.equal(requests.length, 3);
+  });
+
+  it('enforces Taobao coupon_start_fee thresholds, presale_deposit filter, shopName/URL sanitization, and safe jump fallback', () => {
+    // 1. 优惠券满减门槛校验
+    const belowThreshold = mapTaobaoItemToOffer({
+      item_id: '1001',
+      title: '未达门槛商品',
+      zk_final_price: '99.99',
+      coupon_amount: '10',
+      coupon_start_fee: '100.00',
+      click_url: 'https://s.click.taobao.com/below',
+    });
+    assert.ok(belowThreshold);
+    assert.equal(belowThreshold.originalPriceAmount, 9999);
+
+    const equalThreshold = mapTaobaoItemToOffer({
+      item_id: '1002',
+      title: '刚好达门槛商品',
+      zk_final_price: '100.00',
+      coupon_amount: '10',
+      coupon_start_fee: '100.00',
+      click_url: 'https://s.click.taobao.com/equal',
+    });
+    assert.ok(equalThreshold);
+    assert.equal(equalThreshold.originalPriceAmount, 9000);
+
+    const zeroThreshold = mapTaobaoItemToOffer({
+      item_id: '1003',
+      title: '无门槛券商品',
+      zk_final_price: '80.00',
+      coupon_amount: '15',
+      coupon_start_fee: '0.00',
+      click_url: 'https://s.click.taobao.com/zero',
+    });
+    assert.ok(zeroThreshold);
+    assert.equal(zeroThreshold.originalPriceAmount, 6500);
+
+    const emptyThreshold = mapTaobaoItemToOffer({
+      item_id: '1004',
+      title: '空门槛字符串商品',
+      zk_final_price: '80.00',
+      coupon_amount: '15',
+      coupon_start_fee: '   ',
+      click_url: 'https://s.click.taobao.com/empty',
+    });
+    assert.ok(emptyThreshold);
+    assert.equal(emptyThreshold.originalPriceAmount, 6500);
+
+    for (const invalidStartFee of ['abc', '-5']) {
+      const dirtyThreshold = mapTaobaoItemToOffer({
+        item_id: '1005',
+        title: '异常门槛商品',
+        zk_final_price: '120.00',
+        coupon_amount: '20',
+        coupon_start_fee: invalidStartFee,
+        click_url: 'https://s.click.taobao.com/dirty',
+      });
+      assert.ok(dirtyThreshold);
+      assert.equal(dirtyThreshold.originalPriceAmount, 12000);
+    }
+
+    const couponExceedsBase = mapTaobaoItemToOffer({
+      item_id: '1007',
+      title: '大额券兜底一分商品',
+      zk_final_price: '10.00',
+      coupon_amount: '20.00',
+      coupon_start_fee: '10.00',
+      click_url: 'https://s.click.taobao.com/floor',
+    });
+    assert.ok(couponExceedsBase);
+    assert.equal(couponExceedsBase.originalPriceAmount, 1);
+
+    assert.equal(
+      mapTaobaoItemToOffer({
+        item_id: '1006',
+        title: '极小价格商品',
+        zk_final_price: '0.001',
+      }),
+      null,
+    );
+
+    // 2. 预售定金商品过滤
+    assert.equal(
+      mapTaobaoItemToOffer({
+        item_id: '2001',
+        title: '预售高达',
+        zk_final_price: '50.00',
+        presale_deposit: '50.00',
+      }),
+      null,
+    );
+    assert.equal(
+      mapTaobaoItemToOffer({
+        item_id: '2002',
+        title: '数值预售定金',
+        zk_final_price: '100.00',
+        presale_deposit: 20,
+      }),
+      null,
+    );
+    for (const nonDeposit of ['0', ' 0.00 ', 0, '', 'NaN']) {
+      const normalItem = mapTaobaoItemToOffer({
+        item_id: '2003',
+        title: '非预售现货高达',
+        zk_final_price: '168.00',
+        presale_deposit: nonDeposit,
+      });
+      assert.ok(normalItem);
+      assert.equal(normalItem.originalPriceAmount, 16800);
+    }
+
+    // 3. shopName 先 trim 再判空与回退 nick
+    const blankShopFallback = mapTaobaoItemToOffer({
+      item_id: '3001',
+      title: '店铺名回退测试',
+      shop_title: '   ',
+      nick: '  模型仓  ',
+      zk_final_price: '150.00',
+    });
+    assert.ok(blankShopFallback);
+    assert.equal(blankShopFallback.shopName, '模型仓');
+
+    const noShop = mapTaobaoItemToOffer({
+      item_id: '3002',
+      title: '无店铺名测试',
+      shop_title: '   ',
+      nick: '\t ',
+      zk_final_price: '150.00',
+    });
+    assert.ok(noShop);
+    assert.equal('shopName' in noShop, false);
+
+    // 4. URL trim、// 补全、非法协议过滤与长推广链保留
+    const longPromoUrl = `https://s.click.taobao.com/t?e=${'a'.repeat(600)}`;
+    assert.equal(normalizeTaobaoJumpUrl(`  ${longPromoUrl}  `), longPromoUrl);
+    assert.equal(normalizeTaobaoJumpUrl('javascript:alert(1)'), undefined);
+    assert.equal(normalizeTaobaoJumpUrl('ftp://item.taobao.com/item.htm?id=1'), undefined);
+    assert.equal(normalizeTaobaoJumpUrl('https://item.taobao.com/with space'), undefined);
+
+    const sanitizedUrlOffer = mapTaobaoItemToOffer({
+      item_id: '4001',
+      title: '推广链清洗测试',
+      zk_final_price: '188.00',
+      coupon_share_url: '  javascript:alert(1)  ',
+      click_url: '  //s.click.taobao.com/valid-click  ',
+      item_url: 'https://item.taobao.com/item.htm?id=4001',
+    });
+    assert.ok(sanitizedUrlOffer);
+    assert.equal(sanitizedUrlOffer.jumpType, 'H5_LINK');
+    assert.equal(sanitizedUrlOffer.jumpPayload, 'https://s.click.taobao.com/valid-click');
+
+    // 5. 无有效推广 URL 时不再伪装为 COPY_CODE：纯数字 ID 回退标准详情页，非纯数字 ID 留空
+    const numericNoUrl = mapTaobaoItemToOffer({
+      item_id: ' 765432109876 ',
+      title: '纯数字无链商品',
+      zk_final_price: '199.00',
+      coupon_share_url: 'not-a-url',
+    });
+    assert.ok(numericNoUrl);
+    assert.equal(numericNoUrl.externalItemId, '765432109876');
+    assert.equal(numericNoUrl.jumpType, 'H5_LINK');
+    assert.equal(numericNoUrl.jumpPayload, 'https://item.taobao.com/item.htm?id=765432109876');
+
+    const nonNumericNoUrl = mapTaobaoItemToOffer({
+      item_id: 'open_iid_xyz',
+      title: '非纯数字无链商品',
+      zk_final_price: '199.00',
+      coupon_share_url: 'javascript:void(0)',
+    });
+    assert.ok(nonNumericNoUrl);
+    assert.equal(nonNumericNoUrl.jumpType, 'H5_LINK');
+    assert.equal(nonNumericNoUrl.jumpPayload, '');
+    assert.notEqual(nonNumericNoUrl.jumpType, 'COPY_CODE');
+    assert.notEqual(nonNumericNoUrl.jumpPayload, 'open_iid_xyz');
   });
 
   it('maps PDD imageUrl prioritizing goods_image_url, normalizing //, and ignoring invalid URLs', () => {
