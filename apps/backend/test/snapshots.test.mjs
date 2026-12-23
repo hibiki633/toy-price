@@ -42,7 +42,47 @@ describe('SnapshotsService', () => {
       {
         name: 'SKULLPANDA 温度系列盲盒 (端盒12只)',
         modelCode: 'SP-TEMP-01',
+        expected: 'SKULLPANDA 温度系列盲盒 端盒',
+      },
+      {
+        name: 'SKULLPANDA 漫相集系列盲盒（端盒12只）',
+        modelCode: 'SP-MXJ-BOX',
+        expected: 'SKULLPANDA 漫相集系列盲盒 端盒',
+      },
+      {
+        name: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒（端盒6只）',
+        modelCode: 'LABUBU-SEAT-BOX',
+        expected: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒 端盒',
+      },
+      {
+        name: 'SKULLPANDA 温度系列盲盒（单盒）',
+        modelCode: 'SP-TEMP-SINGLE',
         expected: 'SKULLPANDA 温度系列盲盒',
+      },
+      {
+        name: '某系列盲盒（整盒12只）',
+        modelCode: 'BOX-ZH-01',
+        expected: '某系列盲盒 端盒',
+      },
+      {
+        name: '某系列盲盒（整端6只）',
+        modelCode: 'BOX-ZD-01',
+        expected: '某系列盲盒 端盒',
+      },
+      {
+        name: '某系列盲盒端盒（12只）',
+        modelCode: 'BOX-DUP-01',
+        expected: '某系列盲盒端盒',
+      },
+      {
+        name: '某系列盲盒整盒（12只）',
+        modelCode: 'BOX-DUP-02',
+        expected: '某系列盲盒整盒',
+      },
+      {
+        name: '（端盒12只）',
+        modelCode: 'BOX-FALLBACK-01',
+        expected: 'BOX-FALLBACK-01',
       },
       {
         name: 'MG 1/100 自由高达（含外甲（限定说明））',
@@ -366,7 +406,8 @@ describe('SnapshotsService', () => {
           return [
             { id: 'p1', name: 'MG 1/100 自由高达 2.0（普通版）', modelCode: ' ZGMF-X10A ' },
             { id: 'p2', name: 'SKULLPANDA 温度系列盲盒（单盒）', modelCode: 'SP-TEMP-01' },
-            { id: 'p2-dup', name: 'skullpanda 温度系列盲盒（端盒12只）', modelCode: 'SP-TEMP-BOX' },
+            { id: 'p2-dup', name: 'skullpanda 温度系列盲盒（普通单盒）', modelCode: 'SP-TEMP-01B' },
+            { id: 'p2-box', name: 'SKULLPANDA 温度系列盲盒（端盒12只）', modelCode: 'SP-TEMP-BOX' },
             { id: 'p3', name: '（仅说明）', modelCode: 'ERR-001' },
           ];
         },
@@ -428,15 +469,16 @@ describe('SnapshotsService', () => {
 
     const summary = await service.runScheduledSync(runDate);
     assert.equal(summary.skipped, false);
-    assert.equal(summary.discoveredMatched, 4);
-    assert.equal(summary.discoveredPersisted, 2);
+    assert.equal(summary.discoveredMatched, 6);
+    assert.equal(summary.discoveredPersisted, 3);
     assert.equal(summary.errors, 1);
     assert.equal(clearedPrefix, 'products:search:');
 
-    assert.equal(discoverCalls.length, 3);
+    assert.equal(discoverCalls.length, 4);
     assert.equal(discoverCalls[0].keyword, 'MG 自由高达 2.0');
     assert.equal(discoverCalls[1].keyword, 'SKULLPANDA 温度系列盲盒');
-    assert.equal(discoverCalls[2].keyword, 'ERR-001');
+    assert.equal(discoverCalls[2].keyword, 'SKULLPANDA 温度系列盲盒 端盒');
+    assert.equal(discoverCalls[3].keyword, 'ERR-001');
     for (const call of discoverCalls) {
       assert.equal(call.limitPerPlatform, 50);
       assert.deepEqual(call.options, {

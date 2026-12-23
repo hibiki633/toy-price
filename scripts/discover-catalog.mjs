@@ -11,10 +11,12 @@ const PRODUCTS_PAGE_SIZE = 50;
 const MAX_PRODUCTS_PAGES = 200;
 const MAX_KEYWORD_LENGTH = 100;
 const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 
 /**
  * 清洗商品名用于电商平台检索（须与后端 SnapshotsService 的 buildDiscoverKeyword 保持同步）
  * - 优先使用中文商品名：移除中/英文括号及其中说明，移除 1/144、1/100、1/60 等比例词，压缩空白
+ * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则末尾追加「端盒」
  * - 仅当清洗后为空时回退 modelCode
  */
 function stripPairedParentheses(text) {
@@ -29,11 +31,16 @@ function stripPairedParentheses(text) {
 
 export function buildSearchKeyword(item) {
   const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
+  const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
     ? stripPairedParentheses(rawName).replace(SCALE_TOKEN_REGEX, ' ').replace(/\s+/g, ' ').trim()
     : '';
+  const keywordFromName =
+    cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)
+      ? `${cleanedName} 端盒`
+      : cleanedName;
   const modelCode = typeof item?.modelCode === 'string' ? item.modelCode.trim() : '';
-  const chosen = cleanedName || modelCode;
+  const chosen = keywordFromName || modelCode;
   return chosen.slice(0, MAX_KEYWORD_LENGTH).trim();
 }
 

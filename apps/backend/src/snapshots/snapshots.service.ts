@@ -26,6 +26,7 @@ const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
 const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 
 function stripPairedParentheses(text: string): string {
   let result = text;
@@ -40,18 +41,24 @@ function stripPairedParentheses(text: string): string {
 /**
  * 构造自动发现阶段使用的电商检索词（与 scripts/discover-catalog.mjs 的 buildSearchKeyword 保持一致）
  * - 优先使用清洗后的中文商品名：去除中/英文括号及说明、去除比例词、压缩空白
+ * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则末尾追加「端盒」
  * - 仅当清洗后为空时回退 modelCode
  */
 export function buildDiscoverKeyword(name?: string | null, modelCode?: string | null): string {
   const rawName = typeof name === 'string' ? name.trim() : '';
+  const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
     ? stripPairedParentheses(rawName)
         .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
         .replace(/\s+/g, ' ')
         .trim()
     : '';
+  const keywordFromName =
+    cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)
+      ? `${cleanedName} 端盒`
+      : cleanedName;
   const fallbackModelCode = typeof modelCode === 'string' ? modelCode.trim() : '';
-  const chosen = cleanedName || fallbackModelCode;
+  const chosen = keywordFromName || fallbackModelCode;
   return chosen.slice(0, MAX_DISCOVER_KEYWORD_LENGTH).trim();
 }
 
