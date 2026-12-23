@@ -1,0 +1,96 @@
+[
+  {
+    "name": "METAL BUILD 强袭自由高达",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "modelCode": "ZGMF-X20A",
+    "aliases": ["MB强袭自由", "MB强自", "METAL BUILD Strike Freedom"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Strike+Freedom",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 38500
+  },
+  {
+    "name": "METAL BUILD 能天使高达",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "modelCode": "GN-001",
+    "aliases": ["MB能天使", "METAL BUILD Exia"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 22000
+  },
+  {
+    "name": "METAL BUILD 异端高达红色机改",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "modelCode": "MBF-P02KAI",
+    "aliases": ["MB红异端改", "MB红色异端", "METAL BUILD Astray Red Frame Kai"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Astray+Red+Kai",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 27500
+  },
+  {
+    "name": "METAL ROBOT魂 强袭自由高达",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL ROBOT魂",
+    "modelCode": "ZGMF-X20A",
+    "aliases": ["MR魂强袭自由", "MR魂强自", "METAL ROBOT SPIRITS Strike Freedom"],
+    "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 19800
+  },
+  {
+    "name": "ROBOT魂 RX-78-2 元祖高达",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "ROBOT魂",
+    "modelCode": "RX-78-2",
+    "aliases": ["R魂元祖", "ROBOT魂元祖", "ROBOT SPIRITS RX-78-2"],
+    "coverUrl": "https://placehold.co/400x400?text=ROBOT+RX-78-2",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 8250
+  },
+  {
+    "name": "GFFMC RX-78-2 元祖高达",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "GFFMC",
+    "modelCode": "RX-78-2",
+    "aliases": ["FIX金属元祖", "METAL COMPOSITE RX-78-2"],
+    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 26400
+  },
+  {
+    "name": "SHF 斯莱塔·墨丘利",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": ["S.H.Figuarts 斯莱塔", "SHF水星的魔女", "S.H.Figuarts Suletta"],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Suletta",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 7920
+  },
+  {
+    "name": "超合金魂 魔神Z",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "超合金魂",
+    "aliases": ["超合金魂GX-105", "SOUL OF CHOGOKIN Mazinger Z"],
+    "coverUrl": "https://placehold.co/400x400?text=SOC+Mazinger+Z",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 12100
+  }
+]
