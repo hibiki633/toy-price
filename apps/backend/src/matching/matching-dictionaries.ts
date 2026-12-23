@@ -282,12 +282,13 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     key: 'MAZINGER_Z',
     patterns: [
       /魔神\s*Z(?![A-Z0-9])/gi,
-      /铁甲万能侠/g,
       /(?<![A-Z0-9])MAZINGER\s*Z(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])GX-105(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])GX-01(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])GX-70(?![A-Z0-9])/gi,
     ],
+    fallbackPatterns: [/铁甲万能侠/g],
+    fallbackExcludeKeys: ['GREAT_MAZINGER', 'MAZINKAISER', 'MAZINGER_ZERO'],
   },
   {
     key: 'SHIN_GETTER',

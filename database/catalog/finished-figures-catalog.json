@@ -83,11 +83,12 @@
     "officialOriginalAmount": 7920
   },
   {
-    "name": "超合金魂 魔神Z",
+    "name": "超合金魂 GX-105 魔神Z（革进）",
     "category": "GUNDAM",
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "超合金魂",
+    "modelCode": "GX-105",
     "aliases": ["超合金魂GX-105", "SOUL OF CHOGOKIN Mazinger Z"],
     "coverUrl": "https://placehold.co/400x400?text=SOC+Mazinger+Z",
     "officialCurrency": "JPY",

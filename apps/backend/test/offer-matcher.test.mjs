@@ -1403,4 +1403,75 @@ describe('offer-matcher pure functions', () => {
     assert.equal(noGradeSuletta.confidence, 'AMBIGUOUS');
     assert.equal(noGradeSuletta.reason, 'insufficient_evidence_weight');
   });
+
+  it('demotes generic 铁甲万能侠 to MAZINGER_Z fallback and distinguishes GX-105 catalog code (036)', () => {
+    // 1. 仅含「铁甲万能侠」时仍可兜底提取 MAZINGER_Z
+    assert.deepEqual(extractAliasKeys('铁甲万能侠'), ['MAZINGER_Z']);
+    const fallbackOnlySig = parseOfferSignals('万代 超合金魂 铁甲万能侠 现货');
+    assert.equal(fallbackOnlySig.category, 'GUNDAM');
+    assert.deepEqual(fallbackOnlySig.gundam.grades, ['SOUL_OF_CHOGOKIN']);
+    assert.deepEqual(fallbackOnlySig.gundam.aliasKeys, ['MAZINGER_Z']);
+    assert.deepEqual(fallbackOnlySig.gundam.internalConflicts, []);
+
+    // 2. 同时含「魔神凯撒 / 大魔神 / 魔神ZERO」与「铁甲万能侠」时，不误抽出 MAZINGER_Z 且不触发 multi_model
+    const excludeFallbackCases = [
+      ['超合金魂 GX102 魔神凯撒 SKL 铁甲万能侠', ['MAZINKAISER']],
+      ['超合金魂 魔神凯撒 铁甲万能侠', ['MAZINKAISER']],
+      ['超合金魂 大魔神 铁甲万能侠', ['GREAT_MAZINGER']],
+      ['超合金魂 魔神ZERO 铁甲万能侠', ['MAZINGER_ZERO']],
+    ];
+    for (const [title, expectedAliases] of excludeFallbackCases) {
+      assert.deepEqual(extractAliasKeys(title), expectedAliases, `alias mismatch for ${title}`);
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.deepEqual(sig.gundam.aliasKeys, expectedAliases, `signal alias mismatch for ${title}`);
+      assert.deepEqual(
+        sig.gundam.internalConflicts,
+        [],
+        `should not trigger internal conflict for ${title}`,
+      );
+    }
+
+    // 3. 明确 GX-105 目录编号后，可匹配 GX-105 革进并拦截 GX-110 与魔神凯撒 SKL 标题
+    const gx105Pool = [
+      extractProductSignals({
+        id: 'prod-soc-gx105',
+        name: '超合金魂 GX-105 魔神Z（革进）',
+        aliases: ['超合金魂GX-105', 'SOUL OF CHOGOKIN Mazinger Z'],
+        category: 'GUNDAM',
+        series: '超合金魂',
+        modelCode: 'GX-105',
+        barcode: null,
+        officialPriceCents: 58000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    const gx105Match = classifyOffer(
+      makeOffer({ title: '万代 超合金魂 GX-105 魔神Z 革进 现货' }),
+      gx105Pool,
+      'ok',
+      policy,
+    );
+    assert.equal(gx105Match.confidence, 'MATCHED');
+    assert.equal(gx105Match.productId, 'prod-soc-gx105');
+
+    const gx110Veto = classifyOffer(
+      makeOffer({ title: '万代 超合金魂 GX-110 真魔神Z 暗黑大将军' }),
+      gx105Pool,
+      'ok',
+      policy,
+    );
+    assert.equal(gx110Veto.confidence, 'UNMATCHED');
+    assert.equal(gx110Veto.reason, 'all_vetoed');
+
+    const sklVeto = classifyOffer(
+      makeOffer({ title: '超合金魂 GX102 魔神凯撒 SKL 铁甲万能侠' }),
+      gx105Pool,
+      'ok',
+      policy,
+    );
+    assert.equal(sklVeto.confidence, 'UNMATCHED');
+    assert.equal(sklVeto.reason, 'all_vetoed');
+  });
 });
