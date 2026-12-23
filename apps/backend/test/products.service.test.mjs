@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { SortOrder } from '@toy-price/api-types';
+import { NotFoundException } from '@nestjs/common';
+import { JumpType, PlatformCode, SortOrder } from '@toy-price/api-types';
 import {
   ProductsService,
   buildSearchCacheKey,
@@ -233,8 +234,18 @@ describe('ProductsService.search', () => {
 
     // 无报价商品更新时间最新，但在 RELEVANCE 排序下仍须排在所有有在售报价商品之后
     const candidates = [
-      { id: 'empty-newest', officialPriceCents: 20000, updatedAt: t4, lowestCnyPriceCents: undefined },
-      { id: 'empty-newer', officialPriceCents: 20000, updatedAt: t3, lowestCnyPriceCents: undefined },
+      {
+        id: 'empty-newest',
+        officialPriceCents: 20000,
+        updatedAt: t4,
+        lowestCnyPriceCents: undefined,
+      },
+      {
+        id: 'empty-newer',
+        officialPriceCents: 20000,
+        updatedAt: t3,
+        lowestCnyPriceCents: undefined,
+      },
       { id: 'priced-older', officialPriceCents: 20000, updatedAt: t1, lowestCnyPriceCents: 18000 },
       { id: 'priced-b', officialPriceCents: 20000, updatedAt: t2, lowestCnyPriceCents: 25000 },
       { id: 'priced-a', officialPriceCents: 20000, updatedAt: t2, lowestCnyPriceCents: 15000 },
@@ -521,5 +532,235 @@ describe('ProductsService.search', () => {
     });
     // 仅调用一次阶段 1 查询，不发空 id: { in: [] } 的阶段 2 查询
     assert.equal(prisma.findManyCalls.length, 1);
+  });
+});
+
+describe('ProductsService.resolveOfferJump', () => {
+  function createListingPrismaMock(listingsById) {
+    return {
+      platformListing: {
+        async findUnique({ where }) {
+          return listingsById.get(where.id) ?? null;
+        },
+      },
+    };
+  }
+
+  it('throws NotFoundException when offer does not exist', async () => {
+    const prisma = createListingPrismaMock(new Map());
+    const service = new ProductsService(prisma, createMemoryRedis());
+
+    await assert.rejects(() => service.resolveOfferJump('missing-offer'), NotFoundException);
+  });
+
+  it('returns fallback directly for non-PDD offers without querying Redis or adapter', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-tb-1',
+          {
+            id: 'offer-tb-1',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: 'tb-100',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://s.click.taobao.com/demo',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    let adapterCalled = 0;
+    const adaptersService = {
+      async generateOfferJump() {
+        adapterCalled += 1;
+        return null;
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+    const res = await service.resolveOfferJump('offer-tb-1');
+
+    assert.deepEqual(res, {
+      offerId: 'offer-tb-1',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://s.click.taobao.com/demo',
+      source: 'fallback',
+    });
+    assert.equal(redis.getCalls.length, 0);
+    assert.equal(redis.setCalls.length, 0);
+    assert.equal(adapterCalled, 0);
+  });
+
+  it('returns cached PDD miniProgram jump params when Redis hits', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-pdd-1',
+          {
+            id: 'offer-pdd-1',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9cached123',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9cached123',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    redis.store.set('offer:jump:pdd:Y9cached123', {
+      miniProgram: {
+        appId: 'wx32540bd863b27570',
+        path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9cached123',
+      },
+      fallbackUrl: 'https://p.pinduoduo.com/cached-short',
+    });
+
+    let adapterCalled = 0;
+    const adaptersService = {
+      async generateOfferJump() {
+        adapterCalled += 1;
+        return null;
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+    const res = await service.resolveOfferJump('offer-pdd-1');
+
+    assert.deepEqual(res, {
+      offerId: 'offer-pdd-1',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9cached123',
+      miniProgram: {
+        appId: 'wx32540bd863b27570',
+        path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9cached123',
+      },
+      fallbackUrl: 'https://p.pinduoduo.com/cached-short',
+      source: 'cache',
+    });
+    assert.equal(redis.getCalls.length, 1);
+    assert.equal(redis.getCalls[0], 'offer:jump:pdd:Y9cached123');
+    assert.equal(redis.setCalls.length, 0);
+    assert.equal(adapterCalled, 0);
+  });
+
+  it('calls adaptersService on cache miss, writes Redis with TTL 1800, and returns source live', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-pdd-2',
+          {
+            id: 'offer-pdd-2',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9live456',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9live456',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    const adapterCalls = [];
+    const adaptersService = {
+      async generateOfferJump(platform, externalItemId) {
+        adapterCalls.push({ platform, externalItemId });
+        return {
+          miniProgram: {
+            appId: 'wx32540bd863b27570',
+            path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9live456',
+          },
+          fallbackUrl: 'https://p.pinduoduo.com/live-short',
+        };
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+    const res = await service.resolveOfferJump('offer-pdd-2');
+
+    assert.deepEqual(res, {
+      offerId: 'offer-pdd-2',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9live456',
+      miniProgram: {
+        appId: 'wx32540bd863b27570',
+        path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9live456',
+      },
+      fallbackUrl: 'https://p.pinduoduo.com/live-short',
+      source: 'live',
+    });
+    assert.deepEqual(adapterCalls, [
+      { platform: PlatformCode.PINDUODUO, externalItemId: 'Y9live456' },
+    ]);
+    assert.equal(redis.setCalls.length, 1);
+    assert.equal(redis.setCalls[0].key, 'offer:jump:pdd:Y9live456');
+    assert.equal(redis.setCalls[0].ttlSeconds, 1800);
+    assert.deepEqual(redis.setCalls[0].value, {
+      miniProgram: {
+        appId: 'wx32540bd863b27570',
+        path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9live456',
+      },
+      fallbackUrl: 'https://p.pinduoduo.com/live-short',
+    });
+  });
+
+  it('gracefully falls back when adapter returns null or lacks miniProgram (preferring fallbackUrl)', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-pdd-fallback-url',
+          {
+            id: 'offer-pdd-fallback-url',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9fallbackUrl',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9fallbackUrl',
+          },
+        ],
+        [
+          'offer-pdd-null',
+          {
+            id: 'offer-pdd-null',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9null',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9null',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    const adaptersService = {
+      async generateOfferJump(_platform, externalItemId) {
+        if (externalItemId === 'Y9fallbackUrl') {
+          return { fallbackUrl: 'https://p.pinduoduo.com/only-short' };
+        }
+        return null;
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+
+    const withFallbackUrl = await service.resolveOfferJump('offer-pdd-fallback-url');
+    assert.deepEqual(withFallbackUrl, {
+      offerId: 'offer-pdd-fallback-url',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: 'https://p.pinduoduo.com/only-short',
+      fallbackUrl: 'https://p.pinduoduo.com/only-short',
+      source: 'fallback',
+    });
+
+    const withNull = await service.resolveOfferJump('offer-pdd-null');
+    assert.deepEqual(withNull, {
+      offerId: 'offer-pdd-null',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: 'pages/goods/detail?goods_sign=Y9null',
+      source: 'fallback',
+    });
+
+    assert.equal(redis.setCalls.length, 0);
   });
 });

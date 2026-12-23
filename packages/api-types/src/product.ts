@@ -40,6 +40,20 @@ export interface PlatformOfferDto {
   updatedAt: string;
 }
 
+/** 按需生成的报价跳转参数（含小程序直达与降级兜底信息） */
+export interface OfferJumpDto {
+  offerId: string;
+  platform: PlatformCode;
+  jumpType: JumpType;
+  jumpPayload: string;
+  miniProgram?: {
+    appId: string;
+    path: string;
+  };
+  fallbackUrl?: string;
+  source: 'live' | 'cache' | 'fallback';
+}
+
 /** 历史价格曲线点位 */
 export interface PricePointDto {
   date: string;

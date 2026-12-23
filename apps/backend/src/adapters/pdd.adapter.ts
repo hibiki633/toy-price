@@ -3,7 +3,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/api-types';
 import { normalizeHttpImageUrl } from './image-url.util';
-import type { NormalizedOffer, PlatformAdapter } from './platform-adapter.interface';
+import type {
+  NormalizedOffer,
+  OfferPromotionJump,
+  PlatformAdapter,
+} from './platform-adapter.interface';
 
 export { normalizeHttpImageUrl };
 
@@ -38,6 +42,18 @@ interface PddApiResponse {
   };
   goods_detail_response?: {
     goods_details?: PddGoodsItem[];
+  };
+  goods_promotion_url_generate_response?: {
+    goods_promotion_url_list?: Array<{
+      url?: string;
+      short_url?: string;
+      mobile_url?: string;
+      mobile_short_url?: string;
+      we_app_info?: {
+        app_id?: string;
+        page_path?: string;
+      };
+    }>;
   };
 }
 
@@ -177,6 +193,57 @@ export class PddAdapter implements PlatformAdapter {
     const items = data?.goods_detail_response?.goods_details ?? [];
     const first = items[0];
     return first ? mapPddItemToOffer(first) : null;
+  }
+
+  async generatePromotionJump(externalItemId: string): Promise<OfferPromotionJump | null> {
+    const normalizedId = externalItemId.trim();
+    if (!this.isConfigured) {
+      this.logger.debug(`PddAdapter 未配置凭据，跳过推广转链: ${normalizedId}`);
+      return null;
+    }
+    if (!normalizedId || /^\d+$/.test(normalizedId)) {
+      this.logger.debug(`PddAdapter 跳过无效或纯数字老 ID 推广转链: ${normalizedId}`);
+      return null;
+    }
+
+    const pid = this.configService.get<string>('PDD_PID')?.trim();
+    if (!pid) {
+      this.logger.debug(`PddAdapter 未配置 PDD_PID，跳过推广转链: ${normalizedId}`);
+      return null;
+    }
+
+    const customParameters =
+      this.configService.get<string>('PDD_CUSTOM_PARAMETERS')?.trim() ||
+      DEFAULT_PDD_CUSTOM_PARAMETERS;
+    const businessParams: Record<string, string> = {
+      p_id: pid,
+      goods_sign_list: JSON.stringify([normalizedId]),
+      generate_we_app: 'true',
+      generate_short_url: 'true',
+      custom_parameters: customParameters,
+    };
+
+    const data = await this.request('pdd.ddk.goods.promotion.url.generate', businessParams);
+    const first = data?.goods_promotion_url_generate_response?.goods_promotion_url_list?.[0];
+    if (!first) {
+      return null;
+    }
+
+    const appId = first.we_app_info?.app_id?.trim();
+    const path = first.we_app_info?.page_path?.trim();
+    const miniProgram = appId && path ? { appId, path } : undefined;
+    const fallbackUrl = [first.short_url, first.mobile_short_url, first.url, first.mobile_url]
+      .find((u): u is string => typeof u === 'string' && /^https?:\/\/\S+/i.test(u.trim()))
+      ?.trim();
+
+    if (!miniProgram && !fallbackUrl) {
+      return null;
+    }
+
+    return {
+      ...(miniProgram ? { miniProgram } : {}),
+      ...(fallbackUrl ? { fallbackUrl } : {}),
+    };
   }
 
   private async request(

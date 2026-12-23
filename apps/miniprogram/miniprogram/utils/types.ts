@@ -50,6 +50,19 @@ export interface PlatformOfferDto {
   updatedAt: string;
 }
 
+export interface OfferJumpDto {
+  offerId: string;
+  platform: PlatformCode;
+  jumpType: JumpType;
+  jumpPayload: string;
+  miniProgram?: {
+    appId: string;
+    path: string;
+  };
+  fallbackUrl?: string;
+  source: 'live' | 'cache' | 'fallback';
+}
+
 export interface PricePointDto {
   date: string;
   platform: PlatformCode;

@@ -1,6 +1,11 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { PaginatedResponse, ProductDetailDto, ProductSummaryDto } from '@toy-price/api-types';
+import type {
+  OfferJumpDto,
+  PaginatedResponse,
+  ProductDetailDto,
+  ProductSummaryDto,
+} from '@toy-price/api-types';
 import { type AuthenticatedRequest, OptionalJwtAuthGuard } from '../auth/auth.guard';
 import { SearchProductsDto } from './dto/search-products.dto';
 import { ProductsService } from './products.service';
@@ -19,10 +24,13 @@ export class ProductsController {
   @Get(':id')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: '获取商品跨平台比价详情与历史价格走势' })
-  getDetail(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ): Promise<ProductDetailDto> {
+  getDetail(@Param('id') id: string, @Req() req: AuthenticatedRequest): Promise<ProductDetailDto> {
     return this.productsService.getDetail(id, req.user?.userId);
+  }
+
+  @Post('offers/:offerId/jump')
+  @ApiOperation({ summary: '按需生成报价跳转参数（拼多多小程序真实转链与降级兜底）' })
+  resolveOfferJump(@Param('offerId') offerId: string): Promise<OfferJumpDto> {
+    return this.productsService.resolveOfferJump(offerId);
   }
 }

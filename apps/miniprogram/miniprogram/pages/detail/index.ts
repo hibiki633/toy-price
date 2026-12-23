@@ -8,7 +8,12 @@ import {
   formatPremiumText,
   formatYuan,
 } from '../../utils/format';
-import type { PlatformOfferDto, PricePointDto, ProductDetailDto } from '../../utils/types';
+import type {
+  OfferJumpDto,
+  PlatformOfferDto,
+  PricePointDto,
+  ProductDetailDto,
+} from '../../utils/types';
 
 type SubscribeStatus = 'accepted' | 'rejected' | 'skipped';
 
@@ -39,6 +44,7 @@ function requestPriceAlertSubscribe(templateId: string): Promise<SubscribeStatus
 const CHART_FONT = '10px sans-serif';
 const MAX_CHART_RETRY = 2;
 const DEFAULT_CHART_EMPTY_TEXT = '暂无走势数据';
+const OFFER_JUMP_CACHE_TTL_MS = 900_000;
 
 function getDevicePixelRatio(): number {
   try {
@@ -81,9 +87,7 @@ function buildPlatformTabs(offerViews: OfferView[]): PlatformFilterTab[] {
     }
   }
 
-  const tabs: PlatformFilterTab[] = [
-    { platform: 'ALL', label: '全部', count: offerViews.length },
-  ];
+  const tabs: PlatformFilterTab[] = [{ platform: 'ALL', label: '全部', count: offerViews.length }];
   counts.forEach((item, platform) => {
     tabs.push({ platform, label: item.label, count: item.count });
   });
@@ -105,6 +109,8 @@ Page({
   chartRenderToken: 0,
   chartRetryTimer: null as ReturnType<typeof setTimeout> | null,
   isUnloaded: false,
+  offerJumpCache: new Map<string, { data: OfferJumpDto; expiresAt: number }>(),
+  jumpInFlightOfferId: '',
 
   data: {
     productId: '',
@@ -124,6 +130,8 @@ Page({
   },
 
   onLoad(query: Record<string, string | undefined>) {
+    this.offerJumpCache = new Map<string, { data: OfferJumpDto; expiresAt: number }>();
+    this.jumpInFlightOfferId = '';
     const id = query['id'];
     if (!id) {
       this.setData({ loading: false, errorMessage: '缺少商品 ID' });
@@ -137,6 +145,8 @@ Page({
     this.isUnloaded = true;
     this.chartRenderToken += 1;
     this.clearChartRetryTimer();
+    this.offerJumpCache.clear();
+    this.jumpInFlightOfferId = '';
   },
 
   clearChartRetryTimer() {
@@ -148,6 +158,8 @@ Page({
 
   async loadDetail(id: string) {
     this.clearChartRetryTimer();
+    this.offerJumpCache.clear();
+    this.jumpInFlightOfferId = '';
     const renderToken = ++this.chartRenderToken;
     this.setData({
       loading: true,
@@ -165,7 +177,12 @@ Page({
         conditionLabel: CONDITION_LABELS[offer.condition],
         cnyPriceText: formatYuan(offer.cnyPriceCents),
         originalPriceNote: offer.currency === 'JPY' ? `约 ${offer.originalPriceAmount} 日元` : '',
-        actionLabel: offer.jumpType === 'COPY_CODE' ? '复制口令' : '查看链接',
+        actionLabel:
+          offer.jumpType === 'COPY_CODE'
+            ? '复制口令'
+            : offer.platform === 'PINDUODUO' && offer.jumpType === 'MINI_PROGRAM'
+              ? '去拼多多'
+              : '查看链接',
       }));
 
       const platformTabs = buildPlatformTabs(offerViews);
@@ -430,14 +447,168 @@ Page({
   },
 
   onTapOfferAction(e: WechatMiniprogram.TouchEvent) {
-    const { payload, label } = e.currentTarget.dataset as { payload: string; label: string };
+    const { offerId, platform, jumpType, payload, label } = e.currentTarget.dataset as {
+      offerId?: string;
+      platform?: string;
+      jumpType?: string;
+      payload?: string;
+      label?: string;
+    };
+    const safePayload = typeof payload === 'string' ? payload : '';
+    const safeLabel = typeof label === 'string' ? label : '';
+
+    if (platform !== 'PINDUODUO' || jumpType !== 'MINI_PROGRAM' || !offerId) {
+      wx.setClipboardData({
+        data: safePayload,
+        success() {
+          wx.showToast({
+            title: `已复制${safeLabel}信息`,
+            icon: 'none',
+          });
+        },
+      });
+      return;
+    }
+
+    if (this.jumpInFlightOfferId) {
+      return;
+    }
+
+    const cached = this.offerJumpCache.get(offerId);
+    if (cached) {
+      if (
+        cached.expiresAt > Date.now() &&
+        cached.data.miniProgram?.appId &&
+        cached.data.miniProgram?.path
+      ) {
+        // 缓存命中时在点击事件手势链内同步发起跳转
+        this.navigateToPddMiniProgram(cached.data, safePayload);
+        return;
+      }
+      this.offerJumpCache.delete(offerId);
+    }
+
+    void this.resolveAndJumpPdd(offerId, safePayload);
+  },
+
+  async resolveAndJumpPdd(offerId: string, originalPayload: string) {
+    const renderToken = this.chartRenderToken;
+    this.jumpInFlightOfferId = offerId;
+    wx.showLoading({ title: '正在获取链接...' });
+
+    let jumpData: OfferJumpDto | null;
+    try {
+      jumpData = await request<OfferJumpDto>({
+        url: `/products/offers/${encodeURIComponent(offerId)}/jump`,
+        method: 'POST',
+      });
+    } catch {
+      jumpData = null;
+    } finally {
+      if (this.jumpInFlightOfferId === offerId) {
+        this.jumpInFlightOfferId = '';
+      }
+      wx.hideLoading();
+    }
+
+    if (this.isUnloaded || renderToken !== this.chartRenderToken) {
+      return;
+    }
+
+    const appId = jumpData?.miniProgram?.appId?.trim();
+    const path = jumpData?.miniProgram?.path?.trim();
+    if (jumpData && jumpData.platform === 'PINDUODUO' && appId && path) {
+      const normalizedJumpData: OfferJumpDto = {
+        ...jumpData,
+        miniProgram: { appId, path },
+      };
+      this.offerJumpCache.set(offerId, {
+        data: normalizedJumpData,
+        expiresAt: Date.now() + OFFER_JUMP_CACHE_TTL_MS,
+      });
+      this.navigateToPddMiniProgram(normalizedJumpData, originalPayload);
+      return;
+    }
+
+    this.copyPddFallback(jumpData, originalPayload);
+  },
+
+  copyPddFallback(jumpData: OfferJumpDto | null, originalPayload: string) {
+    const copyText = (
+      jumpData?.fallbackUrl ||
+      jumpData?.jumpPayload ||
+      originalPayload ||
+      ''
+    ).trim();
+    if (!copyText) {
+      wx.showToast({
+        title: '暂无可用的拼多多链接',
+        icon: 'none',
+      });
+      return;
+    }
+
     wx.setClipboardData({
-      data: payload,
+      data: copyText,
       success() {
         wx.showToast({
-          title: `已复制${label}信息`,
+          title: '已复制拼多多链接，可粘贴到微信打开',
           icon: 'none',
         });
+      },
+    });
+  },
+
+  navigateToPddMiniProgram(jumpData: OfferJumpDto, originalPayload: string) {
+    const appId = jumpData.miniProgram?.appId?.trim();
+    const path = jumpData.miniProgram?.path?.trim();
+    if (typeof wx.navigateToMiniProgram !== 'function' || !appId || !path) {
+      this.copyPddFallback(jumpData, originalPayload);
+      return;
+    }
+
+    wx.navigateToMiniProgram({
+      appId,
+      path,
+      fail: (err) => {
+        if (this.isUnloaded) return;
+        const msg = (err?.errMsg ?? '').toLowerCase();
+        if (msg.includes('cancel')) {
+          return;
+        }
+        if (msg.includes('gesture') || msg.includes('tap')) {
+          wx.showModal({
+            title: '前往拼多多',
+            content: '已生成拼多多直达链接，是否立即打开？',
+            confirmText: '立即前往',
+            cancelText: '复制链接',
+            success: (modalRes) => {
+              if (this.isUnloaded) return;
+              if (modalRes.confirm) {
+                wx.navigateToMiniProgram({
+                  appId,
+                  path,
+                  fail: (retryErr) => {
+                    if (this.isUnloaded) return;
+                    const retryMsg = (retryErr?.errMsg ?? '').toLowerCase();
+                    if (retryMsg.includes('cancel')) {
+                      return;
+                    }
+                    this.copyPddFallback(jumpData, originalPayload);
+                  },
+                });
+              } else {
+                this.copyPddFallback(jumpData, originalPayload);
+              }
+            },
+            fail: () => {
+              if (this.isUnloaded) return;
+              this.copyPddFallback(jumpData, originalPayload);
+            },
+          });
+          return;
+        }
+        this.copyPddFallback(jumpData, originalPayload);
       },
     });
   },

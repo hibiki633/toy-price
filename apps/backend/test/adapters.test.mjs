@@ -348,4 +348,120 @@ describe('platform adapters', () => {
     assert.ok(withFallback);
     assert.equal(withFallback.imageUrl, 'https://img.alicdn.com/bao/uploaded/nu-white.jpg');
   });
+
+  it('generates PDD promotion jump params and parses miniProgram and fallbackUrl', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      return createJsonResponse({
+        goods_promotion_url_generate_response: {
+          goods_promotion_url_list: [
+            {
+              short_url: ' https://p.pinduoduo.com/short-demo ',
+              url: 'https://mobile.yangkeduo.com/goods.html?goods_sign=Y9abc123',
+              we_app_info: {
+                app_id: ' wx32540bd863b27570 ',
+                page_path: ' package_a/welfare_coupon/welfare_coupon?goods_sign=Y9abc123 ',
+              },
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-99999',
+        PDD_CUSTOM_PARAMETERS: '{"uid":"custom-user"}',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+      }),
+    );
+
+    const jump = await pdd.generatePromotionJump(' Y9abc123 ');
+    assert.deepEqual(jump, {
+      miniProgram: {
+        appId: 'wx32540bd863b27570',
+        path: 'package_a/welfare_coupon/welfare_coupon?goods_sign=Y9abc123',
+      },
+      fallbackUrl: 'https://p.pinduoduo.com/short-demo',
+    });
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].type, 'pdd.ddk.goods.promotion.url.generate');
+    assert.equal(requests[0].p_id, 'pid-99999');
+    assert.equal(requests[0].pid, undefined);
+    assert.equal(requests[0].goods_sign_list, JSON.stringify(['Y9abc123']));
+    assert.equal(requests[0].generate_we_app, 'true');
+    assert.equal(requests[0].generate_short_url, 'true');
+    assert.equal(requests[0].custom_parameters, '{"uid":"custom-user"}');
+    assert.ok(requests[0].sign);
+  });
+
+  it('short-circuits PDD generatePromotionJump without network call when PDD_PID is missing or ID is numeric', async (t) => {
+    let fetchCalled = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => {
+      fetchCalled += 1;
+      return createJsonResponse({});
+    };
+
+    const noPidPdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+      }),
+    );
+    assert.equal(await noPidPdd.generatePromotionJump('Y9abc123'), null);
+
+    const configuredPdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-99999',
+      }),
+    );
+    assert.equal(await configuredPdd.generatePromotionJump('123456789'), null);
+    assert.equal(await configuredPdd.generatePromotionJump('   '), null);
+    assert.equal(fetchCalled, 0);
+  });
+
+  it('returns null when PDD generatePromotionJump receives error_response', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () =>
+      createJsonResponse({
+        error_response: {
+          error_code: 50001,
+          error_msg: 'invalid goods_sign',
+        },
+      });
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-99999',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+      }),
+    );
+
+    const service = new AdaptersService(new TaobaoAdapter(createConfig()), pdd, new MockAdapter());
+    assert.equal(await pdd.generatePromotionJump('Y9invalid'), null);
+    assert.equal(await service.generateOfferJump('PINDUODUO', 'Y9invalid'), null);
+  });
 });

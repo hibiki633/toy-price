@@ -3,7 +3,11 @@ import { PlatformCode } from '@toy-price/api-types';
 import { MockAdapter } from './mock.adapter';
 import { filterAndDedupeOffers, type OfferFilterOptions } from './offer-filter';
 import { PddAdapter } from './pdd.adapter';
-import type { NormalizedOffer, PlatformAdapter } from './platform-adapter.interface';
+import type {
+  NormalizedOffer,
+  OfferPromotionJump,
+  PlatformAdapter,
+} from './platform-adapter.interface';
 import { TaobaoAdapter } from './taobao.adapter';
 
 /** 跨平台适配器注册与调度服务 */
@@ -56,6 +60,25 @@ export class AdaptersService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`平台 ${platform} 拉取商品 ${externalItemId} 失败: ${message}`);
+      return null;
+    }
+  }
+
+  /** 按平台与外部商品 ID 按需生成推广跳转参数（未配置、不支持或异常时返回 null） */
+  async generateOfferJump(
+    platform: PlatformCode,
+    externalItemId: string,
+  ): Promise<OfferPromotionJump | null> {
+    const adapter = this.adapters.get(platform);
+    if (!adapter || !adapter.isConfigured || typeof adapter.generatePromotionJump !== 'function') {
+      return null;
+    }
+
+    try {
+      return await adapter.generatePromotionJump(externalItemId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`平台 ${platform} 生成商品 ${externalItemId} 推广跳转失败: ${message}`);
       return null;
     }
   }

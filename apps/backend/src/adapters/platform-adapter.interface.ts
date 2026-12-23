@@ -15,10 +15,20 @@ export interface NormalizedOffer {
   imageUrl?: string;
 }
 
+/** 平台按需转链返回的跳转目标（小程序直达或降级链接） */
+export interface OfferPromotionJump {
+  miniProgram?: {
+    appId: string;
+    path: string;
+  };
+  fallbackUrl?: string;
+}
+
 /** 各电商/二手平台统一适配器接口 */
 export interface PlatformAdapter {
   readonly platform: PlatformCode;
   readonly isConfigured: boolean;
   searchByKeyword(keyword: string, limit?: number): Promise<NormalizedOffer[]>;
   fetchByExternalId(externalItemId: string): Promise<NormalizedOffer | null>;
+  generatePromotionJump?(externalItemId: string): Promise<OfferPromotionJump | null>;
 }

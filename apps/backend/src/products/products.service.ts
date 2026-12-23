@@ -1,22 +1,27 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   type CurrencyCode,
   type ItemCondition,
-  type JumpType,
+  JumpType,
+  type OfferJumpDto,
   type PaginatedResponse,
-  type PlatformCode,
+  PlatformCode,
   type ProductDetailDto,
   type ProductSummaryDto,
   SortOrder,
   type ToyCategory,
 } from '@toy-price/api-types';
 import { calculatePremiumRate, DEFAULT_PAGE_SIZE } from '@toy-price/shared';
+import { AdaptersService } from '../adapters/adapters.service';
+import type { OfferPromotionJump } from '../adapters/platform-adapter.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { SearchProductsDto } from './dto/search-products.dto';
 
 const SEARCH_CACHE_TTL_SECONDS = 300;
+const OFFER_JUMP_CACHE_PREFIX = 'offer:jump:pdd:';
+const OFFER_JUMP_TTL_SECONDS = 1800;
 
 type ProductSummaryRecord = Prisma.ToyProductGetPayload<{
   include: {
@@ -126,6 +131,7 @@ export class ProductsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    @Optional() private readonly adaptersService?: AdaptersService,
   ) {}
 
   async search(query: SearchProductsDto): Promise<PaginatedResponse<ProductSummaryDto>> {
@@ -337,6 +343,97 @@ export class ProductsService {
         cnyPriceCents: snap.cnyPriceCents,
       })),
       isFavorited,
+    };
+  }
+
+  async resolveOfferJump(offerId: string): Promise<OfferJumpDto> {
+    const listing = await this.prisma.platformListing.findUnique({
+      where: { id: offerId },
+    });
+
+    if (!listing) {
+      throw new NotFoundException(`Offer ${offerId} not found`);
+    }
+
+    if (listing.platform !== PlatformCode.PINDUODUO) {
+      return {
+        offerId: listing.id,
+        platform: listing.platform as PlatformCode,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: listing.jumpPayload,
+        source: 'fallback',
+      };
+    }
+
+    const externalItemId = listing.externalItemId.trim();
+    if (!externalItemId) {
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.PINDUODUO,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: listing.jumpPayload,
+        source: 'fallback',
+      };
+    }
+
+    const cacheKey = `${OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
+    const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
+    const cachedAppId = cached?.miniProgram?.appId?.trim();
+    const cachedPath = cached?.miniProgram?.path?.trim();
+    if (cachedAppId && cachedPath) {
+      const miniProgram = { appId: cachedAppId, path: cachedPath };
+      const cachedFallbackUrl = cached?.fallbackUrl?.trim();
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.PINDUODUO,
+        jumpType: JumpType.MINI_PROGRAM,
+        jumpPayload: miniProgram.path,
+        miniProgram,
+        ...(cachedFallbackUrl ? { fallbackUrl: cachedFallbackUrl } : {}),
+        source: 'cache',
+      };
+    }
+
+    let promoted: OfferPromotionJump | null;
+    try {
+      promoted =
+        (await this.adaptersService?.generateOfferJump(PlatformCode.PINDUODUO, externalItemId)) ??
+        null;
+    } catch {
+      promoted = null;
+    }
+
+    const liveAppId = promoted?.miniProgram?.appId?.trim();
+    const livePath = promoted?.miniProgram?.path?.trim();
+    const liveFallbackUrl = promoted?.fallbackUrl?.trim();
+
+    if (liveAppId && livePath) {
+      const miniProgram = { appId: liveAppId, path: livePath };
+      const cacheValue: OfferPromotionJump = {
+        miniProgram,
+        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+      };
+      await this.redisService
+        .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
+        .catch(() => undefined);
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.PINDUODUO,
+        jumpType: JumpType.MINI_PROGRAM,
+        jumpPayload: miniProgram.path,
+        miniProgram,
+        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+        source: 'live',
+      };
+    }
+
+    return {
+      offerId: listing.id,
+      platform: PlatformCode.PINDUODUO,
+      jumpType: listing.jumpType as JumpType,
+      jumpPayload: liveFallbackUrl || listing.jumpPayload,
+      ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+      source: 'fallback',
     };
   }
 
