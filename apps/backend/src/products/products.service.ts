@@ -171,7 +171,7 @@ export class ProductsService {
       where.OR = [
         { name: { contains: kw } },
         { series: { contains: kw } },
-        { modelCode: { contains: kw } },
+        { modelCode: { equals: kw } },
         { barcode: { equals: kw } },
       ];
     }

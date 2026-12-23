@@ -533,6 +533,31 @@ describe('ProductsService.search', () => {
     // 仅调用一次阶段 1 查询，不发空 id: { in: [] } 的阶段 2 查询
     assert.equal(prisma.findManyCalls.length, 1);
   });
+
+  it('matches modelCode strictly by equals instead of contains when searching by keyword', async () => {
+    const records = [
+      makeProductRecord({
+        id: 'p1',
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+    ];
+    const prisma = createTwoStagePrismaMock(records);
+    const service = new ProductsService(prisma, createMemoryRedis());
+
+    await service.search({ keyword: 'MB' });
+
+    const orClauses = prisma.findManyCalls[0].where.OR;
+    assert.deepEqual(orClauses, [
+      { name: { contains: 'MB' } },
+      { series: { contains: 'MB' } },
+      { modelCode: { equals: 'MB' } },
+      { barcode: { equals: 'MB' } },
+    ]);
+    assert.equal(
+      orClauses.some((clause) => clause.modelCode?.contains === 'MB'),
+      false,
+    );
+  });
 });
 
 describe('ProductsService.resolveOfferJump', () => {
