@@ -38,6 +38,7 @@ function requestPriceAlertSubscribe(templateId: string): Promise<SubscribeStatus
 
 const CHART_FONT = '10px sans-serif';
 const MAX_CHART_RETRY = 2;
+const DEFAULT_CHART_EMPTY_TEXT = '暂无走势数据';
 
 function getDevicePixelRatio(): number {
   try {
@@ -80,6 +81,7 @@ Page({
     errorMessage: '',
     detail: null as DetailView | null,
     chartImageUrl: '',
+    chartEmptyText: DEFAULT_CHART_EMPTY_TEXT,
     alertDialogVisible: false,
     alertTargetPrice: '',
     alertSubmitting: false,
@@ -113,7 +115,12 @@ Page({
   async loadDetail(id: string) {
     this.clearChartRetryTimer();
     const renderToken = ++this.chartRenderToken;
-    this.setData({ loading: true, errorMessage: '', chartImageUrl: '' });
+    this.setData({
+      loading: true,
+      errorMessage: '',
+      chartImageUrl: '',
+      chartEmptyText: DEFAULT_CHART_EMPTY_TEXT,
+    });
     try {
       const data = await request<ProductDetailDto>({ url: `/products/${id}` });
       if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
@@ -171,8 +178,8 @@ Page({
     this.clearChartRetryTimer();
     if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
     if (!history || history.length === 0) {
-      if (this.data.chartImageUrl) {
-        this.setData({ chartImageUrl: '' });
+      if (this.data.chartImageUrl || this.data.chartEmptyText !== DEFAULT_CHART_EMPTY_TEXT) {
+        this.setData({ chartImageUrl: '', chartEmptyText: DEFAULT_CHART_EMPTY_TEXT });
       }
       return;
     }
@@ -186,11 +193,22 @@ Page({
       }
     }
     const entries = Array.from(dailyMap.entries()).sort(([a], [b]) => a.localeCompare(b));
-    if (entries.length < 2) {
-      if (this.data.chartImageUrl) {
-        this.setData({ chartImageUrl: '' });
+    if (entries.length === 0) {
+      if (this.data.chartImageUrl || this.data.chartEmptyText !== DEFAULT_CHART_EMPTY_TEXT) {
+        this.setData({ chartImageUrl: '', chartEmptyText: DEFAULT_CHART_EMPTY_TEXT });
       }
       return;
+    }
+    if (entries.length === 1) {
+      const priceText = formatYuan(entries[0][1]);
+      const singleDayText = `已记录今日最低价 ¥${priceText}，次日同步后生成走势图`;
+      if (this.data.chartImageUrl || this.data.chartEmptyText !== singleDayText) {
+        this.setData({ chartImageUrl: '', chartEmptyText: singleDayText });
+      }
+      return;
+    }
+    if (this.data.chartEmptyText !== DEFAULT_CHART_EMPTY_TEXT) {
+      this.setData({ chartEmptyText: DEFAULT_CHART_EMPTY_TEXT });
     }
 
     const query = wx.createSelectorQuery();

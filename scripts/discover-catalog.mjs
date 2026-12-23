@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const DEFAULT_API_URL = 'http://127.0.0.1:3000/api/v1';
 const DEFAULT_LIMIT = 10;
@@ -9,7 +10,32 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const PRODUCTS_PAGE_SIZE = 50;
 const MAX_PRODUCTS_PAGES = 200;
 const MAX_KEYWORD_LENGTH = 100;
-const MIN_MODEL_CODE_LENGTH = 4;
+const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+
+/**
+ * 清洗商品名用于电商平台检索（须与后端 SnapshotsService 的 buildDiscoverKeyword 保持同步）
+ * - 优先使用中文商品名：移除中/英文括号及其中说明，移除 1/144、1/100、1/60 等比例词，压缩空白
+ * - 仅当清洗后为空时回退 modelCode
+ */
+function stripPairedParentheses(text) {
+  let result = text;
+  let prev;
+  do {
+    prev = result;
+    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
+  } while (result !== prev);
+  return result;
+}
+
+export function buildSearchKeyword(item) {
+  const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
+  const cleanedName = rawName
+    ? stripPairedParentheses(rawName).replace(SCALE_TOKEN_REGEX, ' ').replace(/\s+/g, ' ').trim()
+    : '';
+  const modelCode = typeof item?.modelCode === 'string' ? item.modelCode.trim() : '';
+  const chosen = cleanedName || modelCode;
+  return chosen.slice(0, MAX_KEYWORD_LENGTH).trim();
+}
 
 /**
  * 读取本地 .env 中的 SNAPSHOT_ADMIN_TOKEN（不覆盖已有 process.env，不打印任何密钥）
@@ -172,13 +198,6 @@ async function fetchAllProducts(apiUrl) {
   return allItems;
 }
 
-function buildSearchKeyword(item) {
-  const modelCode = typeof item?.modelCode === 'string' ? item.modelCode.trim() : '';
-  const name = typeof item?.name === 'string' ? item.name.trim() : '';
-  const chosen = modelCode.length >= MIN_MODEL_CODE_LENGTH ? modelCode : name || modelCode;
-  return chosen.slice(0, MAX_KEYWORD_LENGTH);
-}
-
 async function discoverKeyword(apiUrl, adminToken, keyword, limit, apply) {
   const headers = {
     'content-type': 'application/json',
@@ -230,7 +249,7 @@ async function main() {
     return;
   }
 
-  console.log('name | input | matched | persisted | coversUpdated');
+  console.log('name | keyword | input | matched | persisted | coversUpdated');
 
   let totalInput = 0;
   let totalMatched = 0;
@@ -258,11 +277,13 @@ async function main() {
       totalPersisted += persisted;
       totalCoversUpdated += coversUpdated;
 
-      console.log(`${target.name} | ${input} | ${matched} | ${persisted} | ${coversUpdated}`);
+      console.log(
+        `${target.name} | ${target.keyword} | ${input} | ${matched} | ${persisted} | ${coversUpdated}`,
+      );
     } catch (error) {
       failedCount += 1;
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`${target.name} | ERROR: ${message}`);
+      console.error(`${target.name} | ${target.keyword} | ERROR: ${message}`);
     }
 
     if (options.delay > 0 && i < targets.length - 1) {
@@ -278,7 +299,16 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('[db:discover] 执行失败:', error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  main().catch((error) => {
+    console.error(
+      '[db:discover] 执行失败:',
+      error instanceof Error ? error.message : String(error),
+    );
+    process.exit(1);
+  });
+}

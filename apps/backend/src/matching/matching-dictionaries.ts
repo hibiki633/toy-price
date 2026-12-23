@@ -38,7 +38,7 @@ export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   { grade: 'HGIBO', regex: /(?<![A-Z0-9])HGIBO(?![A-Z0-9])/gi },
   { grade: 'HGTWFM', regex: /(?<![A-Z0-9])HGTWFM(?![A-Z0-9])/gi },
   { grade: 'RE100', regex: /(?<![A-Z0-9])RE\s*[/-]?\s*100(?![0-9])/gi },
-  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?![A-Z0-9])/gi },
+  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)?(?![A-Z0-9])/gi },
   { grade: 'MG', regex: /(?<![A-Z0-9])MG(?![A-Z0-9])/gi },
   { grade: 'RG', regex: /(?<![A-Z0-9])RG(?![A-Z0-9])/gi },
   { grade: 'HG', regex: /(?<![A-Z0-9])HG(?![A-Z0-9])/gi },
@@ -55,6 +55,7 @@ export const GUNDAM_VERSION_PATTERNS: ReadonlyArray<{ version: string; regex: Re
   { version: 'Ver.GFT', regex: /(?<![A-Z0-9])VER\.?\s*GFT(?![A-Z0-9])/gi },
   { version: 'Ver.OVA', regex: /(?<![A-Z0-9])VER\.?\s*OVA(?![A-Z0-9])/gi },
   { version: 'Ver.RM', regex: /(?<![A-Z0-9])VER\.?\s*RM(?![A-Z0-9])|RM版/gi },
+  { version: 'Spec II', regex: /(?<![A-Z0-9])SPEC\s*(?:II|2)(?![A-Z0-9]|\.\d)/gi },
   {
     version: 'Ver.3.0',
     regex: /(?<![A-Z0-9])VER\.?\s*3\.0(?![0-9])|(?:高达|版|\s)3\.0(?![0-9])/gi,
@@ -105,11 +106,7 @@ export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
 }> = [
   {
     key: 'HI_NU',
-    patterns: [
-      /HI[\s-]*[νΝNU]+/gi,
-      /海牛/g,
-      /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi,
-    ],
+    patterns: [/HI[\s-]*[νΝNU]+/gi, /海牛/g, /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi],
   },
   {
     key: 'NU_GUNDAM',
@@ -121,12 +118,27 @@ export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
     ],
   },
   {
+    key: 'MIGHTY_STRIKE_FREEDOM',
+    patterns: [
+      /非凡强袭自由/g,
+      /非凡强自/g,
+      /MIGHTY\s*STRIKE\s*FREEDOM/gi,
+      /(?<![A-Z0-9])ZGMF\/A-262PD-P(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'STRIKE_FREEDOM',
     patterns: [/强袭自由/g, /STRIKE\s*FREEDOM/gi, /(?<![A-Z0-9])ZGMF-X20A(?![A-Z0-9])/gi],
   },
   {
     key: 'FREEDOM',
-    patterns: [/自由高达/g, /MG自由/g, /自由2\.0/g, /FREEDOM\s*GUNDAM/gi, /(?<![A-Z0-9])ZGMF-X10A(?![A-Z0-9])/gi],
+    patterns: [
+      /自由高达/g,
+      /MG自由/g,
+      /自由2\.0/g,
+      /FREEDOM\s*GUNDAM/gi,
+      /(?<![A-Z0-9])ZGMF-X10A(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'BANSHEE',
@@ -146,7 +158,12 @@ export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
   },
   {
     key: 'WING_ZERO',
-    patterns: [/飞翼零式/g, /掉毛/g, /WING\s*(?:GUNDAM\s*)?ZERO/gi, /(?<![A-Z0-9])XXXG-00W0(?![A-Z0-9])/gi],
+    patterns: [
+      /飞翼零式/g,
+      /掉毛/g,
+      /WING\s*(?:GUNDAM\s*)?ZERO/gi,
+      /(?<![A-Z0-9])XXXG-00W0(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'AERIAL',
@@ -165,6 +182,39 @@ export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
     patterns: [/高达X/gi, /GUNDAM\s*X(?![A-Z0-9])/gi],
   },
   {
+    key: 'CALIBARN',
+    patterns: [/异灵高达/g, /异灵/g, /CALIBARN/gi, /(?<![A-Z0-9])X-EX01(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GOD_GUNDAM',
+    patterns: [
+      /(?<![死邪雷战火魔龙])神高达/g,
+      /GOD\s*GUNDAM/gi,
+      /BURNING\s*GUNDAM/gi,
+      /(?<![A-Z0-9])GF13-017NJII(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'RED_FRAME_KAI',
+    patterns: [
+      /异端高达红色机改/g,
+      /红色异端改/g,
+      /红异端改/g,
+      /红色机改/g,
+      /RED\s*FRAME\s*KAI/gi,
+      /(?<![A-Z0-9])MBF-P02KAI(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'IMPULSE',
+    patterns: [
+      /脉冲高达/g,
+      /脉冲/g,
+      /IMPULSE/gi,
+      /(?<![A-Z0-9])ZGMF-56E2(?:\/[A-Zα])?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'RX78_2',
     patterns: [/元祖高达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
   },
@@ -181,15 +231,16 @@ export const GUNDAM_WORK_SERIES: ReadonlyArray<{ key: string; regex: RegExp }> =
 ];
 
 /** 盲盒品牌词典 */
-export const BLINDBOX_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> = [
-  { key: 'POPMART', patterns: ['泡泡玛特', 'POP MART', 'POPMART'] },
-  { key: '52TOYS', patterns: ['52TOYS'] },
-  { key: 'TOPTOY', patterns: ['TOPTOY', 'TOP TOY'] },
-  { key: 'MINISO', patterns: ['名创优品', 'MINISO'] },
-  { key: 'KAYOU', patterns: ['卡游', 'KAYOU'] },
-  { key: 'TNT', patterns: ['TNT SPACE', 'TNTSPACE'] },
-  { key: 'ROLIFE', patterns: ['若来', 'ROLIFE'] },
-];
+export const BLINDBOX_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> =
+  [
+    { key: 'POPMART', patterns: ['泡泡玛特', 'POP MART', 'POPMART'] },
+    { key: '52TOYS', patterns: ['52TOYS'] },
+    { key: 'TOPTOY', patterns: ['TOPTOY', 'TOP TOY'] },
+    { key: 'MINISO', patterns: ['名创优品', 'MINISO'] },
+    { key: 'KAYOU', patterns: ['卡游', 'KAYOU'] },
+    { key: 'TNT', patterns: ['TNT SPACE', 'TNTSPACE'] },
+    { key: 'ROLIFE', patterns: ['若来', 'ROLIFE'] },
+  ];
 
 /** 盲盒 IP 词典 */
 export const BLINDBOX_IP_PATTERNS: ReadonlyArray<{ key: string; regex: RegExp }> = [
@@ -205,6 +256,10 @@ export const BLINDBOX_IP_PATTERNS: ReadonlyArray<{ key: string; regex: RegExp }>
   { key: 'KUBO', regex: /(?<![A-Z0-9])KUBO(?![A-Z0-9])/gi },
   { key: 'CHIIKAWA', regex: /CHIIKAWA|吉伊卡哇/gi },
   { key: 'NANCI', regex: /NANCI|囡茜/gi },
+  {
+    key: 'SHINCHAN',
+    regex: /蜡笔小新|(?<![A-Z0-9])(?:CRAYON\s*)?SHIN-?CHAN(?![A-Z0-9])/gi,
+  },
 ];
 
 /** 盲盒非玩具本体排除词（卡牌包/集卡册等） */
@@ -222,13 +277,16 @@ export const BLINDBOX_SPEC_PATTERNS: ReadonlyArray<{ spec: BlindBoxSpec; regex: 
   { spec: 'MINI_BEAN', regex: /萌粒/g },
   { spec: 'PLUSH', regex: /毛绒公仔|毛绒玩偶|大娃/g },
   { spec: 'PENDANT', regex: /钥匙扣|吊坠|(?:萌粒|金属|亚克力)挂件/g },
-  { spec: 'SINGLE_BOX', regex: /单盒|单抽|单个|随机1[只个盒]|(?:^|[\s(（])1[只个盒](?:$|[\s)）])/g },
+  {
+    spec: 'SINGLE_BOX',
+    regex: /单盒|单抽|单个|随机1[只个盒]|(?:^|[\s(（])1[只个盒](?:$|[\s)）])/g,
+  },
 ];
 
 /** 系列名提取时需要剥离的通用噪声词 */
 export const SERIES_NOISE_PATTERNS: readonly RegExp[] = [
   /泡泡玛特|POP\s*MART|POPMART|52TOYS|TOPTOY|TOP\s*TOY|MINISO|名创优品/gi,
-  /SKULLPANDA|THE\s*MONSTERS|LABUBU|拉布布|MOLLY|DIMOO|CRYBABY|HIRONO|PUCKY|ZSIGA|HACIPUPU|KUBO|CHIIKAWA|NANCI|SPACE/gi,
+  /SKULLPANDA|THE\s*MONSTERS|LABUBU|拉布布|MOLLY|DIMOO|CRYBABY|HIRONO|PUCKY|ZSIGA|HACIPUPU|KUBO|CHIIKAWA|NANCI|蜡笔小新|(?<![A-Z0-9])(?:CRAYON\s*)?SHIN-?CHAN(?![A-Z0-9])|SPACE/gi,
   /(?<![A-Z0-9])SP(?![A-Z0-9])/gi,
   /系列|盲盒|潮玩|手办|摆件|正品|正版|现货|全款|全新|未拆|封膜|塑封/gi,
   /单盒|端盒|整盒|整箱|一箱|套装|一套|随机发?|确认款|拆盒未拆袋|拆盒不拆袋|拆盒|明盒|隐藏款|小隐藏|大隐藏|超隐/gi,

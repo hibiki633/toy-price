@@ -21,9 +21,39 @@ export { normalizeSnapshotDate };
 const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_DISCOVER_LIMIT_PER_PLATFORM = 5;
 const MAX_DISCOVER_LIMIT_PER_PLATFORM = 50;
+const MAX_DISCOVER_KEYWORD_LENGTH = 100;
 const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
 const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
+const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+
+function stripPairedParentheses(text: string): string {
+  let result = text;
+  let prev: string;
+  do {
+    prev = result;
+    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
+  } while (result !== prev);
+  return result;
+}
+
+/**
+ * 构造自动发现阶段使用的电商检索词（与 scripts/discover-catalog.mjs 的 buildSearchKeyword 保持一致）
+ * - 优先使用清洗后的中文商品名：去除中/英文括号及说明、去除比例词、压缩空白
+ * - 仅当清洗后为空时回退 modelCode
+ */
+export function buildDiscoverKeyword(name?: string | null, modelCode?: string | null): string {
+  const rawName = typeof name === 'string' ? name.trim() : '';
+  const cleanedName = rawName
+    ? stripPairedParentheses(rawName)
+        .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+  const fallbackModelCode = typeof modelCode === 'string' ? modelCode.trim() : '';
+  const chosen = cleanedName || fallbackModelCode;
+  return chosen.slice(0, MAX_DISCOVER_KEYWORD_LENGTH).trim();
+}
 
 export interface SnapshotRunSummary {
   startedAt: string;
@@ -342,11 +372,12 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
           const limitPerPlatform = this.discoverLimitPerPlatform;
           const seenKeywords = new Set<string>();
           for (const product of products) {
-            const keyword = product.modelCode?.trim() || product.name?.trim();
-            if (!keyword || seenKeywords.has(keyword)) {
+            const keyword = buildDiscoverKeyword(product.name, product.modelCode);
+            const dedupeKey = keyword.toLowerCase();
+            if (!keyword || seenKeywords.has(dedupeKey)) {
               continue;
             }
-            seenKeywords.add(keyword);
+            seenKeywords.add(dedupeKey);
             try {
               const report = await this.offerClassifyService.discoverAndClassify(
                 keyword,

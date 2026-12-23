@@ -32,7 +32,7 @@
     <view class="card">
       <view class="section-title">近期最低价走势</view>
       <image wx:if="{{chartImageUrl}}" class="price-chart" src="{{chartImageUrl}}" mode="aspectFit" />
-      <view wx:else class="price-chart chart-empty">暂无走势数据</view>
+      <view wx:else class="price-chart chart-empty">{{chartEmptyText}}</view>
     </view>
 
     <view class="card">

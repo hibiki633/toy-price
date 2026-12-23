@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { SnapshotsService, normalizeSnapshotDate } from '../dist/snapshots/snapshots.service.js';
+import {
+  SnapshotsService,
+  buildDiscoverKeyword,
+  normalizeSnapshotDate,
+} from '../dist/snapshots/snapshots.service.js';
+import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
 
 function createConfig(values = {}) {
   return {
@@ -15,6 +20,63 @@ describe('SnapshotsService', () => {
     const { dateObj, dateStr } = normalizeSnapshotDate(new Date('2026-12-21T15:30:45.123Z'));
     assert.equal(dateStr, '2026-12-21');
     assert.equal(dateObj.toISOString(), '2026-12-21T00:00:00.000Z');
+  });
+
+  it('builds Chinese-first discovery keywords by stripping parentheses and scales with modelCode fallback', () => {
+    const cases = [
+      {
+        name: 'RG 1/144 ν高达（牛高达）',
+        modelCode: 'RX-93',
+        expected: 'RG ν高达',
+      },
+      {
+        name: 'THE MONSTERS 心动马卡龙搪胶脸盲盒（单盒）',
+        modelCode: 'LABUBU-MAC-01',
+        expected: 'THE MONSTERS 心动马卡龙搪胶脸盲盒',
+      },
+      {
+        name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+        modelCode: 'RX-78-2',
+        expected: 'PG UNLEASHED RX-78-2 元祖高达',
+      },
+      {
+        name: 'SKULLPANDA 温度系列盲盒 (端盒12只)',
+        modelCode: 'SP-TEMP-01',
+        expected: 'SKULLPANDA 温度系列盲盒',
+      },
+      {
+        name: 'MG 1/100 自由高达（含外甲（限定说明））',
+        modelCode: 'ZGMF-X10A',
+        expected: 'MG 自由高达',
+      },
+      {
+        name: '（仅括号说明）',
+        modelCode: '  ZGMF-X10A  ',
+        expected: 'ZGMF-X10A',
+      },
+      {
+        name: '',
+        modelCode: 'ERR-001',
+        expected: 'ERR-001',
+      },
+      {
+        name: `${'万代高达'.repeat(30)}`,
+        modelCode: 'LONG-01',
+        expected: `${'万代高达'.repeat(25)}`,
+      },
+    ];
+
+    for (const item of cases) {
+      const backendKeyword = buildDiscoverKeyword(item.name, item.modelCode);
+      const scriptKeyword = buildSearchKeyword(item);
+      assert.equal(backendKeyword, item.expected);
+      assert.equal(scriptKeyword, backendKeyword);
+    }
+
+    assert.notEqual(
+      buildDiscoverKeyword('MG 1/100 自由高达 Ver.2.0', 'ZGMF-X10A'),
+      buildDiscoverKeyword('MG 1/100 自由高达', 'ZGMF-X10A'),
+    );
   });
 
   it('captures lowest in-stock price per product and platform idempotently', async () => {
@@ -302,9 +364,10 @@ describe('SnapshotsService', () => {
       toyProduct: {
         async findMany() {
           return [
-            { id: 'p1', name: 'MG 自由高达 2.0', modelCode: ' ZGMF-X10A ' },
-            { id: 'p2', name: 'SKULLPANDA 温度系列盲盒', modelCode: '' },
-            { id: 'p3', name: '会抛异常的商品', modelCode: 'ERR-001' },
+            { id: 'p1', name: 'MG 1/100 自由高达 2.0（普通版）', modelCode: ' ZGMF-X10A ' },
+            { id: 'p2', name: 'SKULLPANDA 温度系列盲盒（单盒）', modelCode: 'SP-TEMP-01' },
+            { id: 'p2-dup', name: 'skullpanda 温度系列盲盒（端盒12只）', modelCode: 'SP-TEMP-BOX' },
+            { id: 'p3', name: '（仅说明）', modelCode: 'ERR-001' },
           ];
         },
       },
@@ -371,7 +434,7 @@ describe('SnapshotsService', () => {
     assert.equal(clearedPrefix, 'products:search:');
 
     assert.equal(discoverCalls.length, 3);
-    assert.equal(discoverCalls[0].keyword, 'ZGMF-X10A');
+    assert.equal(discoverCalls[0].keyword, 'MG 自由高达 2.0');
     assert.equal(discoverCalls[1].keyword, 'SKULLPANDA 温度系列盲盒');
     assert.equal(discoverCalls[2].keyword, 'ERR-001');
     for (const call of discoverCalls) {

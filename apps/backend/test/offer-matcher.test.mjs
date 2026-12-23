@@ -244,7 +244,9 @@ describe('offer-matcher pure functions', () => {
     assert.equal(isValidEan13('4573102615886'), true);
     assert.equal(isValidEan13('4573102578426'), true);
     assert.equal(isValidEan13('4573102615880'), false);
-    assert.deepEqual(extractBarcodes('万代 4573102615886 自由高达 1234567890123'), ['4573102615886']);
+    assert.deepEqual(extractBarcodes('万代 4573102615886 自由高达 1234567890123'), [
+      '4573102615886',
+    ]);
   });
 
   it('is strictly deterministic across repeated invocations', () => {
@@ -303,12 +305,7 @@ describe('offer-matcher pure functions', () => {
     assert.equal(g05.confidence, 'UNMATCHED');
 
     // G-06: third-party brand DABAN vs BANDAI veto
-    const g06 = classifyOffer(
-      makeOffer({ title: '大班 MG 1/100 沙扎比' }),
-      products,
-      'ok',
-      policy,
-    );
+    const g06 = classifyOffer(makeOffer({ title: '大班 MG 1/100 沙扎比' }), products, 'ok', policy);
     assert.equal(g06.confidence, 'UNMATCHED');
 
     // G-07: PB web limited vs regular release veto
@@ -321,12 +318,7 @@ describe('offer-matcher pure functions', () => {
     assert.equal(g07.confidence, 'UNMATCHED');
 
     // G-08: MGEX vs MG grade veto
-    const g08 = classifyOffer(
-      makeOffer({ title: 'MGEX 1/100 强袭自由' }),
-      products,
-      'ok',
-      policy,
-    );
+    const g08 = classifyOffer(makeOffer({ title: 'MGEX 1/100 强袭自由' }), products, 'ok', policy);
     assert.equal(g08.confidence, 'UNMATCHED');
 
     // G-09: CLEAR_COLOR veto
@@ -339,12 +331,7 @@ describe('offer-matcher pure functions', () => {
     assert.equal(g09.confidence, 'UNMATCHED');
 
     // G-10: numeric boundary protection RX-78-20 vs RX-78-2
-    const g10 = classifyOffer(
-      makeOffer({ title: 'MG 1/100 RX-78-20' }),
-      products,
-      'ok',
-      policy,
-    );
+    const g10 = classifyOffer(makeOffer({ title: 'MG 1/100 RX-78-20' }), products, 'ok', policy);
     assert.equal(g10.confidence, 'UNMATCHED');
 
     // G-11 & G-12: L0 safe prefix keeps "含支架", rejects "支架 另拍"
@@ -708,5 +695,167 @@ describe('offer-matcher pure functions', () => {
     );
     assert.equal(exactBoundary.confidence, 'AMBIGUOUS');
     assert.equal(exactBoundary.reason, 'low_score');
+  });
+
+  it('recognizes enriched gundam grades, versions, aliases, and shinchan blind box IP (1B tuning)', () => {
+    // 1. PGU / PG UNLEASHED -> grade: 'PG'
+    const pguSignals = parseOfferSignals('万代 PGU 1/60 RX-78-2 元祖高达');
+    assert.equal(pguSignals.category, 'GUNDAM');
+    assert.deepEqual(pguSignals.gundam.grades, ['PG']);
+    assert.deepEqual(pguSignals.gundam.aliasKeys, ['RX78_2']);
+
+    const pgUnleashedSignals = parseOfferSignals('万代 PG UNLEASHED 1/60 RX-78-2 元祖高达');
+    assert.equal(pgUnleashedSignals.category, 'GUNDAM');
+    assert.deepEqual(pgUnleashedSignals.gundam.grades, ['PG']);
+
+    // 2. Spec II 版本识别（Spec II / SpecII / Spec2；不误判 Spec 2.0）
+    for (const title of [
+      '万代 RG 1/144 威力型脉冲高达 Spec II',
+      '万代 RG 脉冲 SpecII 现货',
+      '万代 RG 脉冲高达 Spec2',
+    ]) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.equal(sig.gundam.version, 'Spec II');
+      assert.deepEqual(sig.gundam.aliasKeys, ['IMPULSE']);
+    }
+
+    const specDecimalSig = parseOfferSignals('万代 RG 1/144 脉冲高达 Spec 2.0');
+    assert.equal(specDecimalSig.category, 'GUNDAM');
+    assert.notEqual(specDecimalSig.gundam.version, 'Spec II');
+
+    // 3. 非凡强袭自由不被强袭自由误吞，且不误绑普通 MG 强袭自由
+    for (const title of [
+      '万代 HGCE 1/144 非凡强袭自由高达',
+      '万代 HG 非凡强自 现货',
+      'BANDAI HGCE Mighty Strike Freedom ZGMF/A-262PD-P',
+    ]) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.deepEqual(sig.gundam.aliasKeys, ['MIGHTY_STRIKE_FREEDOM']);
+    }
+
+    const mightyVsNormalSf = classifyOffer(
+      makeOffer({ title: '万代 MG 1/100 非凡强袭自由高达' }),
+      products,
+      'ok',
+      policy,
+    );
+    assert.equal(mightyVsNormalSf.confidence, 'UNMATCHED');
+
+    // 4. 异灵 / 神高达（含死神高达防误吞）/ 红异端改 / 脉冲编号
+    const calibarnSig = parseOfferSignals('万代 HG 1/144 X-EX01 异灵高达 水星的魔女');
+    assert.equal(calibarnSig.category, 'GUNDAM');
+    assert.deepEqual(calibarnSig.gundam.aliasKeys, ['CALIBARN']);
+
+    const calibarnShort = parseOfferSignals('万代 HG 异灵 现货');
+    assert.equal(calibarnShort.category, 'GUNDAM');
+    assert.deepEqual(calibarnShort.gundam.aliasKeys, ['CALIBARN']);
+
+    const godSig = parseOfferSignals('万代 RG 1/144 GF13-017NJII 神高达');
+    assert.equal(godSig.category, 'GUNDAM');
+    assert.deepEqual(godSig.gundam.aliasKeys, ['GOD_GUNDAM']);
+
+    const deathscytheSig = parseOfferSignals('万代 MG 1/100 地狱死神高达 EW');
+    assert.equal(deathscytheSig.category, 'GUNDAM');
+    assert.deepEqual(deathscytheSig.gundam.aliasKeys, []);
+
+    for (const title of [
+      '万代 MG 1/100 异端高达红色机改',
+      '万代 MG 红异端改 拼装模型',
+      'BANDAI MG MBF-P02KAI Red Frame Kai',
+    ]) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.deepEqual(sig.gundam.aliasKeys, ['RED_FRAME_KAI']);
+    }
+
+    const impulseCodeSig = parseOfferSignals('万代 RG 1/144 ZGMF-56E2/α 脉冲高达 Spec II');
+    assert.equal(impulseCodeSig.category, 'GUNDAM');
+    assert.deepEqual(impulseCodeSig.gundam.aliasKeys, ['IMPULSE']);
+    assert.equal(impulseCodeSig.gundam.version, 'Spec II');
+
+    // 端到端匹配：新增词条商品可稳定 MATCHED
+    const enrichedPool = [
+      extractProductSignals({
+        id: 'prod-pgu-rx78',
+        name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+        aliases: ['PGU元祖'],
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-78-2',
+        barcode: null,
+        officialPriceCents: 130000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-rg-impulse-spec2',
+        name: 'RG 1/144 威力型脉冲高达 Spec II',
+        aliases: ['脉冲SpecII', 'ZGMF-56E2/α'],
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-56E2/α',
+        barcode: null,
+        officialPriceCents: 17000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-shinchan-daily-single',
+        name: '52TOYS 蜡笔小新 日常系列盲盒（单盒）',
+        aliases: ['Crayon Shin-chan 日常'],
+        category: 'BLIND_BOX',
+        series: '蜡笔小新 日常',
+        modelCode: 'SHINCHAN-DAILY-01',
+        barcode: null,
+        officialPriceCents: 6900,
+        brand: { name: '52TOYS', nameZh: '52TOYS' },
+      }),
+    ];
+
+    const pguMatch = classifyOffer(
+      makeOffer({ title: '万代 PGU 1/60 RX-78-2 元祖高达 正版现货', originalPriceAmount: 128000 }),
+      enrichedPool,
+      'ok',
+      policy,
+    );
+    assert.equal(pguMatch.confidence, 'MATCHED');
+    assert.equal(pguMatch.productId, 'prod-pgu-rx78');
+
+    const impulseMatch = classifyOffer(
+      makeOffer({ title: '万代 RG 1/144 脉冲高达 Spec2 拼装模型', originalPriceAmount: 16500 }),
+      enrichedPool,
+      'ok',
+      policy,
+    );
+    assert.equal(impulseMatch.confidence, 'MATCHED');
+    assert.equal(impulseMatch.productId, 'prod-rg-impulse-spec2');
+
+    // 5. 蜡笔小新 IP 识别与 seriesKey 噪声剥离，同时保持单盒/端盒防误绑
+    const shinchanSig = parseOfferSignals('52TOYS 蜡笔小新 日常系列盲盒 单盒');
+    assert.equal(shinchanSig.category, 'BLIND_BOX');
+    assert.equal(shinchanSig.blindBox.ipKey, 'SHINCHAN');
+    assert.equal(shinchanSig.blindBox.seriesKey, '日常');
+
+    const shinchanEnSig = parseOfferSignals('52TOYS Crayon Shin-chan 日常盲盒 单盒');
+    assert.equal(shinchanEnSig.category, 'BLIND_BOX');
+    assert.equal(shinchanEnSig.blindBox.ipKey, 'SHINCHAN');
+    assert.equal(shinchanEnSig.blindBox.seriesKey, '日常');
+
+    const shinchanMatch = classifyOffer(
+      makeOffer({ title: '52TOYS 蜡笔小新 日常系列 盲盒 单盒', originalPriceAmount: 6500 }),
+      enrichedPool,
+      'ok',
+      policy,
+    );
+    assert.equal(shinchanMatch.confidence, 'MATCHED');
+    assert.equal(shinchanMatch.productId, 'prod-shinchan-daily-single');
+
+    const shinchanBoxSetVeto = classifyOffer(
+      makeOffer({ title: '52TOYS 蜡笔小新 日常系列 盲盒 端盒 8只', originalPriceAmount: 52000 }),
+      enrichedPool,
+      'ok',
+      policy,
+    );
+    assert.equal(shinchanBoxSetVeto.confidence, 'UNMATCHED');
   });
 });
