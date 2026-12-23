@@ -5,6 +5,7 @@ import { JumpType, PlatformCode, SortOrder } from '@toy-price/api-types';
 import {
   ProductsService,
   buildSearchCacheKey,
+  expandSearchGradeAliases,
   sortSearchCandidates,
 } from '../dist/products/products.service.js';
 
@@ -534,29 +535,167 @@ describe('ProductsService.search', () => {
     assert.equal(prisma.findManyCalls.length, 1);
   });
 
-  it('matches modelCode strictly by equals instead of contains when searching by keyword', async () => {
+  it('expands mb/MB grade abbreviations into METAL BUILD name/series contains while keeping modelCode equals', async () => {
     const records = [
       makeProductRecord({
         id: 'p1',
         listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
       }),
     ];
-    const prisma = createTwoStagePrismaMock(records);
-    const service = new ProductsService(prisma, createMemoryRedis());
 
-    await service.search({ keyword: 'MB' });
+    for (const rawKeyword of ['mb', 'MB', '  Mb  ']) {
+      const expectedKw = rawKeyword.trim();
+      const prisma = createTwoStagePrismaMock(records);
+      const service = new ProductsService(prisma, createMemoryRedis());
 
-    const orClauses = prisma.findManyCalls[0].where.OR;
-    assert.deepEqual(orClauses, [
-      { name: { contains: 'MB' } },
-      { series: { contains: 'MB' } },
-      { modelCode: { equals: 'MB' } },
-      { barcode: { equals: 'MB' } },
-    ]);
-    assert.equal(
-      orClauses.some((clause) => clause.modelCode?.contains === 'MB'),
-      false,
-    );
+      await service.search({ keyword: rawKeyword });
+
+      const orClauses = prisma.findManyCalls[0].where.OR;
+      assert.deepEqual(orClauses, [
+        { name: { contains: expectedKw } },
+        { series: { contains: expectedKw } },
+        { modelCode: { equals: expectedKw } },
+        { barcode: { equals: expectedKw } },
+        { name: { contains: 'METAL BUILD' } },
+        { series: { contains: 'METAL BUILD' } },
+      ]);
+      assert.equal(
+        orClauses.some((clause) => clause.modelCode?.contains !== undefined),
+        false,
+      );
+      assert.equal(
+        orClauses.some((clause) => clause.modelCode?.equals === expectedKw),
+        true,
+      );
+    }
+  });
+
+  it('expands mr/mr魂/robot魂/soc/gffmc grade abbreviations without affecting normal or prototype keywords', async () => {
+    const records = [
+      makeProductRecord({
+        id: 'p1',
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+    ];
+
+    // 纯函数映射覆盖（含空白、普通词、原型链属性名）
+    assert.deepEqual(expandSearchGradeAliases(''), []);
+    assert.deepEqual(expandSearchGradeAliases('   '), []);
+    assert.deepEqual(expandSearchGradeAliases('  MR魂 '), ['METAL ROBOT魂', 'METAL ROBOT SPIRITS']);
+    assert.deepEqual(expandSearchGradeAliases('robot魂'), ['ROBOT魂', 'ROBOT SPIRITS']);
+    assert.deepEqual(expandSearchGradeAliases('gffmc'), ['GFFMC', 'METAL COMPOSITE']);
+    assert.deepEqual(expandSearchGradeAliases('RX-78-2'), []);
+    assert.deepEqual(expandSearchGradeAliases('constructor'), []);
+    assert.deepEqual(expandSearchGradeAliases('__proto__'), []);
+    assert.deepEqual(expandSearchGradeAliases('hasOwnProperty'), []);
+
+    // 纯空白关键词不生成 OR 条件
+    {
+      const prisma = createTwoStagePrismaMock(records);
+      const service = new ProductsService(prisma, createMemoryRedis());
+      await service.search({ keyword: '   ' });
+      assert.equal(prisma.findManyCalls[0].where.OR, undefined);
+    }
+
+    const cases = [
+      {
+        keyword: 'mr',
+        expectedOr: [
+          { name: { contains: 'mr' } },
+          { series: { contains: 'mr' } },
+          { modelCode: { equals: 'mr' } },
+          { barcode: { equals: 'mr' } },
+          { name: { contains: 'METAL ROBOT魂' } },
+          { series: { contains: 'METAL ROBOT魂' } },
+          { name: { contains: 'METAL ROBOT SPIRITS' } },
+          { series: { contains: 'METAL ROBOT SPIRITS' } },
+        ],
+      },
+      {
+        keyword: 'MR魂',
+        expectedOr: [
+          { name: { contains: 'MR魂' } },
+          { series: { contains: 'MR魂' } },
+          { modelCode: { equals: 'MR魂' } },
+          { barcode: { equals: 'MR魂' } },
+          { name: { contains: 'METAL ROBOT魂' } },
+          { series: { contains: 'METAL ROBOT魂' } },
+          { name: { contains: 'METAL ROBOT SPIRITS' } },
+          { series: { contains: 'METAL ROBOT SPIRITS' } },
+        ],
+      },
+      {
+        keyword: 'soc',
+        expectedOr: [
+          { name: { contains: 'soc' } },
+          { series: { contains: 'soc' } },
+          { modelCode: { equals: 'soc' } },
+          { barcode: { equals: 'soc' } },
+          { name: { contains: '超合金魂' } },
+          { series: { contains: '超合金魂' } },
+          { name: { contains: 'SOUL OF CHOGOKIN' } },
+          { series: { contains: 'SOUL OF CHOGOKIN' } },
+        ],
+      },
+      {
+        // gffmc 忽略大小写去重，不重复生成 GFFMC 冗余 contains，仅追加 METAL COMPOSITE
+        keyword: 'gffmc',
+        expectedOr: [
+          { name: { contains: 'gffmc' } },
+          { series: { contains: 'gffmc' } },
+          { modelCode: { equals: 'gffmc' } },
+          { barcode: { equals: 'gffmc' } },
+          { name: { contains: 'METAL COMPOSITE' } },
+          { series: { contains: 'METAL COMPOSITE' } },
+        ],
+      },
+      {
+        // robot魂 同样忽略大小写去重，仅追加 ROBOT SPIRITS
+        keyword: 'robot魂',
+        expectedOr: [
+          { name: { contains: 'robot魂' } },
+          { series: { contains: 'robot魂' } },
+          { modelCode: { equals: 'robot魂' } },
+          { barcode: { equals: 'robot魂' } },
+          { name: { contains: 'ROBOT SPIRITS' } },
+          { series: { contains: 'ROBOT SPIRITS' } },
+        ],
+      },
+      {
+        // 普通型号关键词不受影响
+        keyword: 'RX-78-2',
+        expectedOr: [
+          { name: { contains: 'RX-78-2' } },
+          { series: { contains: 'RX-78-2' } },
+          { modelCode: { equals: 'RX-78-2' } },
+          { barcode: { equals: 'RX-78-2' } },
+        ],
+      },
+      {
+        // 原型链属性名不会误触发展开或抛错
+        keyword: 'toString',
+        expectedOr: [
+          { name: { contains: 'toString' } },
+          { series: { contains: 'toString' } },
+          { modelCode: { equals: 'toString' } },
+          { barcode: { equals: 'toString' } },
+        ],
+      },
+    ];
+
+    for (const { keyword, expectedOr } of cases) {
+      const prisma = createTwoStagePrismaMock(records);
+      const service = new ProductsService(prisma, createMemoryRedis());
+
+      await service.search({ keyword });
+
+      const orClauses = prisma.findManyCalls[0].where.OR;
+      assert.deepEqual(orClauses, expectedOr);
+      assert.equal(
+        orClauses.some((clause) => clause.modelCode?.contains !== undefined),
+        false,
+      );
+    }
   });
 });
 

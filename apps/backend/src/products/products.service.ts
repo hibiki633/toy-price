@@ -23,6 +23,24 @@ const SEARCH_CACHE_TTL_SECONDS = 300;
 const OFFER_JUMP_CACHE_PREFIX = 'offer:jump:pdd:';
 const OFFER_JUMP_TTL_SECONDS = 1800;
 
+/** 线别简称到正式名称的整词同义词展开映射（仅用于 name/series contains，不放宽 modelCode/barcode） */
+const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['mb', Object.freeze(['METAL BUILD'])],
+  ['mr', Object.freeze(['METAL ROBOT魂', 'METAL ROBOT SPIRITS'])],
+  ['mr魂', Object.freeze(['METAL ROBOT魂', 'METAL ROBOT SPIRITS'])],
+  ['robot魂', Object.freeze(['ROBOT魂', 'ROBOT SPIRITS'])],
+  ['soc', Object.freeze(['超合金魂', 'SOUL OF CHOGOKIN'])],
+  ['gffmc', Object.freeze(['GFFMC', 'METAL COMPOSITE'])],
+]);
+
+/** 根据规范化后的整词关键词展开线别简称同义词列表（仅整词匹配，仅用于 name/series contains） */
+export function expandSearchGradeAliases(keyword: string): readonly string[] {
+  if (typeof keyword !== 'string') return [];
+  const normalized = keyword.trim().toLowerCase();
+  if (!normalized) return [];
+  return SEARCH_GRADE_SYNONYMS.get(normalized) ?? [];
+}
+
 type ProductSummaryRecord = Prisma.ToyProductGetPayload<{
   include: {
     brand: true;
@@ -168,12 +186,25 @@ export class ProductsService {
     }
     if (query.keyword?.trim()) {
       const kw = query.keyword.trim();
-      where.OR = [
+      const orClauses: Prisma.ToyProductWhereInput[] = [
         { name: { contains: kw } },
         { series: { contains: kw } },
         { modelCode: { equals: kw } },
         { barcode: { equals: kw } },
       ];
+
+      // kw 已做 trim；对 kw 与展开后的 alias 统一按 trim + 小写去重，避免冗余 contains 子句
+      const seenContainsTerms = new Set<string>([kw.toLowerCase()]);
+      for (const rawAlias of expandSearchGradeAliases(kw)) {
+        const alias = rawAlias.trim();
+        if (!alias) continue;
+        const normalizedAlias = alias.toLowerCase();
+        if (seenContainsTerms.has(normalizedAlias)) continue;
+        seenContainsTerms.add(normalizedAlias);
+        orClauses.push({ name: { contains: alias } }, { series: { contains: alias } });
+      }
+
+      where.OR = orClauses;
     }
 
     const inStockListingWhere: Prisma.PlatformListingWhereInput = {
