@@ -5,6 +5,7 @@ import {
   applyPriceGuard,
   classifyOffer,
   createMatchPolicy,
+  evaluateCandidate,
   extractBarcodes,
   extractProductSignals,
   isValidEan13,
@@ -857,5 +858,140 @@ describe('offer-matcher pure functions', () => {
       policy,
     );
     assert.equal(shinchanBoxSetVeto.confidence, 'UNMATCHED');
+  });
+
+  it('handles real PDD blind-box promo noise stripping and Xingdong third-party gundam brand veto', () => {
+    // 1. 拼多多盲盒营销/赠礼噪声词剥离 -> 精确提取 seriesKey='温度' 并拿到满分强证据 MATCHED
+    const spTempGiftTitle = 'POPMART泡泡玛特 SKULLPANDA 温度系列 手办盲盒玩具摆件节日礼物';
+    const spTempGiftSig = parseOfferSignals(spTempGiftTitle);
+    assert.equal(spTempGiftSig.category, 'BLIND_BOX');
+    assert.equal(spTempGiftSig.blindBox.ipKey, 'SKULLPANDA');
+    assert.equal(spTempGiftSig.blindBox.seriesKey, '温度');
+
+    const spTempGiftMatch = classifyOffer(
+      makeOffer({ platform: 'PDD', title: spTempGiftTitle, originalPriceAmount: 6500 }),
+      products,
+      'ok',
+      policy,
+    );
+    assert.equal(spTempGiftMatch.confidence, 'MATCHED');
+    assert.equal(spTempGiftMatch.productId, 'prod-sp-temp');
+
+    // 2. 方括号短营销词与物流词剥离（【随机款】、【7天内发货】等）
+    const spTempShipTitle = '【随机款】POPMART泡泡玛特 SKULLPANDA 温度系列手办盲盒玩具【7天内发货】';
+    const spTempShipSig = parseOfferSignals(spTempShipTitle);
+    assert.equal(spTempShipSig.category, 'BLIND_BOX');
+    assert.equal(spTempShipSig.blindBox.ipKey, 'SKULLPANDA');
+    assert.equal(spTempShipSig.blindBox.seriesKey, '温度');
+
+    const spBracketTagSig = parseOfferSignals(
+      '【百】【秒】【现货】POPMART泡泡玛特 SKULLPANDA 温度系列 正品保障 官方正品 次日达',
+    );
+    assert.equal(spBracketTagSig.category, 'BLIND_BOX');
+    assert.equal(spBracketTagSig.blindBox.seriesKey, '温度');
+
+    // 3. 含空格的“盲 盒”与时尚/潮流/可爱/摆件/礼物剥离 -> 精确提取 seriesKey='声音'
+    const spSoundTitle = 'POPMART泡泡玛特SKULLPANDA声音系列盲 盒时尚潮流可爱摆件礼物';
+    const spSoundSig = parseOfferSignals(spSoundTitle);
+    assert.equal(spSoundSig.category, 'BLIND_BOX');
+    assert.equal(spSoundSig.blindBox.ipKey, 'SKULLPANDA');
+    assert.equal(spSoundSig.blindBox.seriesKey, '声音');
+
+    // 4. 真实系列名防误伤回归检查
+    const realSeriesCases = [
+      ['POPMART SKULLPANDA 温度系列盲盒', '温度'],
+      ['POPMART SKULLPANDA 声音系列盲盒', '声音'],
+      ['POPMART HIRONO 小野 默剧系列盲盒', '默剧'],
+      ['POPMART SKULLPANDA 漫相集系列盲盒', '漫相集'],
+      ['POPMART DIMOO 动物王国系列盲盒', '动物王国'],
+      ['POPMART DIMOO 梦里梦外系列盲盒', '梦里梦外'],
+      ['POPMART MOLLY 每日幻想系列盲盒', '每日幻想'],
+      ['POPMART CRYBABY 眼泪工厂系列盲盒', '眼泪工厂'],
+      ['POPMART CRYBABY 度假模式系列盲盒', '度假模式'],
+      ['POPMART LABUBU 心动马卡龙系列盲盒', '心动马卡龙'],
+      ['POPMART LABUBU 坐坐派对系列盲盒', '坐坐派对'],
+      ['POPMART PUCKY 美食大作战系列盲盒', '美食大作战'],
+      ['52TOYS 蜡笔小新 动感新生活系列盲盒', '动感新生活'],
+    ];
+    for (const [title, expectedSeries] of realSeriesCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'BLIND_BOX', `expected BLIND_BOX for ${title}`);
+      assert.equal(sig.blindBox.seriesKey, expectedSeries, `series mismatch for ${title}`);
+    }
+
+    // 5. 同 IP 下 2 字真实系列名被多余修饰词包裹时计为 partial (0.25) 但非强证据（不会误判 MATCHED）
+    const spTempProd = products.find((p) => p.productId === 'prod-sp-temp');
+    assert.ok(spTempProd);
+    const wrappedTempSig = parseOfferSignals('POPMART泡泡玛特 SKULLPANDA 温度典藏纪念款盲盒');
+    assert.equal(wrappedTempSig.category, 'BLIND_BOX');
+    assert.equal(wrappedTempSig.blindBox.seriesKey, '温度典藏纪念款');
+    const wrappedEval = evaluateCandidate(wrappedTempSig, spTempProd, policy);
+    const seriesDim = wrappedEval.dimensions.find((d) => d.dimension === 'seriesKey');
+    assert.equal(seriesDim?.status, 'partial');
+    assert.equal(seriesDim?.earned, 0.25);
+    assert.equal(wrappedEval.strongEvidence.includes('seriesKey'), false);
+
+    const wrappedClassify = classifyOffer(
+      makeOffer({ platform: 'PDD', title: 'POPMART泡泡玛特 SKULLPANDA 温度典藏纪念款盲盒' }),
+      [spTempProd],
+      'ok',
+      policy,
+    );
+    assert.equal(wrappedClassify.confidence, 'AMBIGUOUS');
+    assert.equal(wrappedClassify.reason, 'missing_strong_evidence');
+
+    // 缺少 IP 时，2 字系列名被包裹不应触发同 IP 放宽的 partial
+    const noIpWrappedSig = parseOfferSignals('泡泡玛特 温度典藏纪念款盲盒');
+    assert.equal(noIpWrappedSig.category, 'BLIND_BOX');
+    assert.equal(noIpWrappedSig.blindBox.ipKey, null);
+    const noIpWrappedEval = evaluateCandidate(noIpWrappedSig, spTempProd, policy);
+    const noIpSeriesDim = noIpWrappedEval.dimensions.find((d) => d.dimension === 'seriesKey');
+    assert.equal(noIpSeriesDim?.status, 'mismatch');
+    assert.equal(noIpSeriesDim?.earned, 0);
+
+    // 6. 拼多多国产第三方品牌“星动”识别并触发品牌 Hard Veto，不影响万代正品 HG 风灵高达匹配
+    const hgAerialPool = [
+      extractProductSignals({
+        id: 'prod-hg-aerial',
+        name: 'HG 1/144 风灵高达',
+        aliases: ['HG风灵', '风灵高达', 'Gundam Aerial', 'XVX-016'],
+        category: 'GUNDAM',
+        series: 'HG 水星的魔女',
+        modelCode: 'XVX-016',
+        barcode: '4573102630308',
+        officialPriceCents: 6500,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    const xingdongTitle = '现货星动高达模型HG风灵1/144水星的魔女主角机AERIAL拼装手玩具';
+    const xingdongSig = parseOfferSignals(xingdongTitle);
+    assert.equal(xingdongSig.category, 'GUNDAM');
+    assert.equal(xingdongSig.gundam.brandKey, 'XINGDONG');
+
+    const xingdongEval = evaluateCandidate(xingdongSig, hgAerialPool[0], policy);
+    assert.ok(xingdongEval.hardVetoes.includes('brand_mismatch'));
+
+    const xingdongClassify = classifyOffer(
+      makeOffer({ platform: 'PDD', title: xingdongTitle, originalPriceAmount: 1500 }),
+      hgAerialPool,
+      'ok',
+      policy,
+    );
+    assert.equal(xingdongClassify.confidence, 'UNMATCHED');
+    assert.equal(xingdongClassify.reason, 'all_vetoed');
+
+    const genuineAerialClassify = classifyOffer(
+      makeOffer({
+        platform: 'PDD',
+        title: '万代正品 HG 1/144 风灵高达 水星的魔女 拼装模型',
+        originalPriceAmount: 6899,
+      }),
+      hgAerialPool,
+      'ok',
+      policy,
+    );
+    assert.equal(genuineAerialClassify.confidence, 'MATCHED');
+    assert.equal(genuineAerialClassify.productId, 'prod-hg-aerial');
   });
 });

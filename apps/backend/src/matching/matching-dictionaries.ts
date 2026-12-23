@@ -8,6 +8,7 @@ export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: reado
   { key: 'MJH', patterns: ['模匠魂', 'MJH'] },
   { key: 'MOTOR_NUCLEAR', patterns: ['摩动核', '魔动核'] },
   { key: 'KUKU', patterns: ['库库'] },
+  { key: 'XINGDONG', patterns: ['星动'] },
   { key: 'BANDAI', patterns: ['BANDAI SPIRITS', 'BANDAI', '万代南梦宫', '万代'] },
 ];
 
@@ -285,10 +286,14 @@ export const BLINDBOX_SPEC_PATTERNS: ReadonlyArray<{ spec: BlindBoxSpec; regex: 
 
 /** 系列名提取时需要剥离的通用噪声词 */
 export const SERIES_NOISE_PATTERNS: readonly RegExp[] = [
+  /【\s*(?:百亿补贴|百|秒|现货|随机款|\d+天内?发货|\d+小时内?发货|(?:当天|当日|次日|闪电)发货|(?:当日|次日|隔日)达|包邮)\s*】/g,
   /泡泡玛特|POP\s*MART|POPMART|52TOYS|TOPTOY|TOP\s*TOY|MINISO|名创优品/gi,
-  /SKULLPANDA|THE\s*MONSTERS|LABUBU|拉布布|MOLLY|DIMOO|CRYBABY|HIRONO|PUCKY|ZSIGA|HACIPUPU|KUBO|CHIIKAWA|NANCI|蜡笔小新|(?<![A-Z0-9])(?:CRAYON\s*)?SHIN-?CHAN(?![A-Z0-9])|SPACE/gi,
+  /SKULLPANDA|THE\s*MONSTERS|LABUBU|拉布布|MOLLY|茉莉|DIMOO|迪莫|CRYBABY|哭娃|HIRONO|小野|PUCKY|毕奇|ZSIGA|HACIPUPU|KUBO|CHIIKAWA|吉伊卡哇|NANCI|囡茜|蜡笔小新|(?<![A-Z0-9])(?:CRAYON\s*)?SHIN-?CHAN(?![A-Z0-9])|SPACE/gi,
   /(?<![A-Z0-9])SP(?![A-Z0-9])/gi,
-  /系列|盲盒|潮玩|手办|摆件|正品|正版|现货|全款|全新|未拆|封膜|塑封/gi,
+  /预售\d+天内?发货|预售\d+天|\d+天内?发货|\d+小时内?发货|(?:当天|当日|次日|闪电)发货|(?:当日|次日|隔日)达/g,
+  /正品保障|官方正品|随机款|秒发/g,
+  /节日礼物|圣诞礼物|生日礼物|女生礼物|男生礼物|儿童礼物|情人节礼物|新年礼物|伴手礼|礼物|节日|圣诞|生日|女生|男生|玩具|桌面|可爱|时尚|潮流|精美|精致|创意/g,
+  /系列|盲\s*盒|潮玩|手办|摆件|正品|正版|现货|全款|全新|未拆|封膜|塑封/gi,
   /单盒|端盒|整盒|整箱|一箱|套装|一套|随机发?|确认款|拆盒未拆袋|拆盒不拆袋|拆盒|明盒|隐藏款|小隐藏|大隐藏|超隐/gi,
   /搪胶脸|搪胶|挂件|萌粒|毛绒|公仔|顺丰|包邮|百亿补贴|券后|特价|热销|官方|旗舰店/gi,
   /(?<![A-Z0-9])MEGA(?![A-Z0-9])|(?:400|1000)%/gi,

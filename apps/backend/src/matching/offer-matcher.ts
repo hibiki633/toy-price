@@ -857,15 +857,17 @@ export function evaluateCandidate(
       if (structural && status === 'match') structuralWeight += weight;
     };
 
-    // 1. 系列名（0.50）：双方均空不计入分母；单边缺失计入分母得 0；部分包含需最短子串 >= 3 字且非强证据
+    // 1. 系列名（0.50）：双方均空不计入分母；单边缺失计入分母得 0；部分包含非强证据
     if (ob.seriesKey && pb.seriesKey) {
       if (seriesExact) {
         addDim('seriesKey', 'match', 0.5, 0.5, true);
       } else {
         const shorterLen = Math.min(ob.seriesKey.length, pb.seriesKey.length);
+        const sameIp = Boolean(ob.ipKey && pb.ipKey && ob.ipKey === pb.ipKey);
         const isPartial =
-          shorterLen >= 3 &&
-          (pb.seriesKey.includes(ob.seriesKey) || ob.seriesKey.includes(pb.seriesKey));
+          (shorterLen >= 3 &&
+            (pb.seriesKey.includes(ob.seriesKey) || ob.seriesKey.includes(pb.seriesKey))) ||
+          (sameIp && pb.seriesKey.length >= 2 && ob.seriesKey.includes(pb.seriesKey));
         addDim('seriesKey', isPartial ? 'partial' : 'mismatch', 0.5, isPartial ? 0.25 : 0, true);
       }
     } else if (ob.seriesKey || pb.seriesKey) {
