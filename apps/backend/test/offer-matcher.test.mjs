@@ -994,4 +994,175 @@ describe('offer-matcher pure functions', () => {
     assert.equal(genuineAerialClassify.confidence, 'MATCHED');
     assert.equal(genuineAerialClassify.productId, 'prod-hg-aerial');
   });
+
+  it('handles PGU default Ver.2.0, tight-joined versions, finished-figure grades, and gundam low-price guard (030)', () => {
+    const pguPool = [
+      extractProductSignals({
+        id: 'prod-pgu-rx78',
+        name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+        aliases: ['PGU元祖'],
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-78-2',
+        barcode: null,
+        officialPriceCents: 130000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    // 1. 截图三条真实标题对 PG UNLEASHED 1/60 RX-78-2 元祖高达 的匹配与拦截结果
+    const pg10Title = '【万代】 正版PG 1/60 RX-78-2 高达 元祖 1.0 头号玩家 拼装模型';
+    const pg10Sig = parseOfferSignals(pg10Title);
+    assert.equal(pg10Sig.category, 'GUNDAM');
+    assert.deepEqual(pg10Sig.gundam.grades, ['PG']);
+    assert.equal(pg10Sig.gundam.version, 'Ver.1.0');
+
+    const pg10Eval = evaluateCandidate(pg10Sig, pguPool[0], policy);
+    assert.ok(pg10Eval.hardVetoes.includes('version_mismatch'));
+    const pg10Match = classifyOffer(makeOffer({ title: pg10Title }), pguPool, 'ok', policy);
+    assert.equal(pg10Match.confidence, 'UNMATCHED');
+    assert.equal(pg10Match.reason, 'all_vetoed');
+
+    const pgu20Title = '【万代】 PG UNLEASHED 1/60 RX-78-2 PGU 元祖2.0 拼装模型';
+    const pgu20Sig = parseOfferSignals(pgu20Title);
+    assert.equal(pgu20Sig.category, 'GUNDAM');
+    assert.deepEqual(pgu20Sig.gundam.grades, ['PG']);
+    assert.equal(pgu20Sig.gundam.version, 'Ver.2.0');
+
+    const pgu20Match = classifyOffer(
+      makeOffer({ title: pgu20Title, originalPriceAmount: 128000 }),
+      pguPool,
+      'ok',
+      policy,
+    );
+    assert.equal(pgu20Match.confidence, 'MATCHED');
+    assert.equal(pgu20Match.productId, 'prod-pgu-rx78');
+
+    // 未显式写版本的 PGU 默认 Ver.2.0，普通 MG/RG/HG/成品线别不强行填充默认版本
+    const pguDefaultSig = parseOfferSignals('万代 PG UNLEASHED 1/60 RX-78-2 元祖高达');
+    assert.equal(pguDefaultSig.category, 'GUNDAM');
+    assert.deepEqual(pguDefaultSig.gundam.grades, ['PG']);
+    assert.equal(pguDefaultSig.gundam.version, 'Ver.2.0');
+
+    for (const noVerTitle of [
+      '万代 MG 1/100 独角兽高达',
+      '万代 RG 1/144 沙扎比',
+      '万代 HG 1/144 风灵高达',
+      '万代 METAL BUILD 强袭自由高达',
+      '万代 SHF 赛罗奥特曼',
+    ]) {
+      const sig = parseOfferSignals(noVerTitle);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.equal(sig.gundam.version, null, `should not force default version for ${noVerTitle}`);
+    }
+
+    // 2. Ver.1.0 / Ver.1.5 / Ver.2.0 / Ver.3.0 在 PG/MG/RG/HG 下的紧贴写法
+    const tightVersionCases = [
+      ['万代 PGU2.0 1/60 RX-78-2 元祖高达', ['PG'], 'Ver.2.0'],
+      ['万代 MG2.0 自由高达 ZGMF-X10A', ['MG'], 'Ver.2.0'],
+      ['万代 RG2.0 RX-78-2 元祖高达', ['RG'], 'Ver.2.0'],
+      ['万代 HG1.0 元祖高达 RX-78-2', ['HG'], 'Ver.1.0'],
+      ['万代 MG 高达1.5 1/100 RX-78-2', ['MG'], 'Ver.1.5'],
+      ['万代 MG 1/100 元祖3.0 RX-78-2', ['MG'], 'Ver.3.0'],
+      ['万代 PG 元祖1.0 1/60 RX-78-2', ['PG'], 'Ver.1.0'],
+      ['万代 MG 自由2.0 1/100', ['MG'], 'Ver.2.0'],
+    ];
+    for (const [title, expectedGrades, expectedVersion] of tightVersionCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.deepEqual(sig.gundam.grades, expectedGrades, `grade mismatch for ${title}`);
+      assert.equal(sig.gundam.version, expectedVersion, `version mismatch for ${title}`);
+    }
+
+    // 数字边界与单位保护：不误吞 12.0 / 2.00 / 2.0.1 / 2.0cm / 3.0m / 1.5米
+    for (const nonVerTitle of [
+      '万代 MG 1/100 独角兽 高12.0 现货',
+      '万代 MG 1/100 独角兽 2.00 现货',
+      '万代 MG 1/100 独角兽 2.0.1 现货',
+      '万代 MG 1/100 独角兽 2.0cm 现货',
+      '万代 MG 1/100 独角兽 3.0m 现货',
+      '万代 MG 1/100 独角兽 1.5米 现货',
+    ]) {
+      const sig = parseOfferSignals(nonVerTitle);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.equal(sig.gundam.version, null, `false version match for ${nonVerTitle}`);
+    }
+
+    // 3. 全部 7 个成品线别识别与长词优先防误吞
+    const finishedGradeCases = [
+      ['万代 METAL ROBOT魂 强袭自由高达', ['METAL_ROBOT_SPIRITS']],
+      ['万代 金属ROBOT魂 命运高达', ['METAL_ROBOT_SPIRITS']],
+      ['万代 MR魂 非凡强袭自由高达', ['METAL_ROBOT_SPIRITS']],
+      ['万代 METAL BUILD 强袭自由高达', ['METAL_BUILD']],
+      ['万代 MB 命运高达 成品模型', ['METAL_BUILD']],
+      ['万代 ROBOT魂 RX-78-2 元祖高达', ['ROBOT_SPIRITS']],
+      ['万代 R魂 沙扎比 成品', ['ROBOT_SPIRITS']],
+      ['万代 GFFMC RX-78-2 元祖高达', ['GFFMC']],
+      ['BANDAI GUNDAM FIX FIGURATION METAL COMPOSITE RX-78-2', ['GFFMC']],
+      ['万代 FIX金属 独角兽高达', ['GFFMC']],
+      ['万代 超合金魂 GX-105 魔神Z', ['SOUL_OF_CHOGOKIN']],
+      ['万代 超合金 RX-93ff 牛高达', ['CHOGOKIN']],
+      ['万代 S.H.Figuarts 孙悟空', ['SHF']],
+      ['万代 SHF 假面骑士极狐', ['SHF']],
+    ];
+    for (const [title, expectedGrades] of finishedGradeCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.deepEqual(sig.gundam.grades, expectedGrades, `grade mismatch for ${title}`);
+      assert.deepEqual(sig.gundam.internalConflicts, [], `unexpected conflict for ${title}`);
+    }
+
+    // 4. 成品线别与拼装线别之间、以及成品线别彼此之间触发 grade_mismatch Hard Veto
+    const mbSfSig = parseOfferSignals('万代 METAL BUILD 强袭自由高达 ZGMF-X20A');
+    const mgSfProd = products.find((p) => p.productId === 'prod-mg-sf');
+    assert.ok(mgSfProd);
+    assert.ok(evaluateCandidate(mbSfSig, mgSfProd, policy).hardVetoes.includes('grade_mismatch'));
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD 强袭自由高达 ZGMF-X20A' }),
+        [mgSfProd],
+        'ok',
+        policy,
+      ).confidence,
+      'UNMATCHED',
+    );
+
+    const mrVsRPool = [
+      extractProductSignals({
+        id: 'prod-robot-rx78',
+        name: 'ROBOT魂 RX-78-2 元祖高达',
+        aliases: ['R魂元祖'],
+        category: 'GUNDAM',
+        series: 'ROBOT魂',
+        modelCode: 'RX-78-2',
+        barcode: null,
+        officialPriceCents: 36000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-chogokin-rx93',
+        name: '超合金 RX-93 牛高达',
+        aliases: ['超合金牛'],
+        category: 'GUNDAM',
+        series: '超合金',
+        modelCode: 'RX-93',
+        barcode: null,
+        officialPriceCents: 150000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+    const mrOfferSig = parseOfferSignals('万代 METAL ROBOT魂 RX-78-2 元祖高达');
+    assert.ok(
+      evaluateCandidate(mrOfferSig, mrVsRPool[0], policy).hardVetoes.includes('grade_mismatch'),
+    );
+    const socOfferSig = parseOfferSignals('万代 超合金魂 RX-93 牛高达');
+    assert.ok(
+      evaluateCandidate(socOfferSig, mrVsRPool[1], policy).hardVetoes.includes('grade_mismatch'),
+    );
+
+    // 5. 高达约 3.1 折低价被 L4 priceGuard（priceRatioFloor = 0.4 >= 0.36）拦截
+    assert.equal(applyPriceGuard(40300, 130000, null, false, policy), 'price_outlier');
+    assert.equal(applyPriceGuard(46000, 130000, null, false, policy), 'price_outlier');
+    assert.equal(applyPriceGuard(118000, 130000, null, false, policy), 'ok');
+  });
 });

@@ -55,6 +55,68 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('泡泡玛特 盲盒 现货全款 无定金'), null);
   });
 
+  it('rejects bootleg, custom/repainted, and incomplete listings while preserving safe contexts', () => {
+    // 1. 盗版 / 第三方翻模类
+    assert.equal(checkOfferTitle('国产 MG 自由高达 拼装模型'), 'bootleg:domestic');
+    assert.equal(checkOfferTitle('祖国版 PG 独角兽高达'), 'bootleg:zuguo');
+    assert.equal(checkOfferTitle('RG 沙扎比 高精度翻模'), 'bootleg:recast');
+    assert.equal(checkOfferTitle('高仿 万代 元祖高达'), 'bootleg:imitation');
+    assert.equal(checkOfferTitle('盗版 高达拼装模型'), 'bootleg:pirated');
+    assert.equal(checkOfferTitle('厂货 METAL BUILD 强袭自由'), 'bootleg:factory_bulk');
+    assert.equal(checkOfferTitle('散货 SHF 赛罗奥特曼'), 'bootleg:bulk_goods');
+    assert.equal(checkOfferTitle('PGU 元祖 KO版 1/60'), 'bootleg:ko');
+    assert.equal(checkOfferTitle('万代 MB 强袭自由 [ko]'), 'bootleg:ko');
+
+    // KO 词边界保护：不误伤正常英文词
+    assert.equal(checkOfferTitle('KOTOBUKIYA 寿屋 机娘 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 TOKYO 限定款 高达'), null);
+    assert.equal(checkOfferTitle('万代 HG ZAKO 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 正版 1/60 敢达 拼装模型'), null);
+
+    // 2. 改色 / 板喷 / 定制类
+    assert.equal(
+      checkOfferTitle('PGU2.0万代元祖高达RX-78-2改色高达模型1:60敢达板喷拼装模型'),
+      'custom:repaint',
+    );
+    assert.equal(checkOfferTitle('万代 MG 自由高达2.0 全身板喷'), 'custom:pre_painted');
+    assert.equal(checkOfferTitle('万代 PG 独角兽 金属重涂'), 'custom:repaint');
+    assert.equal(checkOfferTitle('万代 RG 沙扎比 喷涂版'), 'custom:painted');
+    assert.equal(checkOfferTitle('MG 自由高达 树脂改件'), 'custom:conversion_kit');
+    assert.equal(checkOfferTitle('RG 牛高达 浮游炮改造件'), 'custom:conversion_kit');
+    assert.equal(checkOfferTitle('PGU 元祖高达 专业代工'), 'custom:commission');
+
+    // 3. 补件 / 缺件 / 非全新类
+    assert.equal(checkOfferTitle('万代 MG 自由高达 补件 拆卖'), 'non_body:replacement_part');
+    assert.equal(checkOfferTitle('万代 PG 元祖 缺件 便宜出'), 'incomplete:missing_parts');
+    assert.equal(checkOfferTitle('万代 RG 独角兽 断件处理'), 'incomplete:broken_parts');
+    assert.equal(checkOfferTitle('万代 MG 沙扎比 白件未上色'), 'non_body:unpainted_resin');
+    assert.equal(checkOfferTitle('万代 HG 风灵 残次特价'), 'incomplete:defective');
+    assert.equal(checkOfferTitle('万代 MG 自由 尸体 杀肉'), 'incomplete:junk_parts');
+    assert.equal(checkOfferTitle('万代 PGU 元祖 素组 成品'), 'incomplete:assembled');
+    assert.equal(checkOfferTitle('万代 RG 牛高达 已拼 回血'), 'incomplete:assembled');
+    assert.equal(checkOfferTitle('万代 MG 沙扎比 半成品'), 'incomplete:half_built');
+    assert.equal(checkOfferTitle('万代 PG 独角兽 剪件 仅主体'), 'incomplete:cut_parts');
+    assert.equal(checkOfferTitle('万代 RG 海牛 拆板未拼'), 'incomplete:opened_runner');
+    assert.equal(checkOfferTitle('万代 METAL BUILD 自由 无盒'), 'incomplete:no_box');
+
+    // 4. 正品售后安全豁免不被误拦
+    assert.equal(checkOfferTitle('万代正品 MG 自由高达2.0 无缺件 全新未拆'), null);
+    assert.equal(checkOfferTitle('万代 PGU 元祖高达 现货 支持补件'), null);
+    assert.equal(checkOfferTitle('万代 RG 海牛高达 免费补件 顺丰包邮'), null);
+    assert.equal(checkOfferTitle('万代 HG 风灵高达 包补件 正版现货'), null);
+    assert.equal(checkOfferTitle('万代 MGEX 强袭自由 可补件'), null);
+    assert.equal(checkOfferTitle('万代 RG 沙扎比 缺件包补 售后无忧'), null);
+    assert.equal(checkOfferTitle('万代 MG 飞翼零式 缺件补发 不缺件'), null);
+    assert.equal(checkOfferTitle('万代 PG 元祖 全新板件 非素组 未素组 不是素组'), null);
+    assert.equal(checkOfferTitle('万代 METAL BUILD 强袭自由 非无盒 八角尖尖'), null);
+
+    // 5. safeContains 位置校验回归（避免“非X ... X”或“支持补件 补件另拍”跨区误放行）
+    assert.equal(checkOfferTitle('非散货 单角色 散货特价'), 'bootleg:bulk_goods');
+    assert.equal(checkOfferTitle('KO版 支持非ko勿拍'), 'bootleg:ko');
+    assert.equal(checkOfferTitle('支持补件 补件另拍'), 'non_body:replacement_part');
+    assert.equal(checkOfferTitle('未素组 素组特价'), 'incomplete:assembled');
+  });
+
   it('filters invalid, overflow, lure, and official-price outlier amounts', () => {
     assert.equal(checkOfferPrice(0), 'invalid_price');
     assert.equal(checkOfferPrice(-100), 'invalid_price');

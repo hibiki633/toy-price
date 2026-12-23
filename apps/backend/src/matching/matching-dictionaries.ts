@@ -12,7 +12,7 @@ export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: reado
   { key: 'BANDAI', patterns: ['BANDAI SPIRITS', 'BANDAI', '万代南梦宫', '万代'] },
 ];
 
-/** 高达线别与固定比例映射 */
+/** 高达/成品线别与固定比例映射 */
 export const GRADE_DEFAULT_SCALE: Readonly<Record<Grade, Scale | null>> = {
   PG: '1/60',
   MG: '1/100',
@@ -28,10 +28,30 @@ export const GRADE_DEFAULT_SCALE: Readonly<Record<Grade, Scale | null>> = {
   HGTWFM: '1/144',
   EG: '1/144',
   SD: null,
+  METAL_ROBOT_SPIRITS: null,
+  METAL_BUILD: null,
+  ROBOT_SPIRITS: null,
+  GFFMC: null,
+  SOUL_OF_CHOGOKIN: null,
+  CHOGOKIN: null,
+  SHF: null,
 };
 
-/** 线别匹配顺序（长前缀优先，避免 MGEX 被 MG 误吞） */
+/** 线别匹配顺序（长前缀优先，避免 METAL ROBOT魂 被 ROBOT魂、超合金魂 被 超合金、MGEX 被 MG 误吞） */
 export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
+  {
+    grade: 'METAL_ROBOT_SPIRITS',
+    regex: /METAL\s*ROBOT\s*魂|金属\s*ROBOT\s*魂|(?<![A-Z0-9])MR魂/gi,
+  },
+  { grade: 'METAL_BUILD', regex: /METAL\s*BUILD|(?<![A-Z0-9])MB(?![A-Z0-9])/gi },
+  { grade: 'ROBOT_SPIRITS', regex: /ROBOT\s*魂|(?<![A-Z0-9])R魂/gi },
+  {
+    grade: 'GFFMC',
+    regex: /(?<![A-Z0-9])GFFMC(?![A-Z0-9])|FIX\s*FIGURATION|METAL\s*COMPOSITE|FIX金属/gi,
+  },
+  { grade: 'SOUL_OF_CHOGOKIN', regex: /超合金魂/g },
+  { grade: 'CHOGOKIN', regex: /超合金/g },
+  { grade: 'SHF', regex: /S\.?H\.?\s*FIGUARTS|(?<![A-Z0-9])SHF(?![A-Z0-9])/gi },
   { grade: 'MGEX', regex: /(?<![A-Z0-9])MGEX(?![A-Z0-9])/gi },
   { grade: 'MGSD', regex: /(?<![A-Z0-9])MGSD(?![A-Z0-9])/gi },
   { grade: 'HGUC', regex: /(?<![A-Z0-9])HGUC(?![A-Z0-9])/gi },
@@ -59,15 +79,23 @@ export const GUNDAM_VERSION_PATTERNS: ReadonlyArray<{ version: string; regex: Re
   { version: 'Spec II', regex: /(?<![A-Z0-9])SPEC\s*(?:II|2)(?![A-Z0-9]|\.\d)/gi },
   {
     version: 'Ver.3.0',
-    regex: /(?<![A-Z0-9])VER\.?\s*3\.0(?![0-9])|(?:高达|版|\s)3\.0(?![0-9])/gi,
+    regex:
+      /(?<![A-Z0-9])VER\.?\s*3\.0(?![0-9.])|(?<![0-9.])3\.0(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
   },
   {
     version: 'Ver.2.0',
-    regex: /(?<![A-Z0-9])VER\.?\s*2\.0(?![0-9])|(?:高达|版|\s)2\.0(?![0-9])/gi,
+    regex:
+      /(?<![A-Z0-9])VER\.?\s*2\.0(?![0-9.])|(?<![0-9.])2\.0(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
   },
   {
     version: 'Ver.1.5',
-    regex: /(?<![A-Z0-9])VER\.?\s*1\.5(?![0-9])|(?:高达|版|\s)1\.5(?![0-9])/gi,
+    regex:
+      /(?<![A-Z0-9])VER\.?\s*1\.5(?![0-9.])|(?<![0-9.])1\.5(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+  },
+  {
+    version: 'Ver.1.0',
+    regex:
+      /(?<![A-Z0-9])VER\.?\s*1\.0(?![0-9.])|(?<![0-9.])1\.0(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
   },
 ];
 

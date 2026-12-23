@@ -20,7 +20,14 @@ export type Grade =
   | 'FM'
   | 'RE100'
   | 'SD'
-  | 'EG';
+  | 'EG'
+  | 'METAL_ROBOT_SPIRITS'
+  | 'METAL_BUILD'
+  | 'ROBOT_SPIRITS'
+  | 'GFFMC'
+  | 'SOUL_OF_CHOGOKIN'
+  | 'CHOGOKIN'
+  | 'SHF';
 
 export type GundamFlag =
   | 'LIMITED'

@@ -141,16 +141,35 @@ function matchBrandKey(
   return null;
 }
 
-/** 解析高达拼装模型标题特征 */
+const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
+
+/** 解析高达拼装模型/成品标题特征 */
 export function parseGundamSignals(title: string): GundamSignals {
   const normalized = normalizeOfferTitle(title);
   const upper = normalized.toUpperCase();
 
   const brandKey = matchBrandKey(upper, GUNDAM_BRAND_PATTERNS);
 
-  // 1. 提取线别（长前缀优先并遮罩，避免 MGEX 再次触发 MG）
-  const grades: Grade[] = [];
+  // 1. 先提取并遮罩版本号（同步遮罩 gradeWork 与 codeWork，避免 PGU2.0/MG2.0/RG2.0/HG1.0 紧贴数字阻塞线别边界）
+  let version: string | null = null;
   let gradeWork = upper;
+  let codeWork = upper;
+  for (const entry of GUNDAM_VERSION_PATTERNS) {
+    entry.regex.lastIndex = 0;
+    const match = entry.regex.exec(codeWork);
+    if (match) {
+      version = entry.version;
+      gradeWork = maskSpan(gradeWork, match.index, match[0].length);
+      codeWork = maskSpan(codeWork, match.index, match[0].length);
+      break;
+    }
+  }
+  if (!version && PGU_DEFAULT_VERSION_REGEX.test(gradeWork)) {
+    version = 'Ver.2.0';
+  }
+
+  // 2. 提取线别（长前缀优先并遮罩，避免 METAL ROBOT魂/超合金魂/MGEX 二次触发短词）
+  const grades: Grade[] = [];
   for (const { grade, regex } of GRADE_PATTERNS) {
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -162,7 +181,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   }
   const uniqueGrades = uniqueOrdered(grades);
 
-  // 2. 提取比例
+  // 3. 提取比例
   const scales: Scale[] = [];
   const scaleRegex = /1\s*[/／:：]\s*(12|48|60|72|100|144)(?!\d)/g;
   let scaleMatch: RegExpExecArray | null;
@@ -170,19 +189,6 @@ export function parseGundamSignals(title: string): GundamSignals {
     scales.push(`1/${scaleMatch[1]}` as Scale);
   }
   const uniqueScales = uniqueOrdered(scales);
-
-  // 3. 提取版本号
-  let version: string | null = null;
-  let codeWork = upper;
-  for (const entry of GUNDAM_VERSION_PATTERNS) {
-    entry.regex.lastIndex = 0;
-    const match = entry.regex.exec(codeWork);
-    if (match) {
-      version = entry.version;
-      codeWork = maskSpan(codeWork, match.index, match[0].length);
-      break;
-    }
-  }
 
   // 4. 提取机体型号与变体（RX-93-v2 / RX-93ff / RX-93 / RX-78-2）
   const modelFamilies: string[] = [];
@@ -212,7 +218,7 @@ export function parseGundamSignals(title: string): GundamSignals {
     if (
       MODEL_CODE_FALSE_POSITIVES.has(token) ||
       /^VER-/.test(token) ||
-      /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE)-/.test(token)
+      /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE|MB|SHF|GFFMC)-/.test(token)
     ) {
       continue;
     }

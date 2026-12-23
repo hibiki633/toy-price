@@ -109,7 +109,7 @@ Page({
   chartRenderToken: 0,
   chartRetryTimer: null as ReturnType<typeof setTimeout> | null,
   isUnloaded: false,
-  offerJumpCache: new Map<string, { data: OfferJumpDto; expiresAt: number }>(),
+  offerJumpCache: null as Map<string, { data: OfferJumpDto; expiresAt: number }> | null,
   jumpInFlightOfferId: '',
 
   data: {
@@ -145,8 +145,16 @@ Page({
     this.isUnloaded = true;
     this.chartRenderToken += 1;
     this.clearChartRetryTimer();
-    this.offerJumpCache.clear();
+    this.offerJumpCache?.clear();
+    this.offerJumpCache = null;
     this.jumpInFlightOfferId = '';
+  },
+
+  getOfferJumpCache(): Map<string, { data: OfferJumpDto; expiresAt: number }> {
+    if (!this.offerJumpCache) {
+      this.offerJumpCache = new Map<string, { data: OfferJumpDto; expiresAt: number }>();
+    }
+    return this.offerJumpCache;
   },
 
   clearChartRetryTimer() {
@@ -158,7 +166,7 @@ Page({
 
   async loadDetail(id: string) {
     this.clearChartRetryTimer();
-    this.offerJumpCache.clear();
+    this.offerJumpCache?.clear();
     this.jumpInFlightOfferId = '';
     const renderToken = ++this.chartRenderToken;
     this.setData({
@@ -474,7 +482,8 @@ Page({
       return;
     }
 
-    const cached = this.offerJumpCache.get(offerId);
+    const jumpCache = this.getOfferJumpCache();
+    const cached = jumpCache.get(offerId);
     if (cached) {
       if (
         cached.expiresAt > Date.now() &&
@@ -485,7 +494,7 @@ Page({
         this.navigateToPddMiniProgram(cached.data, safePayload);
         return;
       }
-      this.offerJumpCache.delete(offerId);
+      jumpCache.delete(offerId);
     }
 
     void this.resolveAndJumpPdd(offerId, safePayload);
@@ -522,7 +531,7 @@ Page({
         ...jumpData,
         miniProgram: { appId, path },
       };
-      this.offerJumpCache.set(offerId, {
+      this.getOfferJumpCache().set(offerId, {
         data: normalizedJumpData,
         expiresAt: Date.now() + OFFER_JUMP_CACHE_TTL_MS,
       });

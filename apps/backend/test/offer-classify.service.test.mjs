@@ -234,7 +234,7 @@ describe('OfferClassifyService', () => {
     const report = await harness.service.classifyOffers([
       makeOffer({
         externalItemId: 'tb-outlier',
-        originalPriceAmount: 2000, // 20 元 << 238 * 0.4
+        originalPriceAmount: 7380, // 约 3.1 折（73.8 元 < 238 * 0.4），高于 L0 的 0.25 但被 L4 拦截
       }),
     ]);
 
