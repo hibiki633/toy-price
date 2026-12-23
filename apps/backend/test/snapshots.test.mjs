@@ -4,6 +4,7 @@ import {
   SnapshotsService,
   buildDiscoverKeyword,
   normalizeSnapshotDate,
+  sanitizeErrorSummary,
   shouldPreserveExistingTaobaoJump,
 } from '../dist/snapshots/snapshots.service.js';
 import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
@@ -754,6 +755,471 @@ describe('SnapshotsService', () => {
         { jumpType: 'H5_LINK', jumpPayload: 'https://m.tb.cn/h.demo?r=item.taobao.com' },
       ),
       false,
+    );
+  });
+
+  it('sanitizes error summaries to strip secrets, tokens, URL credentials, and env values without mangling business IDs', () => {
+    const rawError = new Error(
+      [
+        'HTTP 401 from https://admin:SuperPass99@gw.api.taobao.com/router?app_key=KEY123&app_secret=TOP_SECRET_ABC&sign=DEADBEAF&goods_sign=Y9pdd123',
+        'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.payload',
+        'TAOBAO_APP_SECRET=env-tb-secret-val',
+        'PDD_CLIENT_SECRET="env-pdd-secret-val"',
+        'x-admin-token: my-admin-secret-token',
+        '{"access_token":"tok_secret_777"}',
+        'key=sk-live1234567890abcdef',
+      ].join('\n'),
+    );
+
+    const summary = sanitizeErrorSummary(rawError, 500);
+    assert.equal(summary.includes('\n'), false);
+    assert.equal(summary.includes('SuperPass99'), false);
+    assert.equal(summary.includes('KEY123'), false);
+    assert.equal(summary.includes('TOP_SECRET_ABC'), false);
+    assert.equal(summary.includes('DEADBEAF'), false);
+    assert.equal(summary.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+    assert.equal(summary.includes('env-tb-secret-val'), false);
+    assert.equal(summary.includes('env-pdd-secret-val'), false);
+    assert.equal(summary.includes('my-admin-secret-token'), false);
+    assert.equal(summary.includes('tok_secret_777'), false);
+    assert.equal(summary.includes('sk-live1234567890abcdef'), false);
+    // 普通业务标识 goods_sign 不应被误脱敏
+    assert.equal(summary.includes('goods_sign=Y9pdd123'), true);
+    assert.equal(summary.includes('[REDACTED]'), true);
+
+    // 截断与空错误兜底
+    const truncated = sanitizeErrorSummary(new Error('a'.repeat(300)), 50);
+    assert.equal(truncated.length, 50);
+    assert.equal(truncated.endsWith('...'), true);
+    assert.equal(sanitizeErrorSummary('   '), 'unknown error');
+  });
+
+  it('isolates single-platform failures so other platforms complete and accumulates per-platform/stage metrics', async () => {
+    const updatedListings = [];
+    const upserts = [];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [{ id: 'p1', name: 'RG 牛高达', modelCode: 'RX-93' }];
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId === 'p1') {
+            return [
+              {
+                id: 'l-tb',
+                productId: 'p1',
+                platform: 'TAOBAO',
+                externalItemId: 'tb-fail-1',
+              },
+              {
+                id: 'l-pdd',
+                productId: 'p1',
+                platform: 'PINDUODUO',
+                externalItemId: 'pdd-ok-1',
+              },
+            ];
+          }
+          return [{ productId: 'p1', platform: 'PINDUODUO', cnyPriceCents: 16800 }];
+        },
+        async update(args) {
+          updatedListings.push(args);
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert(args) {
+          upserts.push(args);
+        },
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(platform, externalItemId) {
+        if (platform === 'TAOBAO') {
+          throw new Error(
+            'taobao timeout app_secret=LEAK_TB_SECRET_999 Authorization: Bearer secret-jwt-token',
+          );
+        }
+        return {
+          platform: 'PINDUODUO',
+          externalItemId,
+          title: '拼多多正常报价',
+          shopName: '模玩优选',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 16800,
+          inStock: true,
+          jumpType: 'MINI_PROGRAM',
+          jumpPayload: 'pages/goods/detail?goods_sign=pdd-ok-1',
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ SNAPSHOT_RUN_FAILURE_RATE_ALERT_THRESHOLD: '0.8' }),
+      prisma,
+      redis,
+      adapters,
+    );
+
+    const summary = await service.runScheduledSync(new Date('2026-12-23T10:00:00Z'));
+    assert.equal(summary.skipped, false);
+    assert.equal(summary.listingsChecked, 2);
+    assert.equal(summary.listingsUpdated, 1);
+    assert.equal(summary.snapshotsUpserted, 1);
+    assert.equal(summary.errors, 1);
+    assert.equal(summary.failureRate, 0.5);
+    assert.equal(summary.failureBreakdown?.byPlatform?.TAOBAO, 1);
+    assert.equal(summary.failureBreakdown?.byPlatform?.PINDUODUO, undefined);
+    assert.equal(summary.failureBreakdown?.byStage?.sync_listings, 1);
+    assert.equal(updatedListings.length, 1);
+    assert.equal(updatedListings[0].where.id, 'l-pdd');
+    assert.equal(upserts.length, 1);
+
+    const status = service.getStatus();
+    assert.equal(status.lastSuccessAt, null);
+    assert.ok(status.lastFailureAt);
+    assert.equal(status.consecutiveFailures, 1);
+    assert.equal(status.health.status, 'degraded');
+    assert.equal(status.health.totalRuns, 1);
+    assert.equal(status.health.totalFailedRuns, 1);
+    assert.equal(status.health.lastError?.includes('LEAK_TB_SECRET_999'), false);
+    assert.equal(status.health.lastError?.includes('secret-jwt-token'), false);
+    assert.equal(status.health.lastError?.includes('[REDACTED]'), true);
+
+    assert.equal(status.failures.byPlatform.TAOBAO.totalChecks, 1);
+    assert.equal(status.failures.byPlatform.TAOBAO.totalFailures, 1);
+    assert.equal(status.failures.byPlatform.TAOBAO.consecutiveFailures, 1);
+    assert.ok(status.failures.byPlatform.TAOBAO.lastFailureAt);
+    assert.equal(
+      status.failures.byPlatform.TAOBAO.lastError?.includes('LEAK_TB_SECRET_999'),
+      false,
+    );
+    assert.equal(status.failures.byPlatform.PINDUODUO.totalChecks, 1);
+    assert.equal(status.failures.byPlatform.PINDUODUO.totalFailures, 0);
+    assert.equal(status.failures.byPlatform.PINDUODUO.consecutiveFailures, 0);
+    assert.ok(status.failures.byPlatform.PINDUODUO.lastSuccessAt);
+    assert.equal(status.failures.byStage.sync_listings.totalFailures, 1);
+  });
+
+  it('resets consecutive failure counters and records lastSuccessAt after a clean recovery sync', async () => {
+    let shouldFail = true;
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [{ id: 'p1', name: 'MG 自由高达', modelCode: 'ZGMF-X10A' }];
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId === 'p1') {
+            return [
+              {
+                id: 'l1',
+                productId: 'p1',
+                platform: 'TAOBAO',
+                externalItemId: 'tb-1',
+              },
+            ];
+          }
+          return [{ productId: 'p1', platform: 'TAOBAO', cnyPriceCents: 19900 }];
+        },
+        async update() {},
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [{ platform: 'TAOBAO', configured: true }],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(_platform, externalItemId) {
+        if (shouldFail) {
+          throw new Error('temporary network reset');
+        }
+        return {
+          platform: 'TAOBAO',
+          externalItemId,
+          title: '恢复后的报价',
+          shopName: '官方店',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 19900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://s.click.taobao.com/recover-1',
+        };
+      },
+    };
+
+    const service = new SnapshotsService(createConfig(), prisma, redis, adapters);
+
+    // 初始空闲态校验（向后兼容旧字段 + 新增健康字段）
+    const initialStatus = service.getStatus();
+    assert.equal(initialStatus.enabled, false);
+    assert.equal(initialStatus.discoverEnabled, false);
+    assert.equal(typeof initialStatus.intervalMs, 'number');
+    assert.equal(initialStatus.isRunning, false);
+    assert.deepEqual(initialStatus.adapters, [{ platform: 'TAOBAO', configured: true }]);
+    assert.equal(initialStatus.lastRun, null);
+    assert.equal(initialStatus.lastSuccessAt, null);
+    assert.equal(initialStatus.lastFailureAt, null);
+    assert.equal(initialStatus.consecutiveFailures, 0);
+    assert.equal(initialStatus.health.status, 'idle');
+
+    // 第 1 轮失败
+    await service.runScheduledSync(new Date('2026-12-23T08:00:00Z'));
+    const failedStatus = service.getStatus();
+    assert.equal(failedStatus.consecutiveFailures, 1);
+    assert.equal(failedStatus.lastSuccessAt, null);
+    assert.ok(failedStatus.lastFailureAt);
+    assert.equal(failedStatus.failures.byPlatform.TAOBAO.consecutiveFailures, 1);
+
+    // 第 2 轮恢复成功
+    shouldFail = false;
+    const recoveredSummary = await service.runScheduledSync(new Date('2026-12-23T09:00:00Z'));
+    assert.equal(recoveredSummary.errors, 0);
+    assert.equal(recoveredSummary.failureRate, 0);
+
+    const recoveredStatus = service.getStatus();
+    assert.equal(recoveredStatus.consecutiveFailures, 0);
+    assert.ok(recoveredStatus.lastSuccessAt);
+    assert.equal(recoveredStatus.lastFailureAt, failedStatus.lastFailureAt);
+    assert.equal(recoveredStatus.health.status, 'healthy');
+    assert.equal(recoveredStatus.health.lastSuccessAt, recoveredStatus.lastSuccessAt);
+    assert.equal(recoveredStatus.health.totalRuns, 2);
+    assert.equal(recoveredStatus.health.totalFailedRuns, 1);
+    assert.equal(recoveredStatus.health.lastRunStats?.errors, 0);
+    assert.equal(recoveredStatus.health.lastRunStats?.listingsUpdated, 1);
+    assert.equal(recoveredStatus.failures.byPlatform.TAOBAO.consecutiveFailures, 0);
+    assert.equal(recoveredStatus.failures.byPlatform.TAOBAO.totalFailures, 1);
+    assert.ok(recoveredStatus.failures.byPlatform.TAOBAO.lastSuccessAt);
+    assert.equal(recoveredStatus.failures.byStage.sync_listings.consecutiveFailures, 0);
+
+    // 返回值应为防御性拷贝，修改返回对象不影响内部状态
+    recoveredStatus.failures.byPlatform.TAOBAO.consecutiveFailures = 99;
+    assert.equal(service.getStatus().failures.byPlatform.TAOBAO.consecutiveFailures, 0);
+  });
+
+  it('emits structured alert logs when platform consecutive failures or run failure rate reach threshold', async () => {
+    const warnLogs = [];
+    const errorLogs = [];
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [{ id: 'p-alert', name: 'LABUBU 盲盒', modelCode: 'LB-01' }];
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId === 'p-alert') {
+            return [
+              { id: 'l1', productId: 'p-alert', platform: 'TAOBAO', externalItemId: 'tb-e1' },
+              { id: 'l2', productId: 'p-alert', platform: 'TAOBAO', externalItemId: 'tb-e2' },
+              { id: 'l3', productId: 'p-alert', platform: 'TAOBAO', externalItemId: 'tb-e3' },
+              { id: 'l4', productId: 'p-alert', platform: 'PINDUODUO', externalItemId: 'pdd-ok' },
+            ];
+          }
+          return [{ productId: 'p-alert', platform: 'PINDUODUO', cnyPriceCents: 9900 }];
+        },
+        async update() {},
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(platform, externalItemId) {
+        if (platform === 'TAOBAO') {
+          throw new Error(
+            `rate limit 429 client_secret=NEVER_LOG_SECRET externalItemId=${externalItemId}`,
+          );
+        }
+        return {
+          platform: 'PINDUODUO',
+          externalItemId,
+          title: '拼多多正常商品',
+          shopName: '潮玩店',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 9900,
+          inStock: true,
+          jumpType: 'MINI_PROGRAM',
+          jumpPayload: 'pages/goods/detail?goods_sign=pdd-ok',
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({
+        SNAPSHOT_PLATFORM_FAILURE_ALERT_THRESHOLD: '3',
+        SNAPSHOT_RUN_FAILURE_RATE_ALERT_THRESHOLD: '0.5',
+      }),
+      prisma,
+      redis,
+      adapters,
+    );
+
+    // 捕获服务内部 logger 的 warn / error 输出
+    service.logger.warn = (msg) => {
+      warnLogs.push(String(msg));
+    };
+    service.logger.error = (msg) => {
+      errorLogs.push(String(msg));
+    };
+
+    const summary = await service.runScheduledSync(new Date('2026-12-23T11:00:00Z'));
+    assert.equal(summary.listingsChecked, 4);
+    assert.equal(summary.listingsUpdated, 1);
+    assert.equal(summary.errors, 3);
+    assert.equal(summary.failureRate, 0.75);
+
+    const status = service.getStatus();
+    assert.equal(status.health.status, 'unhealthy');
+    assert.equal(status.failures.byPlatform.TAOBAO.consecutiveFailures, 3);
+
+    // 单平台连续失败达到阈值（3）触发结构化 error 告警日志，附带平台、商品、阶段、耗时且脱敏
+    const platformAlerts = errorLogs.filter((line) =>
+      line.includes('[SNAPSHOT_ALERT] type=platform_consecutive_failures'),
+    );
+    assert.equal(platformAlerts.length, 1);
+    assert.equal(platformAlerts[0].includes('platform=TAOBAO'), true);
+    assert.equal(platformAlerts[0].includes('productId=p-alert'), true);
+    assert.equal(platformAlerts[0].includes('stage=sync_listings'), true);
+    assert.match(platformAlerts[0], /durationMs=\d+/);
+    assert.equal(platformAlerts[0].includes('consecutiveFailures=3'), true);
+    assert.equal(platformAlerts[0].includes('NEVER_LOG_SECRET'), false);
+
+    // 整轮失败率 0.75 >= 0.5 触发结构化失败率告警日志（0.5 <= 0.75 < 0.8 且 consecutiveFailures=1 < 3 时为 warn）
+    const rateAlerts = [...warnLogs, ...errorLogs].filter((line) =>
+      line.includes('[SNAPSHOT_ALERT] type=run_failure_rate_high'),
+    );
+    assert.equal(rateAlerts.length, 1);
+    assert.equal(rateAlerts[0].includes('platforms=TAOBAO'), true);
+    assert.equal(rateAlerts[0].includes('stage=sync_listings'), true);
+    assert.equal(rateAlerts[0].includes('failureRate=0.75'), true);
+    assert.match(rateAlerts[0], /durationMs=\d+/);
+
+    // 确保所有告警与警告日志均不包含敏感密钥
+    for (const logLine of [...warnLogs, ...errorLogs]) {
+      assert.equal(logLine.includes('NEVER_LOG_SECRET'), false);
+    }
+  });
+
+  it('degrades gracefully when cache invalidation or price alerts fail after snapshots are captured', async () => {
+    const warnLogs = [];
+    const prisma = {
+      platformListing: {
+        async findMany() {
+          return [{ productId: 'p1', platform: 'TAOBAO', cnyPriceCents: 15000 }];
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        throw new Error('redis://:RedisSecretPass@127.0.0.1:6379 ECONNRESET');
+      },
+    };
+    const adapters = {
+      getStatus: () => [],
+      hasConfiguredAdapter: () => false,
+    };
+    const priceAlerts = {
+      async evaluateAndNotify() {
+        throw new Error('wechat api failed access_token=WX_SECRET_TOKEN_123');
+      },
+    };
+
+    const service = new SnapshotsService(createConfig(), prisma, redis, adapters, priceAlerts);
+    service.logger.warn = (msg) => {
+      warnLogs.push(String(msg));
+    };
+
+    const summary = await service.runScheduledSync(new Date('2026-12-23T12:00:00Z'));
+    assert.equal(summary.skipped, false);
+    assert.equal(summary.snapshotsUpserted, 1);
+    assert.equal(summary.errors, 2);
+    assert.equal(summary.failureBreakdown?.byStage?.cache_invalidation, 1);
+    assert.equal(summary.failureBreakdown?.byStage?.price_alerts, 1);
+
+    const status = service.getStatus();
+    assert.equal(status.failures.byStage.cache_invalidation.totalFailures, 1);
+    assert.equal(
+      status.failures.byStage.cache_invalidation.lastError?.includes('RedisSecretPass'),
+      false,
+    );
+    assert.equal(status.failures.byStage.price_alerts.totalFailures, 1);
+    assert.equal(
+      status.failures.byStage.price_alerts.lastError?.includes('WX_SECRET_TOKEN_123'),
+      false,
+    );
+    assert.equal(
+      warnLogs.some((line) => line.includes('stage=cache_invalidation')),
+      true,
+    );
+    assert.equal(
+      warnLogs.some((line) => line.includes('stage=price_alerts')),
+      true,
     );
   });
 });
