@@ -51,12 +51,43 @@ function getDevicePixelRatio(): number {
   }
 }
 
+interface PlatformFilterTab {
+  platform: string;
+  label: string;
+  count: number;
+}
+
 interface OfferView extends PlatformOfferDto {
   platformLabel: string;
   conditionLabel: string;
   cnyPriceText: string;
   originalPriceNote: string;
   actionLabel: string;
+}
+
+function buildPlatformTabs(offerViews: OfferView[]): PlatformFilterTab[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const offer of offerViews) {
+    const platform = offer.platform;
+    if (!platform) continue;
+    const existing = counts.get(platform);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(platform, {
+        label: offer.platformLabel.trim() || platform,
+        count: 1,
+      });
+    }
+  }
+
+  const tabs: PlatformFilterTab[] = [
+    { platform: 'ALL', label: '全部', count: offerViews.length },
+  ];
+  counts.forEach((item, platform) => {
+    tabs.push({ platform, label: item.label, count: item.count });
+  });
+  return tabs;
 }
 
 interface DetailView extends ProductDetailDto {
@@ -80,6 +111,9 @@ Page({
     loading: true,
     errorMessage: '',
     detail: null as DetailView | null,
+    activePlatform: 'ALL',
+    platformTabs: [] as PlatformFilterTab[],
+    filteredOfferViews: [] as OfferView[],
     chartImageUrl: '',
     chartEmptyText: DEFAULT_CHART_EMPTY_TEXT,
     alertDialogVisible: false,
@@ -127,12 +161,14 @@ Page({
 
       const offerViews: OfferView[] = data.offers.map((offer) => ({
         ...offer,
-        platformLabel: PLATFORM_LABELS[offer.platform],
+        platformLabel: PLATFORM_LABELS[offer.platform] ?? offer.platform,
         conditionLabel: CONDITION_LABELS[offer.condition],
         cnyPriceText: formatYuan(offer.cnyPriceCents),
         originalPriceNote: offer.currency === 'JPY' ? `约 ${offer.originalPriceAmount} 日元` : '',
         actionLabel: offer.jumpType === 'COPY_CODE' ? '复制口令' : '查看链接',
       }));
+
+      const platformTabs = buildPlatformTabs(offerViews);
 
       const detail: DetailView = {
         ...data,
@@ -149,10 +185,20 @@ Page({
         offerViews,
       };
 
-      this.setData({ detail, loading: false, chartImageUrl: '' }, () => {
-        if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
-        this.drawPriceChart(data.priceHistory ?? [], renderToken);
-      });
+      this.setData(
+        {
+          detail,
+          activePlatform: 'ALL',
+          platformTabs,
+          filteredOfferViews: offerViews,
+          loading: false,
+          chartImageUrl: '',
+        },
+        () => {
+          if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
+          this.drawPriceChart(data.priceHistory ?? [], renderToken);
+        },
+      );
     } catch (err) {
       if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
       this.setData({
@@ -354,6 +400,33 @@ Page({
           });
         });
       });
+  },
+
+  onSelectPlatformTab(e: WechatMiniprogram.BaseEvent) {
+    const detail = this.data.detail;
+    if (!detail || this.data.platformTabs.length === 0) return;
+
+    const rawPlatform = (e.currentTarget.dataset as { platform?: unknown }).platform;
+    const platform = typeof rawPlatform === 'string' && rawPlatform ? rawPlatform : 'ALL';
+
+    if (platform !== 'ALL' && !this.data.platformTabs.some((tab) => tab.platform === platform)) {
+      return;
+    }
+
+    const nextPlatform =
+      platform !== 'ALL' && platform === this.data.activePlatform ? 'ALL' : platform;
+
+    if (nextPlatform === this.data.activePlatform) return;
+
+    const filteredOfferViews =
+      nextPlatform === 'ALL'
+        ? detail.offerViews
+        : detail.offerViews.filter((item) => item.platform === nextPlatform);
+
+    this.setData({
+      activePlatform: nextPlatform,
+      filteredOfferViews,
+    });
   },
 
   onTapOfferAction(e: WechatMiniprogram.TouchEvent) {

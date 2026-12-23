@@ -63,6 +63,17 @@
   margin-bottom: 18rpx;
 }
 
+.platform-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+
+.platform-filter-item {
+  display: inline-flex;
+}
+
 .price-chart {
   display: block;
   width: 100%;

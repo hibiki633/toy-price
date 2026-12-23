@@ -36,8 +36,25 @@
     </view>
 
     <view class="card">
-      <view class="section-title">跨平台报价对比（{{detail.offerViews.length}}）</view>
-      <view wx:for="{{detail.offerViews}}" wx:key="id" class="offer-row">
+      <view class="section-title">跨平台报价对比（{{filteredOfferViews.length}}）</view>
+      <view wx:if="{{platformTabs.length > 1}}" class="platform-filter-bar">
+        <view
+          wx:for="{{platformTabs}}"
+          wx:key="platform"
+          class="platform-filter-item"
+          data-platform="{{item.platform}}"
+          bind:tap="onSelectPlatformTab"
+        >
+          <t-tag
+            size="medium"
+            variant="{{activePlatform === item.platform ? 'dark' : 'light'}}"
+            theme="{{activePlatform === item.platform ? 'primary' : 'default'}}"
+          >
+            {{item.label}} ({{item.count}})
+          </t-tag>
+        </view>
+      </view>
+      <view wx:for="{{filteredOfferViews}}" wx:key="id" class="offer-row">
         <view class="offer-main">
           <view class="offer-tags">
             <t-tag size="small" variant="dark" theme="primary">{{item.platformLabel}}</t-tag>
