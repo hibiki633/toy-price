@@ -66,6 +66,16 @@ export class NormalizedOfferDto implements NormalizedOffer {
   @IsString()
   @IsNotEmpty()
   jumpPayload: string;
+
+  @ApiPropertyOptional({ description: '外部商品主图 URL' })
+  @Transform(({ value }: { value: unknown }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
 }
 
 export class ClassifyOffersDto {

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { CurrencyCode, PlatformCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
+import { normalizeHttpImageUrl } from '../adapters/image-url.util';
 import { filterAndDedupeOffers, type OfferFilterOptions } from '../adapters/offer-filter';
 import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
 import { PrismaService } from '../prisma/prisma.service';
@@ -30,6 +31,25 @@ import {
 
 const PRODUCT_POOL_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_PREFIX = 'products:search:';
+
+/**
+ * 判断商品封面图 URL 是否为空或占位图
+ */
+export function isPlaceholderCoverUrl(url: string | null | undefined): boolean {
+  if (!url) {
+    return true;
+  }
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return true;
+  }
+  const lower = trimmed.toLowerCase();
+  return (
+    lower.includes('placehold.co') ||
+    lower.includes('via.placeholder.com') ||
+    lower.includes('placeholder.com')
+  );
+}
 
 export interface ClassifyBatchOptions {
   now?: Date;
@@ -127,6 +147,7 @@ export class OfferClassifyService {
         rejected: [],
         persistedCount: 0,
         snapshotsUpserted: 0,
+        coversUpdated: 0,
         warnings: [],
       };
     }
@@ -194,6 +215,7 @@ export class OfferClassifyService {
     const warnings: string[] = [];
 
     let persistedCount = 0;
+    const coverCandidateByProduct = new Map<string, string>();
     const lowestSnapshotByKey = new Map<
       string,
       { productId: string; platform: PlatformCode; cnyPriceCents: number }
@@ -310,6 +332,13 @@ export class OfferClassifyService {
       });
       persistedCount += 1;
 
+      if (action !== 'rebind_pending' && !coverCandidateByProduct.has(effectiveProductId)) {
+        const candidateUrl = normalizeHttpImageUrl(item.offer.imageUrl);
+        if (candidateUrl && !isPlaceholderCoverUrl(candidateUrl)) {
+          coverCandidateByProduct.set(effectiveProductId, candidateUrl);
+        }
+      }
+
       if (options.writeSnapshots !== false && item.offer.inStock) {
         const snapKey = `${effectiveProductId}::${item.offer.platform}`;
         const prev = lowestSnapshotByKey.get(snapKey);
@@ -379,12 +408,47 @@ export class OfferClassifyService {
           : await persistSnapshots(this.prisma);
     }
 
-    if (persistedCount > 0 || snapshotsUpserted > 0) {
+    let coversUpdated = 0;
+    if (
+      !options.dryRun &&
+      coverCandidateByProduct.size > 0 &&
+      typeof this.prisma.toyProduct?.update === 'function'
+    ) {
+      const candidateIds = Array.from(coverCandidateByProduct.keys());
+      const productRows = await this.prisma.toyProduct.findMany({
+        where: { id: { in: candidateIds } },
+        select: { id: true, coverUrl: true },
+      });
+      for (const row of productRows) {
+        if (!isPlaceholderCoverUrl(row.coverUrl)) {
+          continue;
+        }
+        const candidateUrl = coverCandidateByProduct.get(row.id);
+        if (!candidateUrl) {
+          continue;
+        }
+        try {
+          await this.prisma.toyProduct.update({
+            where: { id: row.id },
+            data: { coverUrl: candidateUrl },
+          });
+          coversUpdated += 1;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.warn(`更新商品封面图失败 productId=${row.id}: ${message}`);
+        }
+      }
+      if (coversUpdated > 0) {
+        this.invalidateProductCache();
+      }
+    }
+
+    if (persistedCount > 0 || snapshotsUpserted > 0 || coversUpdated > 0) {
       await this.redisService.delByPrefix(SEARCH_CACHE_PREFIX);
     }
 
     this.logger.log(
-      `报价自动归类完成 total=${offers.length} matched=${matched.length} ambiguous=${ambiguous.length} unmatched=${unmatched.length} rejected=${filtered.rejected.length} persisted=${persistedCount}`,
+      `报价自动归类完成 total=${offers.length} matched=${matched.length} ambiguous=${ambiguous.length} unmatched=${unmatched.length} rejected=${filtered.rejected.length} persisted=${persistedCount} coversUpdated=${coversUpdated}`,
     );
 
     return {
@@ -395,6 +459,7 @@ export class OfferClassifyService {
       rejected: filtered.rejected,
       persistedCount,
       snapshotsUpserted,
+      coversUpdated,
       warnings,
     };
   }

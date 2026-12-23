@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { URLSearchParams } from 'node:url';
 import { MockAdapter } from '../dist/adapters/mock.adapter.js';
 import {
   TaobaoAdapter,
@@ -229,5 +230,122 @@ describe('platform adapters', () => {
     );
     const offer = await taobao.fetchByExternalId('999');
     assert.equal(offer, null);
+  });
+
+  it('maps PDD imageUrl prioritizing goods_image_url, normalizing //, and ignoring invalid URLs', () => {
+    const preferred = mapPddItemToOffer({
+      goods_sign: 'pdd-img-1',
+      goods_name: 'RG 自由高达',
+      min_group_price: 15800,
+      goods_image_url: ' //img.pddpic.com/main.jpg ',
+      goods_thumbnail_url: 'https://img.pddpic.com/thumb.jpg',
+    });
+    assert.ok(preferred);
+    assert.equal(preferred.imageUrl, 'https://img.pddpic.com/main.jpg');
+
+    const fallbackThumb = mapPddItemToOffer({
+      goods_sign: 'pdd-img-2',
+      goods_name: 'MG 强袭自由',
+      min_group_price: 25800,
+      goods_image_url: 'javascript:alert(1)',
+      goods_thumbnail_url: 'https://img.pddpic.com/thumb-2.jpg',
+    });
+    assert.ok(fallbackThumb);
+    assert.equal(fallbackThumb.imageUrl, 'https://img.pddpic.com/thumb-2.jpg');
+
+    const invalidOnly = mapPddItemToOffer({
+      goods_sign: 'pdd-img-3',
+      goods_name: 'HG 元祖高达',
+      min_group_price: 6800,
+      goods_image_url: 'not-a-valid-url',
+      goods_thumbnail_url: 'ftp://img.pddpic.com/a.jpg',
+    });
+    assert.ok(invalidOnly);
+    assert.equal('imageUrl' in invalidOnly, false);
+  });
+
+  it('clamps PDD search page_size to at least 10 and sends custom_parameters with pid', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      if (form.get('type') === 'pdd.ddk.goods.detail') {
+        return createJsonResponse({
+          goods_detail_response: {
+            goods_details: [
+              {
+                goods_sign: 'detail-1',
+                goods_name: '详情商品',
+                min_group_price: 9900,
+                goods_image_url: 'https://img.pddpic.com/detail.jpg',
+              },
+            ],
+          },
+        });
+      }
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: Array.from({ length: 8 }, (_, idx) => ({
+            goods_sign: `g-${idx}`,
+            goods_name: `高达 ${idx}`,
+            min_group_price: 10000 + idx * 100,
+          })),
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-12345',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+      }),
+    );
+
+    const offers = await pdd.searchByKeyword('自由高达', 5);
+    assert.equal(offers.length, 5);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].page_size, '10');
+    assert.equal(requests[0].pid, 'pid-12345');
+    assert.equal(requests[0].custom_parameters, '{"uid":"toy-price"}');
+
+    const detail = await pdd.fetchByExternalId('detail-1');
+    assert.ok(detail);
+    assert.equal(detail.imageUrl, 'https://img.pddpic.com/detail.jpg');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].pid, 'pid-12345');
+    assert.equal(requests[1].custom_parameters, '{"uid":"toy-price"}');
+
+    const zeroOffers = await pdd.searchByKeyword('自由高达', 0);
+    assert.deepEqual(zeroOffers, []);
+    assert.equal(requests.length, 2);
+  });
+
+  it('maps Taobao pict_url and white_image into normalized imageUrl', () => {
+    const withPict = mapTaobaoItemToOffer({
+      item_id: 'tb-img-1',
+      title: '万代 MG 自由高达2.0',
+      zk_final_price: '238.00',
+      pict_url: '//img.alicdn.com/bao/uploaded/free.jpg',
+      white_image: 'https://img.alicdn.com/bao/uploaded/white.jpg',
+    });
+    assert.ok(withPict);
+    assert.equal(withPict.imageUrl, 'https://img.alicdn.com/bao/uploaded/free.jpg');
+
+    const withFallback = mapTaobaoItemToOffer({
+      item_id: 'tb-img-2',
+      title: '万代 RG 牛高达',
+      zk_final_price: '218.00',
+      pict_url: 'invalid-url',
+      white_image: 'https://img.alicdn.com/bao/uploaded/nu-white.jpg',
+    });
+    assert.ok(withFallback);
+    assert.equal(withFallback.imageUrl, 'https://img.alicdn.com/bao/uploaded/nu-white.jpg');
   });
 });

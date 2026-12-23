@@ -12,6 +12,7 @@ export interface NormalizedOffer {
   inStock: boolean;
   jumpType: JumpType;
   jumpPayload: string;
+  imageUrl?: string;
 }
 
 /** 各电商/二手平台统一适配器接口 */

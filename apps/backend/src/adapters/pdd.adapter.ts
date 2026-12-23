@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/api-types';
+import { normalizeHttpImageUrl } from './image-url.util';
 import type { NormalizedOffer, PlatformAdapter } from './platform-adapter.interface';
+
+export { normalizeHttpImageUrl };
 
 const DEFAULT_PDD_API_URL = 'https://gw-api.pinduoduo.com/api/router';
 const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_PDD_CUSTOM_PARAMETERS = '{"uid":"toy-price"}';
 
 interface PddGoodsItem {
   goods_sign?: string;
@@ -78,6 +82,8 @@ export function mapPddItemToOffer(item: PddGoodsItem): NormalizedOffer | null {
   const jumpPayload = item.goods_sign
     ? `pages/goods/detail?goods_sign=${encodeURIComponent(item.goods_sign)}`
     : `pages/goods/detail?goods_id=${encodeURIComponent(externalItemId)}`;
+  const imageUrl =
+    normalizeHttpImageUrl(item.goods_image_url) ?? normalizeHttpImageUrl(item.goods_thumbnail_url);
 
   return {
     platform: PlatformCode.PINDUODUO,
@@ -90,6 +96,7 @@ export function mapPddItemToOffer(item: PddGoodsItem): NormalizedOffer | null {
     inStock: true,
     jumpType: JumpType.MINI_PROGRAM,
     jumpPayload,
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }
 
@@ -115,17 +122,25 @@ export class PddAdapter implements PlatformAdapter {
     if (!normalizedKeyword) {
       return [];
     }
+    const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
+    if (safeLimit <= 0) {
+      return [];
+    }
     if (!this.isConfigured) {
       this.logger.debug(`PddAdapter 未配置凭据，跳过关键词检索: ${normalizedKeyword}`);
       return [];
     }
 
     const pid = this.configService.get<string>('PDD_PID')?.trim();
+    const customParameters =
+      this.configService.get<string>('PDD_CUSTOM_PARAMETERS')?.trim() ||
+      DEFAULT_PDD_CUSTOM_PARAMETERS;
     const businessParams: Record<string, string> = {
       keyword: normalizedKeyword,
       page: '1',
-      page_size: String(Math.min(Math.max(limit, 1), 100)),
-      ...(pid ? { pid } : {}),
+      // 拼多多 pdd.ddk.goods.search 要求 page_size 取值范围为 10-100
+      page_size: String(Math.min(Math.max(safeLimit, 10), 100)),
+      ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
     const data = await this.request('pdd.ddk.goods.search', businessParams);
@@ -133,7 +148,7 @@ export class PddAdapter implements PlatformAdapter {
     return items
       .map(mapPddItemToOffer)
       .filter((offer): offer is NormalizedOffer => offer !== null)
-      .slice(0, limit);
+      .slice(0, safeLimit);
   }
 
   async fetchByExternalId(externalItemId: string): Promise<NormalizedOffer | null> {
@@ -147,12 +162,15 @@ export class PddAdapter implements PlatformAdapter {
     }
 
     const pid = this.configService.get<string>('PDD_PID')?.trim();
+    const customParameters =
+      this.configService.get<string>('PDD_CUSTOM_PARAMETERS')?.trim() ||
+      DEFAULT_PDD_CUSTOM_PARAMETERS;
     const isNumericId = /^\d+$/.test(normalizedId);
     const businessParams: Record<string, string> = {
       ...(isNumericId
         ? { goods_id_list: JSON.stringify([normalizedId]) }
         : { goods_sign: normalizedId }),
-      ...(pid ? { pid } : {}),
+      ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
     const data = await this.request('pdd.ddk.goods.detail', businessParams);

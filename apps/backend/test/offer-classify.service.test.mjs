@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
+import {
+  OfferClassifyService,
+  isPlaceholderCoverUrl,
+} from '../dist/matching/offer-classify.service.js';
 
 function makeOffer(overrides = {}) {
   return {
@@ -18,9 +21,10 @@ function makeOffer(overrides = {}) {
   };
 }
 
-function makeHarness({ existingListings = [], snapshots = [], rawOffers } = {}) {
+function makeHarness({ existingListings = [], snapshots = [], rawOffers, coverUrls } = {}) {
   const listingUpserts = [];
   const snapshotUpserts = [];
+  const productUpdates = [];
   let deletedCachePrefix = '';
   const adapterCalls = { searchAllRaw: [], searchAll: [] };
 
@@ -34,6 +38,7 @@ function makeHarness({ existingListings = [], snapshots = [], rawOffers } = {}) 
       modelCode: 'ZGMF-X10A',
       barcode: '4573102615886',
       officialPriceCents: 23800,
+      coverUrl: coverUrls?.['prod-freedom-2'] ?? 'https://placehold.co/600x600?text=Freedom',
       brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
     },
     {
@@ -45,14 +50,29 @@ function makeHarness({ existingListings = [], snapshots = [], rawOffers } = {}) 
       modelCode: 'SP-TEMP-01',
       barcode: '6941848200011',
       officialPriceCents: 6900,
+      coverUrl: coverUrls?.['prod-sp-temp'] ?? 'https://placehold.co/600x600?text=SP',
       brand: { name: 'POP MART', nameZh: '泡泡玛特' },
     },
   ];
 
   const prisma = {
     toyProduct: {
-      async findMany() {
+      async findMany(args) {
+        const ids = args?.where?.id?.in;
+        if (Array.isArray(ids)) {
+          return products
+            .filter((p) => ids.includes(p.id))
+            .map((p) => ({ id: p.id, coverUrl: p.coverUrl }));
+        }
         return products;
+      },
+      async update(args) {
+        productUpdates.push(args);
+        const found = products.find((p) => p.id === args.where.id);
+        if (found && args.data?.coverUrl) {
+          found.coverUrl = args.data.coverUrl;
+        }
+        return found;
       },
     },
     platformListing: {
@@ -105,6 +125,7 @@ function makeHarness({ existingListings = [], snapshots = [], rawOffers } = {}) 
     service,
     listingUpserts,
     snapshotUpserts,
+    productUpdates,
     adapterCalls,
     getDeletedCachePrefix: () => deletedCachePrefix,
   };
@@ -261,5 +282,79 @@ describe('OfferClassifyService', () => {
     assert.equal(report.matched.length, 1);
     assert.equal(report.snapshotsUpserted, 0);
     assert.equal(harness.snapshotUpserts.length, 0);
+  });
+
+  it('replaces placeholder coverUrl when matched offer provides valid imageUrl', async () => {
+    assert.equal(isPlaceholderCoverUrl('https://placehold.co/600x600?text=Demo'), true);
+    assert.equal(isPlaceholderCoverUrl('https://via.placeholder.com/300'), true);
+    assert.equal(isPlaceholderCoverUrl('   '), true);
+    assert.equal(isPlaceholderCoverUrl('https://img.pddpic.com/real-cover.jpg'), false);
+
+    const harness = makeHarness({
+      coverUrls: {
+        'prod-freedom-2': 'https://placehold.co/600x600?text=Freedom',
+      },
+    });
+
+    const report = await harness.service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'tb-cover-1',
+          imageUrl: 'https://img.pddpic.com/freedom-real.jpg',
+        }),
+      ],
+      { now: new Date('2026-12-23T08:00:00Z') },
+    );
+
+    assert.equal(report.coversUpdated, 1);
+    assert.equal(harness.productUpdates.length, 1);
+    assert.deepEqual(harness.productUpdates[0], {
+      where: { id: 'prod-freedom-2' },
+      data: { coverUrl: 'https://img.pddpic.com/freedom-real.jpg' },
+    });
+    assert.equal(harness.getDeletedCachePrefix(), 'products:search:');
+  });
+
+  it('does not overwrite existing real coverUrl and reports coversUpdated === 0', async () => {
+    const harness = makeHarness({
+      coverUrls: {
+        'prod-freedom-2': 'https://cdn.example.com/already-real-cover.jpg',
+      },
+    });
+
+    const report = await harness.service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'tb-cover-2',
+          imageUrl: 'https://img.pddpic.com/another-cover.jpg',
+        }),
+      ],
+      { now: new Date('2026-12-23T08:00:00Z') },
+    );
+
+    assert.equal(report.coversUpdated, 0);
+    assert.equal(harness.productUpdates.length, 0);
+  });
+
+  it('does not trigger toyProduct.update when dryRun is true', async () => {
+    const harness = makeHarness({
+      coverUrls: {
+        'prod-freedom-2': 'https://placehold.co/600x600?text=Freedom',
+      },
+    });
+
+    const report = await harness.service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'tb-cover-dry',
+          imageUrl: 'https://img.pddpic.com/dry-run-cover.jpg',
+        }),
+      ],
+      { dryRun: true, now: new Date('2026-12-23T08:00:00Z') },
+    );
+
+    assert.equal(report.coversUpdated, 0);
+    assert.equal(harness.productUpdates.length, 0);
+    assert.equal(harness.listingUpserts.length, 0);
   });
 });

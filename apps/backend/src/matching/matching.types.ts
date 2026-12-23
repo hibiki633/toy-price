@@ -245,5 +245,6 @@ export interface ClassifyReport {
   readonly rejected: readonly RejectedOffer[];
   readonly persistedCount: number;
   readonly snapshotsUpserted: number;
+  readonly coversUpdated?: number;
   readonly warnings: readonly string[];
 }

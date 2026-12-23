@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/api-types';
 import { yuanToCents } from '@toy-price/shared';
+import { normalizeHttpImageUrl } from './image-url.util';
 import type { NormalizedOffer, PlatformAdapter } from './platform-adapter.interface';
 
 const DEFAULT_TAOBAO_API_URL = 'https://eco.taobao.com/router/rest';
@@ -21,6 +22,8 @@ interface TaobaoMaterialItem {
   click_url?: string;
   item_url?: string;
   url?: string;
+  pict_url?: string;
+  white_image?: string;
   volume?: number;
 }
 
@@ -94,6 +97,7 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
   const rawUrl = item.coupon_share_url ?? item.click_url ?? item.item_url ?? item.url ?? '';
   const jumpPayload = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
   const shopName = item.shop_title ?? item.nick;
+  const imageUrl = normalizeHttpImageUrl(item.pict_url) ?? normalizeHttpImageUrl(item.white_image);
 
   return {
     platform: PlatformCode.TAOBAO,
@@ -106,6 +110,7 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
     inStock: true,
     jumpType: jumpPayload ? JumpType.H5_LINK : JumpType.COPY_CODE,
     jumpPayload: jumpPayload || String(rawId),
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }
 
