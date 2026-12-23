@@ -40,7 +40,7 @@ export interface PlatformOfferDto {
   updatedAt: string;
 }
 
-/** 按需生成的报价跳转参数（含小程序直达与降级兜底信息） */
+/** 按需生成的报价跳转参数（含小程序直达、淘口令与降级兜底信息） */
 export interface OfferJumpDto {
   offerId: string;
   platform: PlatformCode;
@@ -50,6 +50,7 @@ export interface OfferJumpDto {
     appId: string;
     path: string;
   };
+  copyCode?: string;
   fallbackUrl?: string;
   source: 'live' | 'cache' | 'fallback';
 }

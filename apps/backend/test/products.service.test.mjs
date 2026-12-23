@@ -717,17 +717,17 @@ describe('ProductsService.resolveOfferJump', () => {
     await assert.rejects(() => service.resolveOfferJump('missing-offer'), NotFoundException);
   });
 
-  it('returns fallback directly for non-PDD offers without querying Redis or adapter', async () => {
+  it('returns fallback directly for unsupported platforms without querying Redis or adapter', async () => {
     const prisma = createListingPrismaMock(
       new Map([
         [
-          'offer-tb-1',
+          'offer-xy-1',
           {
-            id: 'offer-tb-1',
-            platform: PlatformCode.TAOBAO,
-            externalItemId: 'tb-100',
+            id: 'offer-xy-1',
+            platform: PlatformCode.XIANYU,
+            externalItemId: 'xy-100',
             jumpType: JumpType.H5_LINK,
-            jumpPayload: 'https://s.click.taobao.com/demo',
+            jumpPayload: 'https://h5.m.goofish.com/item?id=100',
           },
         ],
       ]),
@@ -742,13 +742,13 @@ describe('ProductsService.resolveOfferJump', () => {
     };
 
     const service = new ProductsService(prisma, redis, adaptersService);
-    const res = await service.resolveOfferJump('offer-tb-1');
+    const res = await service.resolveOfferJump('offer-xy-1');
 
     assert.deepEqual(res, {
-      offerId: 'offer-tb-1',
-      platform: PlatformCode.TAOBAO,
+      offerId: 'offer-xy-1',
+      platform: PlatformCode.XIANYU,
       jumpType: JumpType.H5_LINK,
-      jumpPayload: 'https://s.click.taobao.com/demo',
+      jumpPayload: 'https://h5.m.goofish.com/item?id=100',
       source: 'fallback',
     });
     assert.equal(redis.getCalls.length, 0);
@@ -925,6 +925,202 @@ describe('ProductsService.resolveOfferJump', () => {
       source: 'fallback',
     });
 
+    assert.equal(redis.setCalls.length, 0);
+  });
+
+  it('returns cached Taobao copyCode when Redis hits offer:jump:taobao:<externalItemId>', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-tb-cached',
+          {
+            id: 'offer-tb-cached',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '654321000',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://s.click.taobao.com/t?e=cached',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    redis.store.set('offer:jump:taobao:654321000', {
+      copyCode: '07￥ CZ0001 CachedTpwd￥ https://m.tb.cn/h.cached',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=cached',
+    });
+
+    let adapterCalled = 0;
+    const adaptersService = {
+      async generateOfferJump() {
+        adapterCalled += 1;
+        return null;
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+    const res = await service.resolveOfferJump('offer-tb-cached');
+
+    assert.deepEqual(res, {
+      offerId: 'offer-tb-cached',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.COPY_CODE,
+      jumpPayload: '07￥ CZ0001 CachedTpwd￥ https://m.tb.cn/h.cached',
+      copyCode: '07￥ CZ0001 CachedTpwd￥ https://m.tb.cn/h.cached',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=cached',
+      source: 'cache',
+    });
+    assert.equal(redis.getCalls.length, 1);
+    assert.equal(redis.getCalls[0], 'offer:jump:taobao:654321000');
+    assert.equal(redis.setCalls.length, 0);
+    assert.equal(adapterCalled, 0);
+  });
+
+  it('generates live Taobao copyCode on cache miss, writes Redis with TTL 1800, and tolerates Redis errors', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-tb-live',
+          {
+            id: 'offer-tb-live',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '777888999',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: '  //s.click.taobao.com/t?e=live123  ',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    const adapterCalls = [];
+    const adaptersService = {
+      async generateOfferJump(platform, target) {
+        adapterCalls.push({ platform, target });
+        return {
+          copyCode: '08￥ CZ0002 LiveTpwd￥ https://m.tb.cn/h.live',
+          fallbackUrl: 'https://s.click.taobao.com/t?e=live123',
+        };
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+    const res = await service.resolveOfferJump('offer-tb-live');
+
+    assert.deepEqual(res, {
+      offerId: 'offer-tb-live',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.COPY_CODE,
+      jumpPayload: '08￥ CZ0002 LiveTpwd￥ https://m.tb.cn/h.live',
+      copyCode: '08￥ CZ0002 LiveTpwd￥ https://m.tb.cn/h.live',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=live123',
+      source: 'live',
+    });
+    assert.deepEqual(adapterCalls, [
+      { platform: PlatformCode.TAOBAO, target: 'https://s.click.taobao.com/t?e=live123' },
+    ]);
+    assert.equal(redis.setCalls.length, 1);
+    assert.equal(redis.setCalls[0].key, 'offer:jump:taobao:777888999');
+    assert.equal(redis.setCalls[0].ttlSeconds, 1800);
+    assert.deepEqual(redis.setCalls[0].value, {
+      copyCode: '08￥ CZ0002 LiveTpwd￥ https://m.tb.cn/h.live',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=live123',
+    });
+
+    // Redis 读写均抛异常时仍可实时生成并降级忽略缓存错误
+    const brokenRedis = {
+      async getJson() {
+        throw new Error('redis down');
+      },
+      async setJson() {
+        throw new Error('redis write failed');
+      },
+    };
+    const resilientService = new ProductsService(prisma, brokenRedis, adaptersService);
+    const resilientRes = await resilientService.resolveOfferJump('offer-tb-live');
+    assert.equal(resilientRes.source, 'live');
+    assert.equal(resilientRes.copyCode, '08￥ CZ0002 LiveTpwd￥ https://m.tb.cn/h.live');
+  });
+
+  it('gracefully falls back for Taobao offers without affiliate promo URL or when adapter fails', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-tb-detail-only',
+          {
+            id: 'offer-tb-detail-only',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '555001',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://item.taobao.com/item.htm?id=555001',
+          },
+        ],
+        [
+          'offer-tb-adapter-fail',
+          {
+            id: 'offer-tb-adapter-fail',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '555002',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://s.click.taobao.com/t?e=fail',
+          },
+        ],
+        [
+          'offer-tb-existing-copy',
+          {
+            id: 'offer-tb-existing-copy',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '555003',
+            jumpType: JumpType.COPY_CODE,
+            jumpPayload: '￥ExistingCode88￥',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    const adapterCalls = [];
+    const adaptersService = {
+      async generateOfferJump(platform, target) {
+        adapterCalls.push({ platform, target });
+        throw new Error('upstream error');
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+
+    // 1. 普通商品详情链接不调适配器，直接降级返回既有详情链接
+    const detailOnly = await service.resolveOfferJump('offer-tb-detail-only');
+    assert.deepEqual(detailOnly, {
+      offerId: 'offer-tb-detail-only',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://item.taobao.com/item.htm?id=555001',
+      fallbackUrl: 'https://item.taobao.com/item.htm?id=555001',
+      source: 'fallback',
+    });
+    assert.equal(adapterCalls.length, 0);
+
+    // 2. 合法推广链但适配器异常时降级返回推广链作为 jumpPayload 与 fallbackUrl
+    const adapterFail = await service.resolveOfferJump('offer-tb-adapter-fail');
+    assert.deepEqual(adapterFail, {
+      offerId: 'offer-tb-adapter-fail',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://s.click.taobao.com/t?e=fail',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=fail',
+      source: 'fallback',
+    });
+    assert.equal(adapterCalls.length, 1);
+
+    // 3. 库内已是合法淘口令时回退保留 copyCode 且不调用 tpwd.create
+    const existingCopy = await service.resolveOfferJump('offer-tb-existing-copy');
+    assert.deepEqual(existingCopy, {
+      offerId: 'offer-tb-existing-copy',
+      platform: PlatformCode.TAOBAO,
+      jumpType: JumpType.COPY_CODE,
+      jumpPayload: '￥ExistingCode88￥',
+      copyCode: '￥ExistingCode88￥',
+      source: 'fallback',
+    });
+    assert.equal(adapterCalls.length, 1);
     assert.equal(redis.setCalls.length, 0);
   });
 });

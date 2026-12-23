@@ -59,6 +59,7 @@ export interface OfferJumpDto {
     appId: string;
     path: string;
   };
+  copyCode?: string;
   fallbackUrl?: string;
   source: 'live' | 'cache' | 'fallback';
 }

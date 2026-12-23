@@ -5,7 +5,9 @@ import { URLSearchParams } from 'node:url';
 import { MockAdapter } from '../dist/adapters/mock.adapter.js';
 import {
   TaobaoAdapter,
+  extractTaobaoPromotionUrl,
   formatTaobaoTimestamp,
+  isTaobaoPromotionUrl,
   mapTaobaoItemToOffer,
   normalizeTaobaoJumpUrl,
   signTaobaoParams,
@@ -862,5 +864,286 @@ describe('platform adapters', () => {
     const service = new AdaptersService(new TaobaoAdapter(createConfig()), pdd, new MockAdapter());
     assert.equal(await pdd.generatePromotionJump('Y9invalid'), null);
     assert.equal(await service.generateOfferJump('PINDUODUO', 'Y9invalid'), null);
+  });
+
+  it('generates Taobao tpwd via 11655 with url-only params, prefers data.model, and falls back to password_simple verbatim', async (t) => {
+    const requests = [];
+    let mode = 'model';
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      if (mode === 'password_simple') {
+        return createJsonResponse({
+          tbk_tpwd_create_response: {
+            data: {
+              model: '   ',
+              password_simple: '￥SimpleCode99￥',
+            },
+          },
+        });
+      }
+      if (mode === 'empty') {
+        return createJsonResponse({
+          tbk_tpwd_create_response: {
+            data: {
+              model: '',
+              password_simple: '',
+            },
+          },
+        });
+      }
+      return createJsonResponse({
+        tbk_tpwd_create_response: {
+          data: {
+            model: '07￥ CZ0001 AbCdEf123￥ https://m.tb.cn/h.demo123  RG自由高达',
+            password_simple: '￥FallbackCode￥',
+          },
+        },
+      });
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const service = new AdaptersService(taobao, new PddAdapter(createConfig()), new MockAdapter());
+
+    // 1. 优先返回 data.model（原样不篡改文案与短链），且仅传必填 url
+    const jumpWithModel = await service.generateOfferJump(
+      'TAOBAO',
+      '  //s.click.taobao.com/t?e=promo123  ',
+    );
+    assert.deepEqual(jumpWithModel, {
+      copyCode: '07￥ CZ0001 AbCdEf123￥ https://m.tb.cn/h.demo123  RG自由高达',
+      fallbackUrl: 'https://s.click.taobao.com/t?e=promo123',
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'taobao.tbk.tpwd.create');
+    assert.equal(requests[0].url, 'https://s.click.taobao.com/t?e=promo123');
+    assert.equal(requests[0].session, undefined);
+    assert.equal(requests[0].text, undefined);
+    assert.equal(requests[0].logo, undefined);
+    assert.equal(requests[0].ext, undefined);
+    assert.equal(requests[0].user_id, undefined);
+    assert.ok(requests[0].sign);
+
+    // 2. data.model 为空时兜底取 data.password_simple
+    mode = 'password_simple';
+    const jumpWithSimple = await taobao.generatePromotionJump(
+      'https://uland.taobao.com/coupon/edetail?e=xyz',
+    );
+    assert.deepEqual(jumpWithSimple, {
+      copyCode: '￥SimpleCode99￥',
+      fallbackUrl: 'https://uland.taobao.com/coupon/edetail?e=xyz',
+    });
+
+    // 3. 均为空时返回 null
+    mode = 'empty';
+    assert.equal(await taobao.generatePromotionJump('https://s.click.taobao.com/t?e=empty'), null);
+    assert.equal(requests.length, 3);
+  });
+
+  it('short-circuits Taobao tpwd.create for non-affiliate URLs or unconfigured adapter without network calls', async (t) => {
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createJsonResponse({});
+    };
+
+    const unconfigured = new TaobaoAdapter(createConfig());
+    assert.equal(
+      await unconfigured.generatePromotionJump('https://s.click.taobao.com/t?e=abc'),
+      null,
+    );
+
+    const configured = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+      }),
+    );
+
+    const invalidUrls = [
+      '',
+      '   ',
+      '654321000',
+      'https://item.taobao.com/item.htm?id=654321000',
+      'https://detail.tmall.com/item.htm?id=654321000',
+      'https://detail.m.tmall.com/item.htm?id=654321000',
+      'https://h5.m.taobao.com/awp/core/detail.htm?id=654321000',
+      'https://s.click.taobao.com.evil.com/t?e=1',
+      'https://evil.com/?r=https://s.click.taobao.com/t?e=1',
+      'https://user:pass@s.click.taobao.com/t?e=1',
+      'javascript:alert(1)',
+    ];
+
+    for (const candidate of invalidUrls) {
+      assert.equal(isTaobaoPromotionUrl(candidate), false);
+      assert.equal(extractTaobaoPromotionUrl(candidate), undefined);
+      assert.equal(await configured.generatePromotionJump(candidate), null);
+    }
+
+    assert.equal(
+      extractTaobaoPromotionUrl(' //s.click.taobao.com/t?e=ok '),
+      'https://s.click.taobao.com/t?e=ok',
+    );
+    assert.equal(isTaobaoPromotionUrl('https://uland.taobao.com/coupon/edetail?e=ok'), true);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it('returns null on error_response, non-2xx HTTP, or timeout in Taobao tpwd.create', async (t) => {
+    let mode = 'error_response';
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => {
+      if (mode === 'error_response') {
+        return createJsonResponse({
+          error_response: { code: 15, sub_code: 'isv.invalid-parameter', sub_msg: 'invalid url' },
+        });
+      }
+      if (mode === 'http_503') {
+        return createJsonResponse({ message: 'service unavailable' }, 503);
+      }
+      const timeoutErr = new Error('The operation was aborted due to timeout');
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    assert.equal(await taobao.generatePromotionJump('https://s.click.taobao.com/t?e=err1'), null);
+    mode = 'http_503';
+    assert.equal(await taobao.generatePromotionJump('https://s.click.taobao.com/t?e=err2'), null);
+    mode = 'timeout';
+    assert.equal(await taobao.generatePromotionJump('https://s.click.taobao.com/t?e=err3'), null);
+  });
+
+  it('supports optional biz_scene_id=2 on item.info.get, prioritizes sale_price, and blocks presale_discount_fee_text', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      return createJsonResponse({
+        tbk_item_info_get_response: {
+          results: {
+            n_tbk_item: [
+              {
+                num_iid: '888001',
+                title: '万代 MGEX 强袭自由',
+                sale_price: '799.00',
+                zk_final_price: '899.00',
+                reserve_price: '999.00',
+                item_url: 'https://item.taobao.com/item.htm?id=888001',
+              },
+            ],
+          },
+        },
+      });
+    };
+
+    // 1. 默认仅传 platform=2（不传 biz_scene_id），且优先取 sale_price
+    const defaultAdapter = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const offerDefault = await defaultAdapter.fetchByExternalId('888001');
+    assert.ok(offerDefault);
+    assert.equal(offerDefault.originalPriceAmount, 79900);
+    assert.equal(requests[0].platform, '2');
+    assert.equal(requests[0].biz_scene_id, undefined);
+
+    // 2. 通过调用参数按需传入 biz_scene_id=2
+    await defaultAdapter.fetchByExternalId('888001', { bizSceneId: 2 });
+    assert.equal(requests[1].platform, '2');
+    assert.equal(requests[1].biz_scene_id, '2');
+
+    // 3. 通过环境变量 TAOBAO_ITEM_INFO_BIZ_SCENE_ID=2 按需启用
+    const bizSceneAdapter = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_ITEM_INFO_BIZ_SCENE_ID: '2',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    await bizSceneAdapter.fetchByExternalId('888001');
+    assert.equal(requests[2].platform, '2');
+    assert.equal(requests[2].biz_scene_id, '2');
+
+    // 4. sale_price 缺失或无效时回退 zk_final_price / reserve_price
+    const fallbackZk = mapTaobaoItemToOffer({
+      num_iid: '888002',
+      title: '回退 zk_final_price',
+      sale_price: '0',
+      zk_final_price: '299.50',
+      reserve_price: '350.00',
+    });
+    assert.ok(fallbackZk);
+    assert.equal(fallbackZk.originalPriceAmount, 29950);
+
+    const fallbackReserve = mapTaobaoItemToOffer({
+      num_iid: '888003',
+      title: '回退 reserve_price',
+      sale_price: 'invalid',
+      zk_final_price: '',
+      reserve_price: '350.00',
+    });
+    assert.ok(fallbackReserve);
+    assert.equal(fallbackReserve.originalPriceAmount, 35000);
+
+    // 5. presale_discount_fee_text 非空拦截，空白字符串不误杀
+    assert.equal(
+      mapTaobaoItemToOffer({
+        num_iid: '888004',
+        title: '预售立减定金商品',
+        sale_price: '50.00',
+        presale_deposit: '0',
+        presale_discount_fee_text: '付定金立减30元',
+      }),
+      null,
+    );
+    const blankPresaleText = mapTaobaoItemToOffer({
+      num_iid: '888005',
+      title: '空白预售文案现货商品',
+      sale_price: '188.00',
+      presale_discount_fee_text: '   ',
+    });
+    assert.ok(blankPresaleText);
+    assert.equal(blankPresaleText.originalPriceAmount, 18800);
   });
 });

@@ -15,12 +15,14 @@ import {
 import { calculatePremiumRate, DEFAULT_PAGE_SIZE } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import type { OfferPromotionJump } from '../adapters/platform-adapter.interface';
+import { extractTaobaoPromotionUrl, normalizeTaobaoJumpUrl } from '../adapters/taobao.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { SearchProductsDto } from './dto/search-products.dto';
 
 const SEARCH_CACHE_TTL_SECONDS = 300;
-const OFFER_JUMP_CACHE_PREFIX = 'offer:jump:pdd:';
+const PDD_OFFER_JUMP_CACHE_PREFIX = 'offer:jump:pdd:';
+const TAOBAO_OFFER_JUMP_CACHE_PREFIX = 'offer:jump:taobao:';
 const OFFER_JUMP_TTL_SECONDS = 1800;
 
 /** 线别简称到正式名称的整词同义词展开映射（仅用于 name/series contains，不放宽 modelCode/barcode） */
@@ -386,16 +388,29 @@ export class ProductsService {
       throw new NotFoundException(`Offer ${offerId} not found`);
     }
 
-    if (listing.platform !== PlatformCode.PINDUODUO) {
-      return {
-        offerId: listing.id,
-        platform: listing.platform as PlatformCode,
-        jumpType: listing.jumpType as JumpType,
-        jumpPayload: listing.jumpPayload,
-        source: 'fallback',
-      };
+    if (listing.platform === PlatformCode.PINDUODUO) {
+      return this.resolvePddOfferJump(listing);
     }
 
+    if (listing.platform === PlatformCode.TAOBAO) {
+      return this.resolveTaobaoOfferJump(listing);
+    }
+
+    return {
+      offerId: listing.id,
+      platform: listing.platform as PlatformCode,
+      jumpType: listing.jumpType as JumpType,
+      jumpPayload: listing.jumpPayload,
+      source: 'fallback',
+    };
+  }
+
+  private async resolvePddOfferJump(listing: {
+    id: string;
+    externalItemId: string;
+    jumpType: string;
+    jumpPayload: string;
+  }): Promise<OfferJumpDto> {
     const externalItemId = listing.externalItemId.trim();
     if (!externalItemId) {
       return {
@@ -407,7 +422,7 @@ export class ProductsService {
       };
     }
 
-    const cacheKey = `${OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
+    const cacheKey = `${PDD_OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
     const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
     const cachedAppId = cached?.miniProgram?.appId?.trim();
     const cachedPath = cached?.miniProgram?.path?.trim();
@@ -461,6 +476,108 @@ export class ProductsService {
     return {
       offerId: listing.id,
       platform: PlatformCode.PINDUODUO,
+      jumpType: listing.jumpType as JumpType,
+      jumpPayload: liveFallbackUrl || listing.jumpPayload,
+      ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+      source: 'fallback',
+    };
+  }
+
+  private async resolveTaobaoOfferJump(listing: {
+    id: string;
+    externalItemId: string;
+    jumpType: string;
+    jumpPayload: string;
+  }): Promise<OfferJumpDto> {
+    const externalItemId = listing.externalItemId.trim();
+    const existingFallbackUrl = normalizeTaobaoJumpUrl(listing.jumpPayload);
+    const existingCopyCode =
+      listing.jumpType === JumpType.COPY_CODE &&
+      listing.jumpPayload.trim() !== '' &&
+      !/^\d+$/.test(listing.jumpPayload.trim())
+        ? listing.jumpPayload
+        : undefined;
+
+    if (!externalItemId) {
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.TAOBAO,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: listing.jumpPayload,
+        ...(existingCopyCode ? { copyCode: existingCopyCode } : {}),
+        ...(existingFallbackUrl ? { fallbackUrl: existingFallbackUrl } : {}),
+        source: 'fallback',
+      };
+    }
+
+    const cacheKey = `${TAOBAO_OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
+    const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
+    const cachedCopyCode =
+      typeof cached?.copyCode === 'string' && cached.copyCode.trim() !== ''
+        ? cached.copyCode
+        : undefined;
+    if (cachedCopyCode) {
+      const cachedFallbackUrl = cached?.fallbackUrl?.trim() || existingFallbackUrl;
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.TAOBAO,
+        jumpType: JumpType.COPY_CODE,
+        jumpPayload: cachedCopyCode,
+        copyCode: cachedCopyCode,
+        ...(cachedFallbackUrl ? { fallbackUrl: cachedFallbackUrl } : {}),
+        source: 'cache',
+      };
+    }
+
+    const promoUrl = extractTaobaoPromotionUrl(listing.jumpPayload);
+    if (!promoUrl) {
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.TAOBAO,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: listing.jumpPayload,
+        ...(existingCopyCode ? { copyCode: existingCopyCode } : {}),
+        ...(existingFallbackUrl ? { fallbackUrl: existingFallbackUrl } : {}),
+        source: 'fallback',
+      };
+    }
+
+    let promoted: OfferPromotionJump | null;
+    try {
+      promoted =
+        (await this.adaptersService?.generateOfferJump(PlatformCode.TAOBAO, promoUrl)) ?? null;
+    } catch {
+      promoted = null;
+    }
+
+    const liveCopyCode =
+      typeof promoted?.copyCode === 'string' && promoted.copyCode.trim() !== ''
+        ? promoted.copyCode
+        : undefined;
+    const liveFallbackUrl = promoted?.fallbackUrl?.trim() || promoUrl;
+
+    if (liveCopyCode) {
+      const cacheValue: OfferPromotionJump = {
+        copyCode: liveCopyCode,
+        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+      };
+      await this.redisService
+        .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
+        .catch(() => undefined);
+      return {
+        offerId: listing.id,
+        platform: PlatformCode.TAOBAO,
+        jumpType: JumpType.COPY_CODE,
+        jumpPayload: liveCopyCode,
+        copyCode: liveCopyCode,
+        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+        source: 'live',
+      };
+    }
+
+    return {
+      offerId: listing.id,
+      platform: PlatformCode.TAOBAO,
       jumpType: listing.jumpType as JumpType,
       jumpPayload: liveFallbackUrl || listing.jumpPayload,
       ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),

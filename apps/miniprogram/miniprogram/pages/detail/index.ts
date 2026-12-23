@@ -190,7 +190,9 @@ Page({
             ? '复制口令'
             : offer.platform === 'PINDUODUO' && offer.jumpType === 'MINI_PROGRAM'
               ? '去拼多多'
-              : '查看链接',
+              : offer.platform === 'TAOBAO'
+                ? '去淘宝'
+                : '查看链接',
       }));
 
       const platformTabs = buildPlatformTabs(offerViews);
@@ -465,39 +467,134 @@ Page({
     const safePayload = typeof payload === 'string' ? payload : '';
     const safeLabel = typeof label === 'string' ? label : '';
 
-    if (platform !== 'PINDUODUO' || jumpType !== 'MINI_PROGRAM' || !offerId) {
-      wx.setClipboardData({
-        data: safePayload,
-        success() {
-          wx.showToast({
-            title: `已复制${safeLabel}信息`,
-            icon: 'none',
-          });
-        },
+    if (platform === 'PINDUODUO' && jumpType === 'MINI_PROGRAM' && offerId) {
+      if (this.jumpInFlightOfferId) {
+        return;
+      }
+
+      const jumpCache = this.getOfferJumpCache();
+      const cached = jumpCache.get(offerId);
+      if (cached) {
+        if (
+          cached.expiresAt > Date.now() &&
+          cached.data.miniProgram?.appId &&
+          cached.data.miniProgram?.path
+        ) {
+          // 缓存命中时在点击事件手势链内同步发起跳转
+          this.navigateToPddMiniProgram(cached.data, safePayload);
+          return;
+        }
+        jumpCache.delete(offerId);
+      }
+
+      void this.resolveAndJumpPdd(offerId, safePayload);
+      return;
+    }
+
+    if (platform === 'TAOBAO' && offerId) {
+      if (this.jumpInFlightOfferId) {
+        return;
+      }
+
+      const jumpCache = this.getOfferJumpCache();
+      const cached = jumpCache.get(offerId);
+      if (cached) {
+        const cachedCopyCode =
+          typeof cached.data.copyCode === 'string' && cached.data.copyCode.trim()
+            ? cached.data.copyCode
+            : '';
+        if (cached.expiresAt > Date.now() && cached.data.platform === 'TAOBAO' && cachedCopyCode) {
+          this.copyTaobaoCode(cachedCopyCode);
+          return;
+        }
+        jumpCache.delete(offerId);
+      }
+
+      void this.resolveAndCopyTaobao(offerId, safePayload, safeLabel);
+      return;
+    }
+
+    this.copyOfferPayloadFallback(safePayload, safeLabel);
+  },
+
+  copyOfferPayloadFallback(payload: string, platformLabel: string) {
+    wx.setClipboardData({
+      data: payload,
+      success() {
+        wx.showToast({
+          title: `已复制${platformLabel}信息`,
+          icon: 'none',
+        });
+      },
+    });
+  },
+
+  copyTaobaoCode(copyCode: string) {
+    wx.setClipboardData({
+      data: copyCode,
+      success() {
+        wx.showToast({
+          icon: 'none',
+          title: '已复制淘口令，打开手机淘宝查看',
+        });
+      },
+    });
+  },
+
+  async resolveAndCopyTaobao(offerId: string, originalPayload: string, platformLabel: string) {
+    const renderToken = this.chartRenderToken;
+    this.jumpInFlightOfferId = offerId;
+    wx.showLoading({ title: '正在获取口令...' });
+
+    let jumpData: OfferJumpDto | null;
+    try {
+      jumpData = await request<OfferJumpDto>({
+        url: `/products/offers/${encodeURIComponent(offerId)}/jump`,
+        method: 'POST',
+      });
+    } catch {
+      jumpData = null;
+    } finally {
+      if (this.jumpInFlightOfferId === offerId) {
+        this.jumpInFlightOfferId = '';
+      }
+      wx.hideLoading();
+    }
+
+    if (this.isUnloaded || renderToken !== this.chartRenderToken) {
+      return;
+    }
+
+    const copyCode =
+      typeof jumpData?.copyCode === 'string' && jumpData.copyCode.trim() ? jumpData.copyCode : '';
+    if (jumpData && jumpData.platform === 'TAOBAO' && copyCode) {
+      const normalizedJumpData: OfferJumpDto = {
+        ...jumpData,
+        copyCode,
+      };
+      this.getOfferJumpCache().set(offerId, {
+        data: normalizedJumpData,
+        expiresAt: Date.now() + OFFER_JUMP_CACHE_TTL_MS,
+      });
+      this.copyTaobaoCode(copyCode);
+      return;
+    }
+
+    const fallbackText = (
+      jumpData?.fallbackUrl ||
+      jumpData?.jumpPayload ||
+      originalPayload ||
+      ''
+    ).trim();
+    if (!fallbackText) {
+      wx.showToast({
+        title: '暂无可用的淘宝链接',
+        icon: 'none',
       });
       return;
     }
 
-    if (this.jumpInFlightOfferId) {
-      return;
-    }
-
-    const jumpCache = this.getOfferJumpCache();
-    const cached = jumpCache.get(offerId);
-    if (cached) {
-      if (
-        cached.expiresAt > Date.now() &&
-        cached.data.miniProgram?.appId &&
-        cached.data.miniProgram?.path
-      ) {
-        // 缓存命中时在点击事件手势链内同步发起跳转
-        this.navigateToPddMiniProgram(cached.data, safePayload);
-        return;
-      }
-      jumpCache.delete(offerId);
-    }
-
-    void this.resolveAndJumpPdd(offerId, safePayload);
+    this.copyOfferPayloadFallback(fallbackText, platformLabel);
   },
 
   async resolveAndJumpPdd(offerId: string, originalPayload: string) {

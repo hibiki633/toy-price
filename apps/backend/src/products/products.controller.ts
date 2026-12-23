@@ -29,7 +29,7 @@ export class ProductsController {
   }
 
   @Post('offers/:offerId/jump')
-  @ApiOperation({ summary: '按需生成报价跳转参数（拼多多小程序真实转链与降级兜底）' })
+  @ApiOperation({ summary: '按需生成报价跳转参数（拼多多小程序转链 / 淘宝淘口令生成与降级兜底）' })
   resolveOfferJump(@Param('offerId') offerId: string): Promise<OfferJumpDto> {
     return this.productsService.resolveOfferJump(offerId);
   }

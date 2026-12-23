@@ -64,10 +64,10 @@ export class AdaptersService {
     }
   }
 
-  /** 按平台与外部商品 ID 按需生成推广跳转参数（未配置、不支持或异常时返回 null） */
+  /** 按平台与目标标识（如拼多多 goods_sign / 淘宝联盟推广 URL）按需生成推广跳转参数（未配置、不支持或异常时返回 null） */
   async generateOfferJump(
     platform: PlatformCode,
-    externalItemId: string,
+    target: string,
   ): Promise<OfferPromotionJump | null> {
     const adapter = this.adapters.get(platform);
     if (!adapter || !adapter.isConfigured || typeof adapter.generatePromotionJump !== 'function') {
@@ -75,10 +75,10 @@ export class AdaptersService {
     }
 
     try {
-      return await adapter.generatePromotionJump(externalItemId);
+      return await adapter.generatePromotionJump(target);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`平台 ${platform} 生成商品 ${externalItemId} 推广跳转失败: ${message}`);
+      this.logger.warn(`平台 ${platform} 生成推广跳转失败: ${message}`);
       return null;
     }
   }
