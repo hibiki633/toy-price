@@ -93,5 +93,51 @@
     "coverUrl": "https://placehold.co/400x400?text=SOC+Mazinger+Z",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 12100
+  },
+  {
+    "name": "超合金魂 GX-111 大魔神（革进）",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "超合金魂",
+    "modelCode": "GX-111",
+    "aliases": ["超合金魂GX-111", "SOUL OF CHOGOKIN Great Mazinger", "大魔神革进"],
+    "coverUrl": "https://placehold.co/400x400?text=SOC+Great+Mazinger",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 24200
+  },
+  {
+    "name": "超合金魂 GX-110 真魔神Z 暗黑大将军",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "超合金魂",
+    "modelCode": "GX-110",
+    "aliases": ["超合金魂GX-110", "SOUL OF CHOGOKIN Ankoku Daishogun", "暗黑大将军"],
+    "coverUrl": "https://placehold.co/400x400?text=SOC+Ankoku+Daishogun",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 22000
+  },
+  {
+    "name": "SHF 蒙奇·D·路飞",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": ["S.H.Figuarts 蒙奇·D·路飞", "SHF路飞", "S.H.Figuarts Monkey D. Luffy"],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Luffy",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 4400
+  },
+  {
+    "name": "SHF 迪迦奥特曼（复合型）",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": ["S.H.Figuarts 迪迦奥特曼", "SHF真骨雕迪迦", "S.H.Figuarts Ultraman Tiga"],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Ultraman+Tiga",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 8250
   }
 ]
