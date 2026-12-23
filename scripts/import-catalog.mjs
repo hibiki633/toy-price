@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { convertToCnyCents, DEFAULT_JPY_TO_CNY_RATE } from '@toy-price/shared';
 
@@ -60,6 +61,40 @@ function normalizeOptionalText(value) {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * 判断商品封面图 URL 是否为空或占位图（须与后端 OfferClassifyService 的 isPlaceholderCoverUrl 保持同步）
+ */
+export function isPlaceholderCoverUrl(url) {
+  if (!url) {
+    return true;
+  }
+  const trimmed = String(url).trim();
+  if (!trimmed) {
+    return true;
+  }
+  const lower = trimmed.toLowerCase();
+  return (
+    lower.includes('placehold.co') ||
+    lower.includes('via.placeholder.com') ||
+    lower.includes('placeholder.com')
+  );
+}
+
+/**
+ * 决策更新已有商品时是否应写入新的 coverUrl（须与后端 ProductsImportService 的 resolveCoverUrlForUpdate 保持同步）
+ * 返回 undefined 表示省略 coverUrl 字段以保留库内现有主图
+ */
+export function resolveCoverUrlForUpdate(existingCoverUrl, incomingCoverUrl) {
+  const normalizedIncoming = normalizeOptionalText(incomingCoverUrl);
+  if (!normalizedIncoming) {
+    return undefined;
+  }
+  if (!isPlaceholderCoverUrl(existingCoverUrl) && isPlaceholderCoverUrl(normalizedIncoming)) {
+    return undefined;
+  }
+  return normalizedIncoming;
+}
+
 function parseReleaseDate(value) {
   const trimmed = normalizeOptionalText(value);
   if (!trimmed) return undefined;
@@ -96,6 +131,7 @@ async function main() {
   let updated = 0;
   let skipped = 0;
   const brandCache = new Map();
+  const upsertedBrands = new Set();
   const seenBarcodes = new Set();
   const seenBrandNames = new Set();
 
@@ -108,10 +144,8 @@ async function main() {
       const coverUrl = normalizeOptionalText(item?.coverUrl);
       const category = item?.category;
 
-      if (!name || !brandName || !brandNameZh || !coverUrl || !category) {
-        throw new Error(
-          `第 ${index + 1} 条商品缺少必填字段 (name/brandName/brandNameZh/coverUrl/category)`,
-        );
+      if (!name || !brandName || !brandNameZh || !category) {
+        throw new Error(`第 ${index + 1} 条商品缺少必填字段 (name/brandName/brandNameZh/category)`);
       }
 
       const barcode = normalizeOptionalText(item.barcode);
@@ -120,8 +154,6 @@ async function main() {
         skipped += 1;
         continue;
       }
-      if (barcode) seenBarcodes.add(barcode);
-      else seenBrandNames.add(dedupeKey);
 
       const releaseDate = parseReleaseDate(item.releaseDate);
       let officialPriceCents = item.officialPriceCents;
@@ -139,13 +171,7 @@ async function main() {
 
       let brand = brandCache.get(brandName);
       if (brand === undefined) {
-        brand = dryRun
-          ? await prisma.brand.findUnique({ where: { name: brandName } })
-          : await prisma.brand.upsert({
-              where: { name: brandName },
-              update: { nameZh: brandNameZh },
-              create: { name: brandName, nameZh: brandNameZh },
-            });
+        brand = await prisma.brand.findUnique({ where: { name: brandName } });
         brandCache.set(brandName, brand);
       }
 
@@ -153,12 +179,12 @@ async function main() {
       if (barcode) {
         existing = await prisma.toyProduct.findUnique({
           where: { barcode },
-          select: { id: true, barcode: true },
+          select: { id: true, barcode: true, coverUrl: true },
         });
         if (!existing && brand) {
           const byName = await prisma.toyProduct.findFirst({
             where: { brandId: brand.id, name },
-            select: { id: true, barcode: true },
+            select: { id: true, barcode: true, coverUrl: true },
           });
           if (byName && !byName.barcode) {
             existing = byName;
@@ -167,14 +193,34 @@ async function main() {
       } else if (brand) {
         existing = await prisma.toyProduct.findFirst({
           where: { brandId: brand.id, name },
-          select: { id: true, barcode: true },
+          select: { id: true, barcode: true, coverUrl: true },
         });
       }
+
+      if (!existing && !coverUrl) {
+        throw new Error(`第 ${index + 1} 条新商品缺少必填字段 coverUrl`);
+      }
+      if (existing && !normalizeOptionalText(existing.coverUrl) && !coverUrl) {
+        throw new Error(`第 ${index + 1} 条商品库内主图为空且导入项缺少 coverUrl`);
+      }
+
+      if (barcode) seenBarcodes.add(barcode);
+      else seenBrandNames.add(dedupeKey);
 
       if (dryRun) {
         if (existing) updated += 1;
         else created += 1;
         continue;
+      }
+
+      if (!upsertedBrands.has(brandName)) {
+        brand = await prisma.brand.upsert({
+          where: { name: brandName },
+          update: { nameZh: brandNameZh },
+          create: { name: brandName, nameZh: brandNameZh },
+        });
+        brandCache.set(brandName, brand);
+        upsertedBrands.add(brandName);
       }
 
       const series = normalizeOptionalText(item.series);
@@ -193,13 +239,14 @@ async function main() {
       };
 
       if (existing) {
+        const nextCoverUrl = resolveCoverUrlForUpdate(existing.coverUrl, coverUrl);
         await prisma.toyProduct.update({
           where: { id: existing.id },
           data: {
             name,
             category,
             brandId: brand.id,
-            coverUrl,
+            ...(nextCoverUrl !== undefined ? { coverUrl: nextCoverUrl } : {}),
             ...optionalFields,
           },
         });
@@ -226,7 +273,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('[db:import] 导入失败:', error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  main().catch((error) => {
+    console.error('[db:import] 导入失败:', error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}

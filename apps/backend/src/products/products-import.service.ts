@@ -2,7 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { convertToCnyCents } from '@toy-price/shared';
 import { FxService } from '../fx/fx.service';
-import { OfferClassifyService } from '../matching/offer-classify.service';
+import { isPlaceholderCoverUrl, OfferClassifyService } from '../matching/offer-classify.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import {
@@ -38,17 +38,41 @@ interface NormalizedProductImportItem {
   modelCode?: string;
   barcode?: string;
   aliases?: string[] | Record<string, unknown>;
-  coverUrl: string;
+  coverUrl?: string;
   releaseDate?: Date;
   officialCurrency?: ImportProductItemDto['officialCurrency'];
   officialOriginalAmount?: number;
   officialPriceCents?: number;
 }
 
-function normalizeOptionalText(value?: string): string | undefined {
+function normalizeOptionalText(value?: string | null): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * 决策更新已有商品时是否应写入新的 coverUrl：
+ * - 返回 string：写入新的 coverUrl
+ * - 返回 undefined：省略 coverUrl 更新字段，保留库内现有主图
+ *
+ * 规则：
+ * 1) 导入项 coverUrl 为空：保留库内现有主图（由调用方确保库内原值非空）
+ * 2) 库内已有非占位真实主图 且 导入项为占位图：保留库内现有真实主图
+ * 3) 其他情况（库内为空/占位图，或导入项为新真实主图）：写入导入项的 coverUrl
+ */
+export function resolveCoverUrlForUpdate(
+  existingCoverUrl: string | null | undefined,
+  incomingCoverUrl?: string,
+): string | undefined {
+  const normalizedIncoming = normalizeOptionalText(incomingCoverUrl);
+  if (!normalizedIncoming) {
+    return undefined;
+  }
+  if (!isPlaceholderCoverUrl(existingCoverUrl) && isPlaceholderCoverUrl(normalizedIncoming)) {
+    return undefined;
+  }
+  return normalizedIncoming;
 }
 
 function parseImportItem(
@@ -58,12 +82,11 @@ function parseImportItem(
   const name = item.name?.trim();
   const brandName = item.brandName?.trim();
   const brandNameZh = item.brandNameZh?.trim();
-  const coverUrl = item.coverUrl?.trim();
+  const coverUrl = normalizeOptionalText(item.coverUrl);
 
   if (!name) throw new Error('商品名称不能为空');
   if (!brandName) throw new Error('品牌英文名不能为空');
   if (!brandNameZh) throw new Error('品牌中文名不能为空');
-  if (!coverUrl) throw new Error('封面图 URL 不能为空');
 
   let releaseDate: Date | undefined;
   const releaseDateStr = normalizeOptionalText(item.releaseDate);
@@ -130,6 +153,7 @@ export class ProductsImportService {
     const errors: ImportProductError[] = [];
 
     const brandCache = new Map<string, { id: string; name: string; nameZh: string } | null>();
+    const upsertedBrands = new Set<string>();
     const seenBarcodes = new Set<string>();
     const seenBrandNames = new Set<string>();
 
@@ -149,42 +173,32 @@ export class ProductsImportService {
           skipped += 1;
           continue;
         }
-        if (parsed.barcode) {
-          seenBarcodes.add(parsed.barcode);
-        } else {
-          seenBrandNames.add(dedupeBrandNameKey);
-        }
 
-        // 解析品牌：dryRun 仅查询不写库，实跑自动 upsert
+        // 先只读解析品牌（避免校验失败项触发无谓写库），实跑且校验通过后再 upsert
         let brand = brandCache.get(parsed.brandName);
         if (brand === undefined) {
-          if (dryRun) {
-            brand = await this.prisma.brand.findUnique({
-              where: { name: parsed.brandName },
-              select: { id: true, name: true, nameZh: true },
-            });
-          } else {
-            brand = await this.prisma.brand.upsert({
-              where: { name: parsed.brandName },
-              update: { nameZh: parsed.brandNameZh },
-              create: { name: parsed.brandName, nameZh: parsed.brandNameZh },
-              select: { id: true, name: true, nameZh: true },
-            });
-          }
+          brand = await this.prisma.brand.findUnique({
+            where: { name: parsed.brandName },
+            select: { id: true, name: true, nameZh: true },
+          });
           brandCache.set(parsed.brandName, brand);
         }
 
         // 幂等查找已有商品：优先按 barcode；若按 barcode 未命中且已有同名无条码商品，则复用补齐 barcode；无 barcode 时按 brandId + name
-        let existingProduct: { id: string; barcode?: string | null } | null = null;
+        let existingProduct: {
+          id: string;
+          barcode?: string | null;
+          coverUrl?: string | null;
+        } | null = null;
         if (parsed.barcode) {
           existingProduct = await this.prisma.toyProduct.findUnique({
             where: { barcode: parsed.barcode },
-            select: { id: true, barcode: true },
+            select: { id: true, barcode: true, coverUrl: true },
           });
           if (!existingProduct && brand) {
             const byName = await this.prisma.toyProduct.findFirst({
               where: { brandId: brand.id, name: parsed.name },
-              select: { id: true, barcode: true },
+              select: { id: true, barcode: true, coverUrl: true },
             });
             if (byName && !byName.barcode) {
               existingProduct = byName;
@@ -193,8 +207,27 @@ export class ProductsImportService {
         } else if (brand) {
           existingProduct = await this.prisma.toyProduct.findFirst({
             where: { brandId: brand.id, name: parsed.name },
-            select: { id: true, barcode: true },
+            select: { id: true, barcode: true, coverUrl: true },
           });
+        }
+
+        // 校验 coverUrl 必填语义：新建商品或库内原封面图为空时，导入项必须提供非空 coverUrl
+        if (!existingProduct && !parsed.coverUrl) {
+          throw new Error('封面图 URL 不能为空');
+        }
+        if (
+          existingProduct &&
+          !normalizeOptionalText(existingProduct.coverUrl) &&
+          !parsed.coverUrl
+        ) {
+          throw new Error('封面图 URL 不能为空');
+        }
+
+        // 校验通过后再登记同批次去重集合，避免失败项污染后续同键项
+        if (parsed.barcode) {
+          seenBarcodes.add(parsed.barcode);
+        } else {
+          seenBrandNames.add(dedupeBrandNameKey);
         }
 
         if (dryRun) {
@@ -204,6 +237,17 @@ export class ProductsImportService {
             created += 1;
           }
           continue;
+        }
+
+        if (!upsertedBrands.has(parsed.brandName)) {
+          brand = await this.prisma.brand.upsert({
+            where: { name: parsed.brandName },
+            update: { nameZh: parsed.brandNameZh },
+            create: { name: parsed.brandName, nameZh: parsed.brandNameZh },
+            select: { id: true, name: true, nameZh: true },
+          });
+          brandCache.set(parsed.brandName, brand);
+          upsertedBrands.add(parsed.brandName);
         }
 
         if (!brand) {
@@ -239,24 +283,29 @@ export class ProductsImportService {
         };
 
         if (existingProduct) {
+          const nextCoverUrl = resolveCoverUrlForUpdate(existingProduct.coverUrl, parsed.coverUrl);
           await this.prisma.toyProduct.update({
             where: { id: existingProduct.id },
             data: {
               name: parsed.name,
               category: parsed.category,
               brandId: brand.id,
-              coverUrl: parsed.coverUrl,
+              ...(nextCoverUrl !== undefined ? { coverUrl: nextCoverUrl } : {}),
               ...optionalFields,
             },
           });
           updated += 1;
         } else {
+          const createCoverUrl = parsed.coverUrl;
+          if (!createCoverUrl) {
+            throw new Error('封面图 URL 不能为空');
+          }
           await this.prisma.toyProduct.create({
             data: {
               name: parsed.name,
               category: parsed.category,
               brandId: brand.id,
-              coverUrl: parsed.coverUrl,
+              coverUrl: createCoverUrl,
               ...optionalFields,
             },
           });

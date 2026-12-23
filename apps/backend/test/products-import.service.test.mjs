@@ -4,7 +4,15 @@ import { CurrencyCode, ToyCategory } from '@toy-price/api-types';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { ImportProductsDto } from '../dist/products/dto/import-products.dto.js';
-import { ProductsImportService } from '../dist/products/products-import.service.js';
+import { isPlaceholderCoverUrl } from '../dist/matching/offer-classify.service.js';
+import {
+  ProductsImportService,
+  resolveCoverUrlForUpdate,
+} from '../dist/products/products-import.service.js';
+import {
+  isPlaceholderCoverUrl as scriptIsPlaceholderCoverUrl,
+  resolveCoverUrlForUpdate as scriptResolveCoverUrlForUpdate,
+} from '../../../scripts/import-catalog.mjs';
 
 function createPrismaMock({ brands = [], products = [] } = {}) {
   let idSeq = 1;
@@ -338,5 +346,284 @@ describe('ProductsImportService', () => {
     assert.equal(prisma.productRows.length, 1);
     assert.equal(prisma.productRows[0].barcode, '4573102630308');
     assert.equal(prisma.productRows[0].officialPriceCents, 6500);
+  });
+
+  it('preserves existing real coverUrl when importing placeholder or empty coverUrl (barcode & brandId+name)', async () => {
+    const realCoverBarcode = 'https://img.pddpic.com/mms-goods-image/2026-10-01/mb-sf.jpeg';
+    const realCoverBrandName = 'https://img.pddpic.com/mms-goods-image/2026-10-01/robot-rx78.jpeg';
+    const realCoverEmptyIncoming = 'https://img.pddpic.com/mms-goods-image/2026-10-01/mb-exia.jpeg';
+    const realCoverBackfillBarcode = 'https://img.pddpic.com/mms-goods-image/2026-10-01/mr-sf.jpeg';
+
+    const prisma = createPrismaMock({
+      brands: [{ id: 'b-bandai', name: 'BANDAI SPIRITS', nameZh: '万代' }],
+      products: [
+        {
+          id: 'p-real-bc',
+          name: 'METAL BUILD 强袭自由高达',
+          brandId: 'b-bandai',
+          barcode: '4573102660001',
+          coverUrl: realCoverBarcode,
+        },
+        {
+          id: 'p-real-name',
+          name: 'ROBOT魂 RX-78-2 元祖高达',
+          brandId: 'b-bandai',
+          barcode: null,
+          coverUrl: realCoverBrandName,
+        },
+        {
+          id: 'p-real-empty-in',
+          name: 'METAL BUILD 能天使高达',
+          brandId: 'b-bandai',
+          barcode: null,
+          coverUrl: realCoverEmptyIncoming,
+        },
+        {
+          id: 'p-real-backfill-bc',
+          name: 'METAL ROBOT魂 强袭自由高达',
+          brandId: 'b-bandai',
+          barcode: null,
+          coverUrl: realCoverBackfillBarcode,
+        },
+      ],
+    });
+    const service = new ProductsImportService(prisma, createRedisMock(), createFxMock(0.05));
+
+    const result = await service.importProducts({
+      dryRun: false,
+      items: [
+        // 1. barcode 命中：已有真实主图 + 导入占位图 → 保留真实主图
+        {
+          name: 'METAL BUILD 强袭自由高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          barcode: '4573102660001',
+          coverUrl: 'https://placehold.co/400x400?text=MB+Strike+Freedom',
+        },
+        // 2. brandId + name 命中：已有真实主图 + 导入占位图 → 保留真实主图
+        {
+          name: 'ROBOT魂 RX-78-2 元祖高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: 'https://placehold.co/400x400?text=ROBOT+RX-78-2',
+        },
+        // 3. 已有真实主图 + 导入空主图 → 保留真实主图
+        {
+          name: 'METAL BUILD 能天使高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: '   ',
+        },
+        // 4. barcode 未命中回退 brandId + name 补齐条码：已有真实主图 + 导入占位图 → 保留真实主图
+        {
+          name: 'METAL ROBOT魂 强袭自由高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          barcode: '4573102660002',
+          coverUrl: 'https://via.placeholder.com/400x400',
+        },
+      ],
+    });
+
+    assert.equal(result.created, 0);
+    assert.equal(result.updated, 4);
+    assert.deepEqual(result.errors, []);
+
+    assert.equal(prisma.productRows.find((p) => p.id === 'p-real-bc').coverUrl, realCoverBarcode);
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-real-name').coverUrl,
+      realCoverBrandName,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-real-empty-in').coverUrl,
+      realCoverEmptyIncoming,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-real-backfill-bc').coverUrl,
+      realCoverBackfillBarcode,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-real-backfill-bc').barcode,
+      '4573102660002',
+    );
+    // 确认 update payload 省略了 coverUrl 字段，避免覆盖写
+    for (const call of prisma.calls.productUpdate) {
+      assert.equal('coverUrl' in call.data, false);
+    }
+  });
+
+  it('updates coverUrl when existing is placeholder/empty or incoming provides a new real coverUrl', async () => {
+    const newRealCover1 = 'https://img.pddpic.com/mms-goods-image/2026-10-02/real-1.jpeg';
+    const newRealCover2 = 'https://img.pddpic.com/mms-goods-image/2026-10-02/real-2.jpeg';
+    const newPlaceholder = 'https://placehold.co/400x400?text=Updated+Placeholder';
+
+    const prisma = createPrismaMock({
+      brands: [{ id: 'b-bandai', name: 'BANDAI SPIRITS', nameZh: '万代' }],
+      products: [
+        {
+          id: 'p-placeholder-to-real',
+          name: 'HG 1/144 风灵高达',
+          brandId: 'b-bandai',
+          barcode: '4573102630308',
+          coverUrl: 'https://placehold.co/400x400?text=Old+Aerial',
+        },
+        {
+          id: 'p-placeholder-to-placeholder',
+          name: 'RG 1/144 沙扎比',
+          brandId: 'b-bandai',
+          barcode: null,
+          coverUrl: 'https://placehold.co/400x400?text=Old+Sazabi',
+        },
+        {
+          id: 'p-real-to-new-real',
+          name: 'PGU 1/60 元祖高达',
+          brandId: 'b-bandai',
+          barcode: '4573102607652',
+          coverUrl: 'https://img.pddpic.com/mms-goods-image/2026-09-01/old-pgu.jpeg',
+        },
+        {
+          id: 'p-placeholder-empty-in',
+          name: 'MG 1/100 独角兽高达',
+          brandId: 'b-bandai',
+          barcode: null,
+          coverUrl: 'https://placehold.co/400x400?text=Keep+Placeholder',
+        },
+      ],
+    });
+    const service = new ProductsImportService(prisma, createRedisMock(), createFxMock(0.05));
+
+    const result = await service.importProducts({
+      dryRun: false,
+      items: [
+        // 1. 已有占位图 + 导入真实主图 → 更新为真实主图
+        {
+          name: 'HG 1/144 风灵高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          barcode: '4573102630308',
+          coverUrl: newRealCover1,
+        },
+        // 2. 已有占位图 + 导入占位图 → 正常更新
+        {
+          name: 'RG 1/144 沙扎比',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: newPlaceholder,
+        },
+        // 3. 已有真实主图 + 导入新真实主图 → 正常更新
+        {
+          name: 'PGU 1/60 元祖高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          barcode: '4573102607652',
+          coverUrl: newRealCover2,
+        },
+        // 4. 已有占位图 + 导入空主图 → 保留已有占位图（不写空串）
+        {
+          name: 'MG 1/100 独角兽高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: '',
+        },
+      ],
+    });
+
+    assert.equal(result.created, 0);
+    assert.equal(result.updated, 4);
+    assert.deepEqual(result.errors, []);
+
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-placeholder-to-real').coverUrl,
+      newRealCover1,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-placeholder-to-placeholder').coverUrl,
+      newPlaceholder,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-real-to-new-real').coverUrl,
+      newRealCover2,
+    );
+    assert.equal(
+      prisma.productRows.find((p) => p.id === 'p-placeholder-empty-in').coverUrl,
+      'https://placehold.co/400x400?text=Keep+Placeholder',
+    );
+  });
+
+  it('rejects empty coverUrl when creating a new product in both dryRun and apply without polluting dedupe set', async () => {
+    const prisma = createPrismaMock({
+      brands: [{ id: 'b-bandai', name: 'BANDAI SPIRITS', nameZh: '万代' }],
+      products: [],
+    });
+    const service = new ProductsImportService(prisma, createRedisMock(), createFxMock(0.05));
+
+    const items = [
+      {
+        name: '新品空封面',
+        category: ToyCategory.GUNDAM,
+        brandName: 'BANDAI SPIRITS',
+        brandNameZh: '万代',
+        barcode: '4573102999999',
+        coverUrl: '   ',
+      },
+      {
+        name: '新品空封面',
+        category: ToyCategory.GUNDAM,
+        brandName: 'BANDAI SPIRITS',
+        brandNameZh: '万代',
+        barcode: '4573102999999',
+        coverUrl: 'https://placehold.co/400x400?text=Valid',
+      },
+    ];
+
+    const dryResult = await service.importProducts({ dryRun: true, items });
+    assert.equal(dryResult.errors.length, 1);
+    assert.match(dryResult.errors[0].message, /封面图 URL 不能为空/);
+    assert.equal(dryResult.created, 1);
+    assert.equal(dryResult.skipped, 0);
+
+    const applyResult = await service.importProducts({ dryRun: false, items });
+    assert.equal(applyResult.errors.length, 1);
+    assert.equal(applyResult.created, 1);
+    assert.equal(applyResult.skipped, 0);
+    assert.equal(prisma.productRows.length, 1);
+    assert.equal(prisma.productRows[0].coverUrl, 'https://placehold.co/400x400?text=Valid');
+  });
+
+  it('keeps scripts/import-catalog.mjs coverUrl protection consistent with backend service', () => {
+    const real1 = 'https://img.pddpic.com/mms-goods-image/2026-10-01/a.jpeg';
+    const real2 = 'https://img.pddpic.com/mms-goods-image/2026-10-02/b.jpeg';
+    const ph1 = 'https://placehold.co/400x400?text=Old';
+    const ph2 = 'https://placehold.co/400x400?text=New';
+
+    const urls = [null, undefined, '', '   ', ph1, 'https://VIA.PLACEHOLDER.COM/400', real1];
+    for (const url of urls) {
+      assert.equal(scriptIsPlaceholderCoverUrl(url), isPlaceholderCoverUrl(url));
+    }
+
+    const cases = [
+      [real1, ph1, undefined],
+      [real1, '', undefined],
+      [real1, '   ', undefined],
+      [real1, real2, real2],
+      [ph1, real1, real1],
+      [ph1, ph2, ph2],
+      [ph1, '', undefined],
+      ['', real1, real1],
+      ['', ph1, ph1],
+    ];
+
+    for (const [existing, incoming, expected] of cases) {
+      assert.equal(resolveCoverUrlForUpdate(existing, incoming), expected);
+      assert.equal(scriptResolveCoverUrlForUpdate(existing, incoming), expected);
+    }
   });
 });
