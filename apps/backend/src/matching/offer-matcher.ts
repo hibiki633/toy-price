@@ -143,6 +143,73 @@ function matchBrandKey(
 
 const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
 
+/**
+ * 提取机体/角色 canonical 别名键：
+ * 1. 第一阶段按词典顺序执行主正则并对命中区间等长遮罩，保证长词优先不二次触发短词；
+ * 2. 第二阶段对未命中排除前提（如具体奥特曼、黑崎一护、孔巴特拉V）的条目执行兜底正则。
+ */
+export function extractAliasKeys(title: string): string[] {
+  let aliasWork = normalizeOfferTitle(title);
+  const aliasKeys: string[] = [];
+
+  for (const entry of GUNDAM_ALIAS_CANONICAL) {
+    let matchedEntry = false;
+    for (const pat of entry.patterns) {
+      pat.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pat.exec(aliasWork)) !== null) {
+        if (match[0].length === 0) {
+          pat.lastIndex += 1;
+          continue;
+        }
+        matchedEntry = true;
+        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
+        pat.lastIndex = match.index + match[0].length;
+      }
+    }
+    if (matchedEntry) {
+      aliasKeys.push(entry.key);
+    }
+  }
+
+  for (const entry of GUNDAM_ALIAS_CANONICAL) {
+    if (!entry.fallbackPatterns || entry.fallbackPatterns.length === 0) continue;
+    if (aliasKeys.includes(entry.key)) continue;
+    if (
+      entry.fallbackExcludeKeys &&
+      entry.fallbackExcludeKeys.some((excluded) => aliasKeys.includes(excluded))
+    ) {
+      continue;
+    }
+    if (
+      entry.fallbackExcludePrefix &&
+      aliasKeys.some((matched) => matched.startsWith(entry.fallbackExcludePrefix!))
+    ) {
+      continue;
+    }
+
+    let matchedFallback = false;
+    for (const pat of entry.fallbackPatterns) {
+      pat.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pat.exec(aliasWork)) !== null) {
+        if (match[0].length === 0) {
+          pat.lastIndex += 1;
+          continue;
+        }
+        matchedFallback = true;
+        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
+        pat.lastIndex = match.index + match[0].length;
+      }
+    }
+    if (matchedFallback) {
+      aliasKeys.push(entry.key);
+    }
+  }
+
+  return uniqueOrdered(aliasKeys);
+}
+
 /** 解析高达拼装模型/成品标题特征 */
 export function parseGundamSignals(title: string): GundamSignals {
   const normalized = normalizeOfferTitle(title);
@@ -257,25 +324,8 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
-  // 7. 提取机体别名 canonical 键（长词优先并全量遮罩，防止“海牛高达”中的“牛高达”二次触发）
-  const aliasKeys: string[] = [];
-  let aliasWork = normalized;
-  for (const entry of GUNDAM_ALIAS_CANONICAL) {
-    let matchedEntry = false;
-    for (const pat of entry.patterns) {
-      pat.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = pat.exec(aliasWork)) !== null) {
-        matchedEntry = true;
-        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
-        pat.lastIndex = match.index + match[0].length;
-      }
-    }
-    if (matchedEntry) {
-      aliasKeys.push(entry.key);
-    }
-  }
-  const uniqueAliases = uniqueOrdered(aliasKeys);
+  // 7. 提取机体/角色别名 canonical 键（两阶段：主匹配长词优先全量遮罩 + 条件兜底）
+  const uniqueAliases = extractAliasKeys(normalized);
 
   // 8. 标题自检
   const internalConflicts: string[] = [];
@@ -366,7 +416,10 @@ export function parseBlindBoxSignals(title: string): BlindBoxSignals {
 
   const internalConflicts: string[] = [];
   if (uniqueIps.length > 1) internalConflicts.push('multi_ip');
-  if (uniqueSpecs.length > 1 && !(uniqueSpecs.includes('MINI_BEAN') && uniqueSpecs.includes('PENDANT'))) {
+  if (
+    uniqueSpecs.length > 1 &&
+    !(uniqueSpecs.includes('MINI_BEAN') && uniqueSpecs.includes('PENDANT'))
+  ) {
     internalConflicts.push('multi_spec');
   }
   if (determinacies.length > 1) internalConflicts.push('multi_determinacy');
@@ -440,7 +493,9 @@ export function parseOfferSignals(title: string): OfferSignals {
   return {
     category: 'UNKNOWN',
     barcodes,
-    reason: BLINDBOX_NON_TOY_REGEX.test(normalizedTitle) ? 'non_toy_category' : 'insufficient_signals',
+    reason: BLINDBOX_NON_TOY_REGEX.test(normalizedTitle)
+      ? 'non_toy_category'
+      : 'insufficient_signals',
     nameTokens,
     normalizedTitle,
   };
@@ -484,7 +539,9 @@ function resolveBrandKeyFromProduct(
 /** 从标准库 ToyProduct 投影提取用于比对的结构化特征（兼容旧版 string[] 与新版 v2 aliases） */
 export function extractProductSignals(product: ProductMatchProjection): ProductSignals {
   const category: OfferCategory =
-    product.category === 'GUNDAM' || product.category === 'BLIND_BOX' ? product.category : 'UNKNOWN';
+    product.category === 'GUNDAM' || product.category === 'BLIND_BOX'
+      ? product.category
+      : 'UNKNOWN';
 
   const legacyAliases: string[] = [];
   let structured: StructuredAliasesV2 | null = null;
@@ -505,7 +562,12 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
     }
   }
 
-  const combinedText = [product.name, product.series ?? '', product.modelCode ?? '', ...legacyAliases]
+  const combinedText = [
+    product.name,
+    product.series ?? '',
+    product.modelCode ?? '',
+    ...legacyAliases,
+  ]
     .filter(Boolean)
     .join(' ');
   const nameTokens = tokenizeForSimilarity(combinedText);
@@ -549,7 +611,8 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
     const blindBox: BlindBoxSignals = {
       brandKey,
       ipKey: s?.ipKey ?? parsedSeries.ipKey ?? parsedName.ipKey,
-      seriesKey: s?.seriesKey !== undefined ? s.seriesKey : (parsedSeries.seriesKey ?? parsedName.seriesKey),
+      seriesKey:
+        s?.seriesKey !== undefined ? s.seriesKey : (parsedSeries.seriesKey ?? parsedName.seriesKey),
       specs: s?.spec ? [s.spec] : parsedName.specs,
       determinacy: s?.determinacy !== undefined ? s.determinacy : parsedName.determinacy,
       edition: s?.edition !== undefined ? s.edition : parsedName.edition,
@@ -627,7 +690,10 @@ export function evaluateCandidate(
   let barcodeMatched = false;
   if (offer.barcodes.length > 0 && product.barcode) {
     const normalizedProdBarcode = normalizeBarcode13(product.barcode);
-    if (offer.barcodes.includes(normalizedProdBarcode) || offer.barcodes.includes(product.barcode)) {
+    if (
+      offer.barcodes.includes(normalizedProdBarcode) ||
+      offer.barcodes.includes(product.barcode)
+    ) {
       barcodeMatched = true;
       strongEvidence.push('barcode');
       dimensions.push({ dimension: 'barcode', status: 'match', weight: 1, earned: 1 });
@@ -769,8 +835,10 @@ export function evaluateCandidate(
     const observedWeight = roundScore(totalWeight);
     const structuralObservedWeight = roundScore(structuralWeight);
     const score = observedWeight > 0 ? roundScore(earned / observedWeight) : 0;
+    // 加 1e-9 容差防止 0.30(alias) + 0.15(grade) 在 0.45 门禁处出现浮点误差
     const sufficientEvidence =
-      strongEvidence.length > 0 && structuralObservedWeight >= policy.minGundamStructuralWeight;
+      strongEvidence.length > 0 &&
+      structuralObservedWeight + 1e-9 >= policy.minGundamStructuralWeight;
 
     return {
       productId: product.productId,
@@ -1216,8 +1284,7 @@ export function classifyOffer(
   offer: Pick<NormalizedOffer, 'platform' | 'externalItemId' | 'title'>,
   products: readonly ProductSignals[],
   priceGuardOrResolver:
-    | PriceGuardStatus
-    | ((topProduct: ProductSignals) => PriceGuardStatus) = 'ok',
+    PriceGuardStatus | ((topProduct: ProductSignals) => PriceGuardStatus) = 'ok',
   policy: MatchPolicy = DEFAULT_MATCH_POLICY,
 ): ClassificationResult {
   const offerKey = `${offer.platform}:${offer.externalItemId}`;

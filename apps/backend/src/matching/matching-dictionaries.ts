@@ -41,16 +41,20 @@ export const GRADE_DEFAULT_SCALE: Readonly<Record<Grade, Scale | null>> = {
 export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   {
     grade: 'METAL_ROBOT_SPIRITS',
-    regex: /METAL\s*ROBOT\s*魂|金属\s*ROBOT\s*魂|(?<![A-Z0-9])MR魂/gi,
+    regex: /METAL\s*ROBOT\s*(?:魂|SPIRITS)|金属\s*ROBOT\s*魂|(?<![A-Z0-9])MR魂/gi,
   },
   { grade: 'METAL_BUILD', regex: /METAL\s*BUILD|(?<![A-Z0-9])MB(?![A-Z0-9])/gi },
-  { grade: 'ROBOT_SPIRITS', regex: /ROBOT\s*魂|(?<![A-Z0-9])R魂/gi },
+  { grade: 'ROBOT_SPIRITS', regex: /ROBOT\s*(?:魂|SPIRITS)|(?<![A-Z0-9])R魂/gi },
   {
     grade: 'GFFMC',
     regex: /(?<![A-Z0-9])GFFMC(?![A-Z0-9])|FIX\s*FIGURATION|METAL\s*COMPOSITE|FIX金属/gi,
   },
-  { grade: 'SOUL_OF_CHOGOKIN', regex: /超合金魂/g },
-  { grade: 'CHOGOKIN', regex: /超合金/g },
+  {
+    grade: 'SOUL_OF_CHOGOKIN',
+    regex: /超合金魂|(?<![A-Z0-9])SOUL\s*OF\s*CHOGOKIN(?![A-Z0-9])/gi,
+  },
+  // 排除 CHOGOKIN∞ 等特殊衍生标识，且保持在 SOUL_OF_CHOGOKIN 之后避免误吞
+  { grade: 'CHOGOKIN', regex: /超合金|(?<![A-Z0-9])CHOGOKIN(?![A-Z0-9∞])/gi },
   { grade: 'SHF', regex: /S\.?H\.?\s*FIGUARTS|(?<![A-Z0-9])SHF(?![A-Z0-9])/gi },
   { grade: 'MGEX', regex: /(?<![A-Z0-9])MGEX(?![A-Z0-9])/gi },
   { grade: 'MGSD', regex: /(?<![A-Z0-9])MGSD(?![A-Z0-9])/gi },
@@ -128,14 +132,25 @@ export const GUNDAM_FLAG_PATTERNS: ReadonlyArray<{
   { flag: 'PREORDER', regex: /预售|预定|预订/g },
 ];
 
-/** 机体名称 canonical 别名表（长词优先，避免“强袭自由”误命中“自由”，“海牛”误命中“牛”） */
-export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
-  key: string;
-  patterns: readonly RegExp[];
-}> = [
+/** canonical 别名词条定义（支持两阶段匹配：第一阶段主正则按顺序遮罩，第二阶段基于第一阶段命中集执行条件兜底） */
+export interface AliasCanonicalEntry {
+  readonly key: string;
+  readonly patterns: readonly RegExp[];
+  /** 仅在第一阶段未命中 excludeKeys / excludePrefix 且剩余未遮罩文本匹配时触发的通用兜底词 */
+  readonly fallbackPatterns?: readonly RegExp[];
+  readonly fallbackExcludeKeys?: readonly string[];
+  readonly fallbackExcludePrefix?: string;
+}
+
+/** 高达机体 canonical 别名表（长词优先，避免“强袭自由”误命中“自由”，“海牛”误命中“牛”） */
+export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'HI_NU',
-    patterns: [/HI[\s-]*[νΝNU]+/gi, /海牛/g, /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi],
+    patterns: [
+      /(?<![A-Z0-9])HI[\s-]*(?:[νΝ]|NU)(?![A-Z0-9])/gi,
+      /海牛/g,
+      /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'NU_GUNDAM',
@@ -247,6 +262,491 @@ export const GUNDAM_ALIAS_CANONICAL: ReadonlyArray<{
     key: 'RX78_2',
     patterns: [/元祖高达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
   },
+];
+
+/** 日系机器人（含超级系 / 真实系经典）canonical 别名表（长词优先、边界保护） */
+export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
+  {
+    key: 'GREAT_MAZINGER',
+    patterns: [/大魔神/g, /(?<![A-Z0-9])GREAT\s*MAZINGER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MAZINGER_ZERO',
+    patterns: [/魔神\s*ZERO(?![A-Z0-9])/gi, /(?<![A-Z0-9])MAZINGER\s*ZERO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MAZINKAISER',
+    patterns: [/魔神凯撒/g, /(?<![A-Z0-9])MAZINKAISER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MAZINGER_Z',
+    patterns: [
+      /魔神\s*Z(?![A-Z0-9])/gi,
+      /铁甲万能侠/g,
+      /(?<![A-Z0-9])MAZINGER\s*Z(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GX-105(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GX-01(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GX-70(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'SHIN_GETTER',
+    patterns: [
+      /真[·・.\s]{0,2}盖塔(?:\s*机器人|\s*[1一]号)?/g,
+      /(?<![A-Z0-9])SHIN\s*GETTER(?:\s*ROBO)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GETTER_ROBO',
+    patterns: [/盖塔机器人/g, /盖塔1号/g, /盖塔/g, /(?<![A-Z0-9])GETTER\s*ROBO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'COMBATTLER_V',
+    patterns: [
+      /超电磁侠\s*孔巴特拉\s*V(?![A-Z0-9])/gi,
+      /孔巴特拉\s*V(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])COMBATTLER\s*V(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'VOLTES_V',
+    patterns: [
+      /超电磁侠\s*波鲁吉斯\s*V(?![A-Z0-9])/gi,
+      /波鲁吉斯\s*V(?![A-Z0-9])/gi,
+      /雷霆五号/g,
+      /(?<![A-Z0-9])VOLTES\s*V(?![A-Z0-9])/gi,
+    ],
+    fallbackPatterns: [/超电磁侠/g],
+    fallbackExcludeKeys: ['COMBATTLER_V'],
+  },
+  {
+    key: 'EVANGELION_13',
+    patterns: [
+      /新世纪福音战士\s*(?:十三|13)号机/g,
+      /(?<![A-Z0-9])EVA\s*(?:十三|13)号机/gi,
+      /(?<!\d)13号机/g,
+      /十三号机/g,
+      /(?<![A-Z0-9])EVANGELION[\s-]*13(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*13(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EVANGELION_01',
+    patterns: [
+      /新世纪福音战士\s*初号机/g,
+      /(?<![A-Z0-9])EVA\s*初号机/gi,
+      /初号机/g,
+      /(?<![A-Z0-9])EVANGELION[\s-]*01(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*01(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EVANGELION_02',
+    patterns: [
+      /新世纪福音战士\s*(?:二|0?2)号机/g,
+      /(?<![A-Z0-9])EVA\s*(?:二|0?2)号机/gi,
+      /(?<!(?:高达|试作|独角兽|盖塔)\s*)二号机/g,
+      /(?<!(?:高达|试作|独角兽|盖塔)\s*)(?<![1-9])0?2号机/g,
+      /(?<![A-Z0-9])EVANGELION[\s-]*02(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*02(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EVANGELION_00',
+    patterns: [
+      /新世纪福音战士\s*零号机/g,
+      /(?<![A-Z0-9])EVA\s*零号机/gi,
+      /零号机/g,
+      /(?<![A-Z0-9])EVANGELION[\s-]*00(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*00(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GURREN_LAGANN',
+    patterns: [/红莲螺岩/g, /天元突破/g, /(?<![A-Z0-9])GURREN\s*LAGANN(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CODE_GEASS_LANCELOT',
+    patterns: [/兰斯洛特/g, /(?<![A-Z0-9])LANCELOT(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CODE_GEASS_GUREN',
+    patterns: [/红莲圣天八极式/g, /红莲二式/g, /(?<![A-Z0-9])GUREN(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MACROSS_VF1',
+    patterns: [/(?<![A-Z0-9])VF-?1[SJA](?![A-Z0-9])/gi, /女武神/g, /超时空要塞/g],
+  },
+  {
+    key: 'GAOGAIGAR',
+    patterns: [/勇者王/g, /我王凯牙/g, /(?<![A-Z0-9])GAOGAIGAR(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DANCUGA',
+    patterns: [/断空我/g, /(?<![A-Z0-9])DANCO?UGA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GUNBUSTER',
+    patterns: [/飞跃巅峰/g, /钢巴斯达/g, /(?<![A-Z0-9])GUNBUSTER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'PATLABOR_INGRAM',
+    patterns: [/英格拉姆/g, /机动警察/g, /(?<![A-Z0-9])INGRAM(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GOLDY_MARG',
+    patterns: [/高鲁帝马克/g, /(?<![A-Z0-9])GOLDY\s*MARG(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MECHAGODZILLA',
+    patterns: [/机械哥斯拉/g, /(?<![A-Z0-9])MECHA\s*GODZILLA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GODZILLA',
+    patterns: [/哥斯拉/g, /(?<![A-Z0-9])GODZILLA(?![A-Z0-9])/gi],
+  },
+];
+
+/** 假面骑士 / 超级战队 / 奥特曼角色 canonical 别名表（长词优先、严防短词误伤） */
+export const TOKUSATSU_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
+  // 假面骑士（Kamen Rider）
+  {
+    key: 'KR_KUUGA',
+    patterns: [/空我/g, /(?<![A-Z0-9])KUUGA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_AGITO',
+    patterns: [/亚极陀/g, /(?<![A-Z0-9])AGITO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_RYUKI',
+    patterns: [/龙骑(?!兵)/g, /(?<![A-Z0-9])RYUKI(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_FAIZ',
+    patterns: [
+      /法伊兹/g,
+      /(?<![A-Z0-9])FAIZ(?![A-Z0-9])/gi,
+      /(?:假面骑士|KAMEN\s*RIDER|真骨[雕彫]|S\.?H\.?\s*FIGUARTS|(?<![A-Z0-9])SHF|(?<![A-Z0-9])CSM)\s*555(?![0-9A-Z.\-/]|\s*(?:元|块|折|日元|円|MM|CM|ML|KG|G|RMB|CNY|JPY)(?![A-Z]))/gi,
+    ],
+  },
+  {
+    key: 'KR_BLADE',
+    patterns: [
+      /假面骑士\s*剑/g,
+      /(?<![A-Z0-9])KAMEN\s*RIDER\s*BLADE(?![A-Z0-9])/gi,
+      /(?<!(?:GN|BEAM|DUEL|SWORD|LASER|ENERGY|THERMAL|HEAT|PLASMA|HYPER|ASTRAL)\s+)(?<![A-Z0-9])BLADE(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'KR_KABUTO',
+    patterns: [/甲斗/g, /(?<![A-Z0-9])KABUTO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_DEN_O',
+    patterns: [/电王/g, /(?<![A-Z0-9])DEN-?O(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_DECADE',
+    patterns: [
+      /帝骑/g,
+      /(?<![A-Z0-9])KAMEN\s*RIDER\s*DECADE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])DECADE(?!\s*(?:ANNIVERSARY|EDITION))(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'KR_W',
+    patterns: [/假面骑士\s*W(?![A-Z0-9])/gi, /(?<![A-Z0-9])KAMEN\s*RIDER\s*W(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_OOO',
+    patterns: [/欧兹/g, /假面骑士\s*OOO(?![A-Z0-9])/gi, /(?<![A-Z0-9])OOO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_FOURZE',
+    patterns: [/卌骑/g, /(?<![A-Z0-9])FOURZE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_BUILD',
+    patterns: [
+      /创骑/g,
+      /假面骑士\s*BUILD(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])KAMEN\s*RIDER\s*BUILD(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'KR_ZI_O',
+    patterns: [/时王/g, /(?<![A-Z0-9])ZI-?O(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_ZERO_ONE',
+    patterns: [
+      /假面骑士\s*零一/g,
+      /零一/g,
+      /假面骑士\s*01(?![0-9])/g,
+      /(?<![A-Z0-9])ZERO-ONE(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'KR_GEATS',
+    patterns: [/极狐/g, /(?<![A-Z0-9])GEATS(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'KR_ICHIGO',
+    patterns: [
+      /假面骑士\s*新?\s*[1一]号/g,
+      /新\s*1号/g,
+      /(?<![A-Z0-9])KAMEN\s*RIDER\s*ICHIGO(?![A-Z0-9])/gi,
+    ],
+    fallbackPatterns: [/(?<!KUROSAKI[\s-]+)(?<![A-Z0-9])ICHIGO(?![\s-]+KUROSAKI)(?![A-Z0-9])/gi],
+    fallbackExcludeKeys: ['ANIME_ICHIGO_BLEACH'],
+  },
+  {
+    key: 'KR_BLACK',
+    patterns: [
+      /假面骑士\s*BLACK(?:\s*SUN)?(?![A-Z0-9])/gi,
+      /影月/g,
+      /(?<![A-Z0-9])BLACK\s*SUN(?![A-Z0-9])/gi,
+    ],
+  },
+
+  // 超级战队（Super Sentai）
+  {
+    key: 'SENTAI_DAIZYUJIN',
+    patterns: [/大兽神/g, /(?<![A-Z0-9])DAIZYUJIN(?![A-Z0-9])/gi, /恐龙战队/g],
+  },
+  {
+    key: 'SENTAI_KING_OHGER',
+    patterns: [/虫王战队/g, /君王者/g, /(?<![A-Z0-9])KING-?OHGER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SENTAI_DON_MOMOTARO',
+    patterns: [/暴太郎/g, /桃太郎/g, /(?<![A-Z0-9])DON\s*MOMOTARO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SENTAI_GOKAIGER',
+    patterns: [/豪快者/g, /海贼战队/g, /(?<![A-Z0-9])GOKAIGER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SENTAI_DEKARANGER',
+    patterns: [/特搜战队/g, /(?<![A-Z0-9])DEKARANGER(?![A-Z0-9])/gi],
+  },
+
+  // 奥特曼（Ultraman：具体奥特曼优先并吸收紧邻的“奥特曼”，通用 ULTRAMAN_CLASSIC 兜底放最后）
+  {
+    key: 'ULTRAMAN_TIGA',
+    patterns: [
+      /(?:奥特曼\s*)?迪迦(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?TIGA(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_DYNA',
+    patterns: [
+      /(?:奥特曼\s*)?戴拿(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?DYNA(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_GAIA',
+    patterns: [
+      /(?:奥特曼\s*)?盖亚(?!高达)(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?GAIA(?!\s*GUNDAM)(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_ZERO',
+    patterns: [
+      /(?:奥特曼\s*)?赛罗(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])ULTRAMAN\s*ZERO(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ZERO\s*奥特曼/gi,
+      /奥特曼\s*ZERO(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_BELIAL',
+    patterns: [
+      /(?:奥特曼\s*)?贝利亚(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?BELIAL(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_SEVEN',
+    patterns: [
+      /(?:奥特曼\s*)?赛文(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])ULTRA(?:MAN)?\s*SEVEN(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])SEVEN(?!\s*(?:SWORD|DEADLY|STARS|DAYS))(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_TARO',
+    patterns: [
+      /(?:奥特曼\s*)?泰罗(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?TARO(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_Z',
+    patterns: [/(?:奥特曼\s*)?泽塔(?:\s*奥特曼)?/g, /(?<![A-Z0-9])ULTRAMAN\s*Z(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ULTRAMAN_TRIGGER',
+    patterns: [
+      /(?:奥特曼\s*)?特利迦(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?TRIGGER(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_DECKER',
+    patterns: [
+      /(?:奥特曼\s*)?德凯(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?DECKER(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_BLAZAR',
+    patterns: [
+      /(?:奥特曼\s*)?布莱泽(?:\s*奥特曼)?/g,
+      /(?<![A-Z0-9])(?:ULTRAMAN\s*)?BLAZAR(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ULTRAMAN_ARC',
+    patterns: [/(?:奥特曼\s*)?亚刻(?:\s*奥特曼)?/g, /(?<![A-Z0-9])ULTRAMAN\s*ARC(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ULTRAMAN_CLASSIC',
+    patterns: [
+      /初代奥特曼/g,
+      /真[·・.\s]{0,2}奥特曼/g,
+      /(?<![A-Z0-9])SHIN\s*ULTRAMAN(?![A-Z0-9])/gi,
+    ],
+    fallbackPatterns: [/奥特曼/g, /(?<![A-Z0-9])ULTRAMAN(?![A-Z0-9])/gi],
+    fallbackExcludePrefix: 'ULTRAMAN_',
+  },
+];
+
+/** 经典动画角色（含高达主角 / 热门 SHF 角色）canonical 别名表 */
+export const ANIME_CHARACTER_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
+  {
+    key: 'CHAR_SULETTA',
+    patterns: [/斯莱塔/g, /墨丘利/g, /(?<![A-Z0-9])SULETTA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CHAR_MIORINE',
+    patterns: [/米奥琳涅/g, /(?<![A-Z0-9])MIORINE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CHAR_AMURO',
+    patterns: [/阿姆罗(?!专[用机]|座驾|配色)/g, /(?<![A-Z0-9])AMURO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CHAR_CHAR',
+    patterns: [
+      /(?<!逆袭的)夏亚(?!专[用机]|配色|扎古|魔蟹|勇士|大魔|红扎)/g,
+      /(?<![A-Z0-9])CHAR\s*AZNABLE(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ANIME_GOKU',
+    patterns: [
+      /(?:超级赛亚人\d*\s*)?孙悟空/g,
+      /(?:超级赛亚人\d*\s*)?卡卡罗特/g,
+      /(?<![A-Z0-9])(?:SON\s*)?GOKU(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ANIME_VEGETA',
+    patterns: [/贝吉塔/g, /(?<![A-Z0-9])VEGETA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_LUFFY',
+    patterns: [
+      /蒙奇[·・.\s]{0,2}D[·・.\s]{0,2}路飞/gi,
+      /路飞/g,
+      /(?<![A-Z0-9])(?:MONKEY\.?\s*D\.?\s*)?LUFFY(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ANIME_ZORO',
+    patterns: [/索隆/g, /(?<![A-Z0-9])(?:RORONOA\s*)?ZORO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_NARUTO',
+    patterns: [/漩涡鸣人/g, /鸣人/g, /(?<![A-Z0-9])(?:UZUMAKI\s*)?NARUTO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_SASUKE',
+    patterns: [/宇智波佐助/g, /佐助/g, /(?<![A-Z0-9])(?:UCHIHA\s*)?SASUKE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_ICHIGO_BLEACH',
+    patterns: [
+      /黑崎一护/g,
+      /一护/g,
+      /(?<![A-Z0-9])KUROSAKI\s*ICHIGO(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ICHIGO\s*KUROSAKI(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ANIME_TANJIRO',
+    patterns: [/灶门炭治郎/g, /炭治郎/g, /(?<![A-Z0-9])(?:KAMADO\s*)?TANJIRO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_NEZUKO',
+    patterns: [/灶门祢豆子/g, /祢豆子/g, /(?<![A-Z0-9])(?:KAMADO\s*)?NEZUKO(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_GOJO',
+    patterns: [/五条悟/g, /(?<![A-Z0-9])GOJO(?:\s*SATORU)?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_ITADORI',
+    patterns: [/虎杖悠仁/g, /虎杖/g, /(?<![A-Z0-9])ITADORI(?:\s*YUJI)?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_ANYA',
+    patterns: [/阿尼亚/g, /(?<![A-Z0-9])ANYA(?:\s*FORGER)?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_YOR',
+    patterns: [/约尔/g, /(?<![A-Z0-9])YOR(?:\s*FORGER)?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_SEINT_SEIYA',
+    patterns: [
+      /圣斗士星矢/g,
+      /天马座星矢/g,
+      /星矢/g,
+      /天马座/g,
+      /圣斗士/g,
+      /(?<![A-Z0-9])(?:SAINT\s*)?SEIYA(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ANIME_DENJI',
+    patterns: [/电次/g, /链锯人/g, /(?<![A-Z0-9])DENJI(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_FREIREN',
+    patterns: [/葬送的芙莉莲/g, /芙莉莲/g, /(?<![A-Z0-9])FRIEREN(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_REM',
+    patterns: [/雷姆/g, /(?<![A-Z0-9-])REM(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANIME_MIKU',
+    patterns: [/初音未来/g, /初音/g, /(?<![A-Z0-9])HATSUNE\s*MIKU(?![A-Z0-9])/gi],
+  },
+];
+
+/** 统一合并的机体/角色 canonical 别名表（高达机体 → 日系机器人 → 特摄 → 经典动画角色） */
+export const GUNDAM_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
+  ...GUNDAM_MS_ALIAS_CANONICAL,
+  ...JAPANESE_ROBOT_ALIAS_CANONICAL,
+  ...TOKUSATSU_ALIAS_CANONICAL,
+  ...ANIME_CHARACTER_ALIAS_CANONICAL,
 ];
 
 /** 高达作品线词典 */

@@ -6,6 +6,7 @@ import {
   classifyOffer,
   createMatchPolicy,
   evaluateCandidate,
+  extractAliasKeys,
   extractBarcodes,
   extractProductSignals,
   isValidEan13,
@@ -878,7 +879,8 @@ describe('offer-matcher pure functions', () => {
     assert.equal(spTempGiftMatch.productId, 'prod-sp-temp');
 
     // 2. 方括号短营销词与物流词剥离（【随机款】、【7天内发货】等）
-    const spTempShipTitle = '【随机款】POPMART泡泡玛特 SKULLPANDA 温度系列手办盲盒玩具【7天内发货】';
+    const spTempShipTitle =
+      '【随机款】POPMART泡泡玛特 SKULLPANDA 温度系列手办盲盒玩具【7天内发货】';
     const spTempShipSig = parseOfferSignals(spTempShipTitle);
     assert.equal(spTempShipSig.category, 'BLIND_BOX');
     assert.equal(spTempShipSig.blindBox.ipKey, 'SKULLPANDA');
@@ -1164,5 +1166,241 @@ describe('offer-matcher pure functions', () => {
     assert.equal(applyPriceGuard(40300, 130000, null, false, policy), 'price_outlier');
     assert.equal(applyPriceGuard(46000, 130000, null, false, policy), 'price_outlier');
     assert.equal(applyPriceGuard(118000, 130000, null, false, policy), 'ok');
+  });
+
+  it('recognizes Japanese robot, tokusatsu, and classic anime aliases with anti-false-positive & long-term-first guardrails (033)', () => {
+    // 1. 高频成品角色/机体标题的 grade 与 aliasKeys 识别
+    const recognitionCases = [
+      ['SHF 斯莱塔·墨丘利', ['SHF'], ['CHAR_SULETTA']],
+      ['万代 S.H.Figuarts 斯莱塔 水星的魔女', ['SHF'], ['CHAR_SULETTA']],
+      ['超合金魂 魔神Z', ['SOUL_OF_CHOGOKIN'], ['MAZINGER_Z']],
+      ['BANDAI SOUL OF CHOGOKIN GX-105 Mazinger Z', ['SOUL_OF_CHOGOKIN'], ['MAZINGER_Z']],
+      ['ROBOT魂 EVA初号机', ['ROBOT_SPIRITS'], ['EVANGELION_01']],
+      ['BANDAI ROBOT SPIRITS EVA-01', ['ROBOT_SPIRITS'], ['EVANGELION_01']],
+      ['SHF 假面骑士空我', ['SHF'], ['KR_KUUGA']],
+      ['SHF 迪迦奥特曼', ['SHF'], ['ULTRAMAN_TIGA']],
+      ['SHF 孙悟空', ['SHF'], ['ANIME_GOKU']],
+      ['SHF 超级赛亚人 孙悟空 龙珠', ['SHF'], ['ANIME_GOKU']],
+      ['SHF 假面骑士555 真骨雕', ['SHF'], ['KR_FAIZ']],
+      ['SHF 真骨雕 555 法伊兹', ['SHF'], ['KR_FAIZ']],
+      ['SHF 假面骑士W 疾风王牌', ['SHF'], ['KR_W']],
+      ['SHF 假面骑士OOO 欧兹', ['SHF'], ['KR_OOO']],
+      ['SHF 假面骑士BUILD 创骑', ['SHF'], ['KR_BUILD']],
+      ['SHF 假面骑士1号 新1号', ['SHF'], ['KR_ICHIGO']],
+      ['SHF 赛罗奥特曼', ['SHF'], ['ULTRAMAN_ZERO']],
+      ['SHF Ultraman Zero', ['SHF'], ['ULTRAMAN_ZERO']],
+      ['超合金魂 大兽神 恐龙战队', ['SOUL_OF_CHOGOKIN'], ['SENTAI_DAIZYUJIN']],
+      ['DX超合金 VF-1S 女武神 超时空要塞', ['CHOGOKIN'], ['MACROSS_VF1']],
+      ['超合金魂 勇者王 我王凯牙', ['SOUL_OF_CHOGOKIN'], ['GAOGAIGAR']],
+      ['SHF 五条悟 咒术回战', ['SHF'], ['ANIME_GOJO']],
+      ['SHF 初音未来', ['SHF'], ['ANIME_MIKU']],
+      ['SHF 蒙奇·D·路飞 鬼岛讨伐', ['SHF'], ['ANIME_LUFFY']],
+      ['SHF 葬送的芙莉莲', ['SHF'], ['ANIME_FREIREN']],
+      ['SHF 黑崎一护 ICHIGO', ['SHF'], ['ANIME_ICHIGO_BLEACH']],
+    ];
+    for (const [title, expectedGrades, expectedAliases] of recognitionCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.deepEqual(sig.gundam.grades, expectedGrades, `grade mismatch for ${title}`);
+      assert.deepEqual(sig.gundam.aliasKeys, expectedAliases, `alias mismatch for ${title}`);
+      assert.deepEqual(sig.gundam.internalConflicts, [], `unexpected conflict for ${title}`);
+    }
+
+    // 2. 长词优先与兜底边界保护
+    const longTermFirstCases = [
+      ['超合金魂 真盖塔', ['SHIN_GETTER']],
+      ['超合金魂 真盖塔机器人 1号', ['SHIN_GETTER']],
+      ['BANDAI SOUL OF CHOGOKIN SHIN GETTER ROBO', ['SHIN_GETTER']],
+      ['超合金魂 盖塔机器人', ['GETTER_ROBO']],
+      ['超合金魂 大魔神', ['GREAT_MAZINGER']],
+      ['超合金魂 魔神凯撒', ['MAZINKAISER']],
+      ['超合金魂 魔神ZERO', ['MAZINGER_ZERO']],
+      ['SHF 机械哥斯拉', ['MECHAGODZILLA']],
+      ['SHF 哥斯拉', ['GODZILLA']],
+      ['SHF 迪迦奥特曼', ['ULTRAMAN_TIGA']],
+      ['SHF 真骨雕 迪迦 复合型 奥特曼', ['ULTRAMAN_TIGA']],
+      ['SHF 初代奥特曼', ['ULTRAMAN_CLASSIC']],
+      ['SHF 真奥特曼', ['ULTRAMAN_CLASSIC']],
+      ['SHF 奥特曼', ['ULTRAMAN_CLASSIC']],
+      ['超合金魂 超电磁侠 孔巴特拉V', ['COMBATTLER_V']],
+      ['超合金魂 超电磁侠', ['VOLTES_V']],
+      ['超合金魂 红莲螺岩 天元突破', ['GURREN_LAGANN']],
+      ['ROBOT魂 红莲圣天八极式', ['CODE_GEASS_GUREN']],
+    ];
+    for (const [title, expectedAliases] of longTermFirstCases) {
+      assert.deepEqual(
+        extractAliasKeys(title),
+        expectedAliases,
+        `long-term-first alias mismatch for ${title}`,
+      );
+    }
+
+    // 3. 防误伤回归：不得被短词、数字价格、英文子串或作品名误吞
+    const mbSfSig = parseOfferSignals('万代 METAL BUILD 强袭自由高达');
+    assert.equal(mbSfSig.category, 'GUNDAM');
+    assert.deepEqual(mbSfSig.gundam.grades, ['METAL_BUILD']);
+    assert.deepEqual(mbSfSig.gundam.aliasKeys, ['STRIKE_FREEDOM']);
+
+    const mbDragoonSig = parseOfferSignals('万代 METAL BUILD 强袭自由 超级龙骑兵');
+    assert.equal(mbDragoonSig.category, 'GUNDAM');
+    assert.deepEqual(mbDragoonSig.gundam.aliasKeys, ['STRIKE_FREEDOM']);
+
+    for (const zeroTitle of [
+      '万代 MG 1/100 飞翼零式 EW',
+      'BANDAI MG Wing Gundam Zero Custom',
+      '超合金魂 魔神ZERO',
+      'SHF 假面骑士零一 ZERO-ONE',
+    ]) {
+      const keys = extractAliasKeys(zeroTitle);
+      assert.equal(
+        keys.includes('ULTRAMAN_ZERO'),
+        false,
+        `should not mis-match ULTRAMAN_ZERO for ${zeroTitle}`,
+      );
+    }
+
+    for (const price555Title of [
+      '万代 MG 1/100 自由高达 ¥555',
+      '万代 MG 1/100 自由高达 555元 现货',
+      '万代 MG 1/100 RX-555 自由高达',
+      'SHF 迪迦奥特曼 ¥555 现货',
+    ]) {
+      const keys = extractAliasKeys(price555Title);
+      assert.equal(
+        keys.includes('KR_FAIZ'),
+        false,
+        `should not mis-match KR_FAIZ for ${price555Title}`,
+      );
+    }
+
+    assert.deepEqual(extractAliasKeys('万代 MG 1/100 沙扎比 Ver.Ka 逆袭的夏亚'), ['SAZABI']);
+    assert.deepEqual(extractAliasKeys('万代 HG 1/144 夏亚专用扎古II'), []);
+    assert.deepEqual(extractAliasKeys('万代 HG 1/144 盖亚高达'), []);
+    assert.deepEqual(extractAliasKeys('万代 METAL BUILD 00 GUNDAM SEVEN SWORD'), []);
+    assert.equal(
+      extractAliasKeys('万代 MG 1/100 独角兽高达2号机 报丧女妖').includes('EVANGELION_02'),
+      false,
+    );
+    assert.deepEqual(extractAliasKeys('万代 HG 1/144 高达试作2号机 GP02A'), []);
+    assert.deepEqual(extractAliasKeys('ROBOT魂 2号机'), ['EVANGELION_02']);
+    assert.deepEqual(extractAliasKeys('ZERO 2代空气净化器'), []);
+    assert.deepEqual(extractAliasKeys('SHF 迪迦 初代奥特曼 套装'), [
+      'ULTRAMAN_TIGA',
+      'ULTRAMAN_CLASSIC',
+    ]);
+
+    const socEnSig = parseOfferSignals('BANDAI SOUL OF CHOGOKIN Mazinger Z');
+    assert.equal(socEnSig.category, 'GUNDAM');
+    assert.deepEqual(socEnSig.gundam.grades, ['SOUL_OF_CHOGOKIN']);
+    const chogokinEnSig = parseOfferSignals('BANDAI CHOGOKIN RX-93ff');
+    assert.equal(chogokinEnSig.category, 'GUNDAM');
+    assert.deepEqual(chogokinEnSig.gundam.grades, ['CHOGOKIN']);
+    assert.deepEqual(extractAliasKeys('万代 RG 能天使高达 GN Blade'), ['EXIA']);
+    assert.deepEqual(extractAliasKeys('BANDAI MG 10th Decade Anniversary 独角兽'), ['UNICORN']);
+    assert.deepEqual(extractAliasKeys('万代 SHF W 未知款'), []);
+
+    // 4. 端到端成品归类验证：无 modelCode 且无 barcode 时，明确 grade + alias 满足 structuralObservedWeight >= 0.45 稳定 MATCHED
+    const finishedPool = [
+      extractProductSignals({
+        id: 'prod-shf-suletta',
+        name: 'SHF 斯莱塔·墨丘利',
+        aliases: ['S.H.Figuarts 斯莱塔', 'SHF水星的魔女', 'S.H.Figuarts Suletta'],
+        category: 'GUNDAM',
+        series: 'SHF',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 38000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-soc-mazinger-z',
+        name: '超合金魂 魔神Z',
+        aliases: ['超合金魂GX-105', 'SOUL OF CHOGOKIN Mazinger Z'],
+        category: 'GUNDAM',
+        series: '超合金魂',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 58000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-robot-eva01',
+        name: 'ROBOT魂 EVA初号机',
+        aliases: ['R魂初号机', 'ROBOT SPIRITS EVA-01'],
+        category: 'GUNDAM',
+        series: 'ROBOT魂',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 36000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-shf-kuuga',
+        name: 'SHF 假面骑士空我',
+        aliases: ['S.H.Figuarts Kuuga'],
+        category: 'GUNDAM',
+        series: 'SHF',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 45000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-shf-tiga',
+        name: 'SHF 迪迦奥特曼',
+        aliases: ['S.H.Figuarts Ultraman Tiga'],
+        category: 'GUNDAM',
+        series: 'SHF',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 42000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-shf-goku',
+        name: 'SHF 孙悟空',
+        aliases: ['S.H.Figuarts Son Goku'],
+        category: 'GUNDAM',
+        series: 'SHF',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 26000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    const finishedE2eCases = [
+      ['万代 SHF 斯莱塔·墨丘利 正版现货', 'prod-shf-suletta'],
+      ['万代 超合金魂 魔神Z 现货', 'prod-soc-mazinger-z'],
+      ['BANDAI SOUL OF CHOGOKIN GX-105 Mazinger Z', 'prod-soc-mazinger-z'],
+      ['万代 ROBOT魂 EVA初号机 成品模型', 'prod-robot-eva01'],
+      ['万代 SHF 真骨雕 假面骑士空我 现货', 'prod-shf-kuuga'],
+      ['万代 S.H.Figuarts 迪迦奥特曼 复合型', 'prod-shf-tiga'],
+      ['万代 SHF 超级赛亚人 孙悟空 现货', 'prod-shf-goku'],
+    ];
+    for (const [title, expectedProductId] of finishedE2eCases) {
+      const res = classifyOffer(makeOffer({ title }), finishedPool, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for ${title}, got ${res.reason}`);
+      assert.equal(res.productId, expectedProductId, `wrong productId for ${title}`);
+    }
+
+    // 校验 SHF 仅凭 grade(0.15) + alias(0.30) 精确达到 0.45 结构权重门槛
+    const sulettaEval = evaluateCandidate(
+      parseOfferSignals('万代 SHF 斯莱塔·墨丘利 正版现货'),
+      finishedPool[0],
+      policy,
+    );
+    assert.equal(sulettaEval.structuralObservedWeight, 0.45);
+    assert.equal(sulettaEval.sufficientEvidence, true);
+
+    // 缺少线别仅靠角色别名仍受 minGundamStructuralWeight 门禁保护，不盲目 MATCHED
+    const noGradeSuletta = classifyOffer(
+      makeOffer({ title: '万代 斯莱塔·墨丘利 现货' }),
+      finishedPool,
+      'ok',
+      policy,
+    );
+    assert.equal(noGradeSuletta.confidence, 'AMBIGUOUS');
+    assert.equal(noGradeSuletta.reason, 'insufficient_evidence_weight');
   });
 });
