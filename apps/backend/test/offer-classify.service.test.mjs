@@ -442,4 +442,177 @@ describe('OfferClassifyService', () => {
     assert.equal(report.byPlatform?.PINDUODUO?.errorCode, 'RATE_LIMIT');
     assert.equal(report.byPlatform?.PINDUODUO?.retryCount, 2);
   });
+
+  it('updates canonical Taobao row in place across rotated dynamic prefixes and keeps total row count = 1', async () => {
+    const rows = [];
+    let nextId = 1;
+    let simulateUniqueConflictOnce = false;
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'prod-freedom-2',
+              name: 'MG 1/100 自由高达 Ver.2.0',
+              aliases: ['自由2.0', 'MG自由', 'ZGMF-X10A'],
+              category: 'GUNDAM',
+              series: 'MG 1/100',
+              modelCode: 'ZGMF-X10A',
+              barcode: '4573102615886',
+              officialPriceCents: 23800,
+              coverUrl: 'https://cdn.example.com/freedom.jpg',
+              brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return rows.map((row) => ({ ...row }));
+        },
+        async upsert({ where, create, update }) {
+          const { platform, externalItemId } = where.platform_externalItemId;
+          const idx = rows.findIndex(
+            (r) => r.platform === platform && r.externalItemId === externalItemId,
+          );
+          if (idx >= 0) {
+            rows[idx] = { ...rows[idx], ...update, updatedAt: new Date() };
+            return { ...rows[idx] };
+          }
+          const created = {
+            id: `listing-${nextId++}`,
+            ...create,
+            updatedAt: create.lastSyncedAt ?? new Date(),
+          };
+          rows.push(created);
+          return { ...created };
+        },
+        async update({ where, data }) {
+          if (simulateUniqueConflictOnce && 'externalItemId' in data) {
+            simulateUniqueConflictOnce = false;
+            const err = new Error('Unique constraint failed');
+            err.code = 'P2002';
+            throw err;
+          }
+          const idx = rows.findIndex((r) => r.id === where.id);
+          assert.ok(idx >= 0, `expected row ${where.id} to exist`);
+          if (data.externalItemId) {
+            const clash = rows.find(
+              (r, i) =>
+                i !== idx &&
+                r.platform === rows[idx].platform &&
+                r.externalItemId === data.externalItemId,
+            );
+            if (clash) {
+              const err = new Error('Unique constraint failed');
+              err.code = 'P2002';
+              throw err;
+            }
+          }
+          rows[idx] = { ...rows[idx], ...data, updatedAt: data.lastSyncedAt ?? new Date() };
+          return { ...rows[idx] };
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+        async findUnique() {
+          return null;
+        },
+        async upsert(args) {
+          return args.create;
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    const t1 = new Date('2026-12-24T05:39:00.000Z');
+    const t2 = new Date('2026-12-24T08:22:00.000Z');
+    const t3 = new Date('2026-12-24T09:10:00.000Z');
+    const t4 = new Date('2026-12-24T10:00:00.000Z');
+
+    // 第 1 次落库：创建 canonical 行（prefix A + stable suffix）
+    const r1 = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'AobN6QPFzt4XvDy7ZnIJVZuvtn-GKppyOWefb64D4obZIno',
+          originalPriceAmount: 22900,
+          jumpPayload: 'https://s.click.taobao.com/t?e=promoA',
+        }),
+      ],
+      { now: t1 },
+    );
+    assert.equal(r1.matched[0].action, 'created');
+    assert.equal(rows.length, 1);
+    const canonicalId = rows[0].id;
+
+    // 第 2 次落库：同一稳定后缀但动态前缀轮换为 prefix B，价格与推广链均刷新 -> 原地 update，总行数仍为 1
+    const r2 = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno',
+          originalPriceAmount: 21800,
+          jumpPayload: 'https://s.click.taobao.com/t?e=promoB',
+        }),
+      ],
+      { now: t2 },
+    );
+    assert.equal(r2.matched[0].action, 'updated');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, canonicalId);
+    assert.equal(rows[0].externalItemId, 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno');
+    assert.equal(rows[0].cnyPriceCents, 21800);
+    assert.equal(rows[0].jumpPayload, 'https://s.click.taobao.com/t?e=promoB');
+    assert.equal(rows[0].lastSyncedAt.toISOString(), t2.toISOString());
+
+    // 第 3 次落库：同商品 + 同店铺 + 同归一化标题回退匹配（不同后缀），且新链接只是普通详情页 -> 保留既有推广链不降级，总行数仍为 1
+    const r3 = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'XzPq9LmNcVbRtYuIoPaSdFgHjK-DifferentSuffix99999',
+          title: '【万代拼装模型】MG 1/100 自由高达2.0 正版现货！',
+          originalPriceAmount: 21500,
+          jumpPayload: 'https://item.taobao.com/item.htm?id=999',
+        }),
+      ],
+      { now: t3 },
+    );
+    assert.equal(r3.matched[0].action, 'updated');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, canonicalId);
+    assert.equal(rows[0].cnyPriceCents, 21500);
+    assert.equal(rows[0].jumpPayload, 'https://s.click.taobao.com/t?e=promoB');
+
+    // 第 4 次落库：模拟并发更新 externalItemId 触发 P2002 -> 安全保留原 externalItemId 并更新价格与时间
+    simulateUniqueConflictOnce = true;
+    const prevExternalId = rows[0].externalItemId;
+    const r4 = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'QqWwEeRrTtYyUuIiOoPpAaSsDd-DifferentSuffix99999',
+          originalPriceAmount: 21200,
+          jumpPayload: 'https://s.click.taobao.com/t?e=promoD',
+        }),
+      ],
+      { now: t4 },
+    );
+    assert.equal(r4.matched[0].action, 'updated');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].externalItemId, prevExternalId);
+    assert.equal(rows[0].cnyPriceCents, 21200);
+    assert.equal(rows[0].jumpPayload, 'https://s.click.taobao.com/t?e=promoD');
+  });
 });

@@ -1123,4 +1123,44 @@ describe('ProductsService.resolveOfferJump', () => {
     assert.equal(adapterCalls.length, 1);
     assert.equal(redis.setCalls.length, 0);
   });
+
+  it('reuses offer:jump:taobao:<stableSuffix> Redis cache across rotated Taobao dynamic prefixes', async () => {
+    const listingRow = {
+      id: 'offer-tb-dynamic',
+      platform: PlatformCode.TAOBAO,
+      externalItemId: 'AobN6QPFzt4XvDy7ZnIJVZuvtn-GKppyOWefb64D4obZIno',
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://s.click.taobao.com/t?e=dyn1',
+    };
+    const prisma = createListingPrismaMock(new Map([['offer-tb-dynamic', listingRow]]));
+    const redis = createMemoryRedis();
+    let adapterCalls = 0;
+    const adaptersService = {
+      async generateOfferJump(_platform, target) {
+        adapterCalls += 1;
+        return {
+          copyCode: '08￥ CZ0009 StableTpwd￥ https://m.tb.cn/h.stable',
+          fallbackUrl: target,
+        };
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+
+    // 第 1 次：实时生成淘口令并按稳定后缀写入 Redis
+    const first = await service.resolveOfferJump('offer-tb-dynamic');
+    assert.equal(first.source, 'live');
+    assert.equal(first.copyCode, '08￥ CZ0009 StableTpwd￥ https://m.tb.cn/h.stable');
+    assert.equal(redis.setCalls.length, 1);
+    assert.equal(redis.setCalls[0].key, 'offer:jump:taobao:GKppyOWefb64D4obZIno');
+    assert.equal(adapterCalls, 1);
+
+    // 模拟 discover 更新了动态前缀，再次解析应直接命中同一稳定后缀 Redis 缓存
+    listingRow.externalItemId = 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno';
+    listingRow.jumpPayload = 'https://s.click.taobao.com/t?e=dyn2';
+    const second = await service.resolveOfferJump('offer-tb-dynamic');
+    assert.equal(second.source, 'cache');
+    assert.equal(second.copyCode, '08￥ CZ0009 StableTpwd￥ https://m.tb.cn/h.stable');
+    assert.equal(adapterCalls, 1);
+  });
 });

@@ -14,6 +14,14 @@ import type {
 
 const DEFAULT_TAOBAO_API_URL = 'https://eco.taobao.com/router/rest';
 const DEFAULT_TIMEOUT_MS = 8000;
+/**
+ * 淘宝联盟 .upgrade（27939）加密 item_id 格式：`<动态前缀>-<稳定后缀>`
+ * - 实测动态前缀为 25~26 位字母数字（每次检索轮换），放宽至 20~40 位兼容上下浮动
+ * - 实测稳定后缀为 19~20 位字母数字（跨检索稳定不变），放宽至 16~40 位
+ * - 严格排除纯数字 num_iid、短测试 ID（如 tb-1001）、UUID（多连字符）等非匹配格式
+ */
+const TAOBAO_UPGRADE_DYNAMIC_ID_REGEX =
+  /^[A-Za-z0-9][A-Za-z0-9_]{19,39}-([A-Za-z0-9][A-Za-z0-9_]{15,39})$/;
 const TAOBAO_PROMOTION_HOSTS = new Set([
   's.click.taobao.com',
   's.click.tmall.com',
@@ -279,6 +287,37 @@ export function extractTaobaoPromotionUrl(raw?: string | null): string | undefin
 /** 判断 URL 是否为可用于生成淘口令的合法淘宝联盟官方推广链接 */
 export function isTaobaoPromotionUrl(raw?: string | null): boolean {
   return extractTaobaoPromotionUrl(raw) !== undefined;
+}
+
+/**
+ * 判断淘宝 externalItemId 是否属于 .upgrade（27939）动态前缀格式 `<动态前缀>-<稳定后缀>`
+ */
+export function isTaobaoDynamicItemId(externalItemId: string): boolean {
+  if (typeof externalItemId !== 'string') {
+    return false;
+  }
+  return TAOBAO_UPGRADE_DYNAMIC_ID_REGEX.test(externalItemId.trim());
+}
+
+/**
+ * 提取淘宝商品的稳定去重 ID：
+ * - 若匹配 .upgrade 加密格式 `<动态前缀>-<稳定后缀>`，提取稳定后缀（跨检索不变）
+ * - 纯数字 num_iid、短测试 ID（如 tb-1001）或其他非匹配格式原样返回（去除首尾空白）
+ * 注意：仅用于去重键与缓存键；调用 item.info.get 等上游接口时仍需使用完整的 externalItemId。
+ */
+export function extractTaobaoStableItemId(externalItemId: string): string {
+  if (typeof externalItemId !== 'string') {
+    return '';
+  }
+  const trimmed = externalItemId.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const match = TAOBAO_UPGRADE_DYNAMIC_ID_REGEX.exec(trimmed);
+  if (match) {
+    return match[1];
+  }
+  return trimmed;
 }
 
 /**

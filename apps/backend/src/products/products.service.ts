@@ -15,7 +15,11 @@ import {
 import { calculatePremiumRate, DEFAULT_PAGE_SIZE } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import type { OfferPromotionJump } from '../adapters/platform-adapter.interface';
-import { extractTaobaoPromotionUrl, normalizeTaobaoJumpUrl } from '../adapters/taobao.adapter';
+import {
+  extractTaobaoPromotionUrl,
+  extractTaobaoStableItemId,
+  normalizeTaobaoJumpUrl,
+} from '../adapters/taobao.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { SearchProductsDto } from './dto/search-products.dto';
@@ -510,7 +514,8 @@ export class ProductsService {
       };
     }
 
-    const cacheKey = `${TAOBAO_OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
+    const stableItemId = extractTaobaoStableItemId(externalItemId) || externalItemId;
+    const cacheKey = `${TAOBAO_OFFER_JUMP_CACHE_PREFIX}${stableItemId}`;
     const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
     const cachedCopyCode =
       typeof cached?.copyCode === 'string' && cached.copyCode.trim() !== ''

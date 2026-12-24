@@ -1,10 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { CurrencyCode, PlatformCode } from '@toy-price/api-types';
+import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import { normalizeHttpImageUrl } from '../adapters/image-url.util';
-import { filterAndDedupeOffers, type OfferFilterOptions } from '../adapters/offer-filter';
+import {
+  filterAndDedupeOffers,
+  normalizeOfferTitle,
+  type OfferFilterOptions,
+} from '../adapters/offer-filter';
 import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+import {
+  extractTaobaoPromotionUrl,
+  extractTaobaoStableItemId,
+  isTaobaoDynamicItemId,
+} from '../adapters/taobao.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
@@ -70,6 +79,202 @@ function computeMedian(values: readonly number[]): number | null {
     return sorted[mid];
   }
   return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+interface ExistingListingRecord {
+  id: string;
+  productId: string;
+  platform: string;
+  externalItemId: string;
+  shopName?: string | null;
+  title?: string | null;
+  jumpType?: string | null;
+  jumpPayload?: string | null;
+  lastSyncedAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+}
+
+/**
+ * 构造淘宝同商品回退去重指纹（仅在 shopName 与 title 均非空时生效，避免无店名报价误合并）
+ */
+export function buildTaobaoFallbackDedupeKey(
+  productId: string,
+  shopName?: string | null,
+  title?: string | null,
+): string | null {
+  if (!productId || typeof shopName !== 'string' || typeof title !== 'string') {
+    return null;
+  }
+  const shopKey = normalizeOfferTitle(shopName).toLowerCase();
+  const titleKey = normalizeOfferTitle(title)
+    .toLowerCase()
+    .replace(/[\s【】[\]()（）\-—_·.,，。!！?？/\\|]+/g, '');
+  if (!shopKey || !titleKey) {
+    return null;
+  }
+  return JSON.stringify([PlatformCode.TAOBAO, productId, shopKey, titleKey]);
+}
+
+function toTimestampMs(value?: Date | string | null): number {
+  if (!value) {
+    return 0;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function isBetterCanonicalListing(
+  candidate: ExistingListingRecord,
+  current: ExistingListingRecord,
+): boolean {
+  const candidateSynced = toTimestampMs(candidate.lastSyncedAt);
+  const currentSynced = toTimestampMs(current.lastSyncedAt);
+  if (candidateSynced !== currentSynced) {
+    return candidateSynced > currentSynced;
+  }
+  const candidateHasPromo = extractTaobaoPromotionUrl(candidate.jumpPayload) !== undefined ? 1 : 0;
+  const currentHasPromo = extractTaobaoPromotionUrl(current.jumpPayload) !== undefined ? 1 : 0;
+  if (candidateHasPromo !== currentHasPromo) {
+    return candidateHasPromo > currentHasPromo;
+  }
+  return toTimestampMs(candidate.updatedAt) > toTimestampMs(current.updatedAt);
+}
+
+function shouldKeepExistingTaobaoJumpOnUpdate(
+  existing: Pick<ExistingListingRecord, 'jumpType' | 'jumpPayload'>,
+  incoming: Pick<NormalizedOffer, 'jumpType' | 'jumpPayload'>,
+): boolean {
+  const existingHasPromo = extractTaobaoPromotionUrl(existing.jumpPayload) !== undefined;
+  const existingHasValidCopyCode =
+    existing.jumpType === JumpType.COPY_CODE &&
+    typeof existing.jumpPayload === 'string' &&
+    existing.jumpPayload.trim() !== '' &&
+    !/^\d+$/.test(existing.jumpPayload.trim());
+
+  if (!existingHasPromo && !existingHasValidCopyCode) {
+    return false;
+  }
+
+  const incomingHasPromo = extractTaobaoPromotionUrl(incoming.jumpPayload) !== undefined;
+  if (incomingHasPromo) {
+    return false;
+  }
+  const incomingHasValidCopyCode =
+    incoming.jumpType === JumpType.COPY_CODE &&
+    typeof incoming.jumpPayload === 'string' &&
+    incoming.jumpPayload.trim() !== '' &&
+    !/^\d+$/.test(incoming.jumpPayload.trim());
+  if (incomingHasValidCopyCode) {
+    return false;
+  }
+  return true;
+}
+
+function isPrismaUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
+}
+
+/**
+ * 内存索引：支持精确 (platform, externalItemId)、淘宝稳定后缀、淘宝同商品店铺+标题回退去重
+ */
+class ExistingListingIndex {
+  private readonly byExactKey = new Map<string, ExistingListingRecord>();
+  private readonly byTaobaoProductStable = new Map<string, ExistingListingRecord>();
+  private readonly byTaobaoGlobalStable = new Map<string, ExistingListingRecord>();
+  private readonly byTaobaoFallback = new Map<string, ExistingListingRecord>();
+
+  add(row: ExistingListingRecord): void {
+    const exactKey = `${row.platform}:${row.externalItemId}`;
+    this.byExactKey.set(exactKey, row);
+
+    if (row.platform === PlatformCode.TAOBAO) {
+      const stableId = extractTaobaoStableItemId(row.externalItemId);
+      if (stableId) {
+        const prodKey = `${row.productId}:${stableId}`;
+        const prevProd = this.byTaobaoProductStable.get(prodKey);
+        if (!prevProd || prevProd.id === row.id || isBetterCanonicalListing(row, prevProd)) {
+          this.byTaobaoProductStable.set(prodKey, row);
+        }
+        if (isTaobaoDynamicItemId(row.externalItemId)) {
+          const prevGlobal = this.byTaobaoGlobalStable.get(stableId);
+          if (
+            !prevGlobal ||
+            prevGlobal.id === row.id ||
+            isBetterCanonicalListing(row, prevGlobal)
+          ) {
+            this.byTaobaoGlobalStable.set(stableId, row);
+          }
+        }
+      }
+
+      const fallbackKey = buildTaobaoFallbackDedupeKey(row.productId, row.shopName, row.title);
+      if (fallbackKey) {
+        const prevFallback = this.byTaobaoFallback.get(fallbackKey);
+        if (
+          !prevFallback ||
+          prevFallback.id === row.id ||
+          isBetterCanonicalListing(row, prevFallback)
+        ) {
+          this.byTaobaoFallback.set(fallbackKey, row);
+        }
+      }
+    }
+  }
+
+  findMatch(offer: NormalizedOffer, matchedProductId: string): ExistingListingRecord | undefined {
+    const exactKey = `${offer.platform}:${offer.externalItemId}`;
+    const exact = this.byExactKey.get(exactKey);
+    if (exact) {
+      return exact;
+    }
+
+    if (offer.platform !== PlatformCode.TAOBAO) {
+      return undefined;
+    }
+
+    const stableId = extractTaobaoStableItemId(offer.externalItemId);
+    if (stableId) {
+      const sameProduct = this.byTaobaoProductStable.get(`${matchedProductId}:${stableId}`);
+      if (sameProduct) {
+        return sameProduct;
+      }
+      if (isTaobaoDynamicItemId(offer.externalItemId)) {
+        const crossProduct = this.byTaobaoGlobalStable.get(stableId);
+        if (crossProduct) {
+          return crossProduct;
+        }
+      }
+    }
+
+    const fallbackKey = buildTaobaoFallbackDedupeKey(matchedProductId, offer.shopName, offer.title);
+    if (fallbackKey) {
+      return this.byTaobaoFallback.get(fallbackKey);
+    }
+
+    return undefined;
+  }
+
+  hasOtherRowWithExternalId(platform: string, externalItemId: string, ownId: string): boolean {
+    const existing = this.byExactKey.get(`${platform}:${externalItemId}`);
+    return Boolean(existing && existing.id !== ownId);
+  }
+
+  replaceRow(previous: ExistingListingRecord, updated: ExistingListingRecord): void {
+    const oldExactKey = `${previous.platform}:${previous.externalItemId}`;
+    if (this.byExactKey.get(oldExactKey)?.id === previous.id) {
+      this.byExactKey.delete(oldExactKey);
+    }
+    this.add(updated);
+  }
 }
 
 /**
@@ -224,8 +429,8 @@ export class OfferClassifyService {
       Array.from(candidateProductIds),
     );
     const existingListings = options.dryRun
-      ? new Map<string, { id: string; productId: string }>()
-      : await this.loadExistingListings(filtered.kept);
+      ? new ExistingListingIndex()
+      : await this.loadExistingListings(filtered.kept, Array.from(candidateProductIds));
 
     const matched: ClassifiedOfferEntry[] = [];
     const ambiguous: ClassifiedOfferEntry[] = [];
@@ -288,8 +493,17 @@ export class OfferClassifyService {
         continue;
       }
 
-      const existing = existingListings.get(item.offerKey);
-      const isManualLocked = Boolean(options.manualLockedKeys?.has(item.offerKey));
+      const existing = existingListings.findMatch(item.offer, classification.productId);
+      const taobaoStableId =
+        item.offer.platform === PlatformCode.TAOBAO
+          ? extractTaobaoStableItemId(item.offer.externalItemId)
+          : '';
+      const isManualLocked = Boolean(
+        options.manualLockedKeys?.has(item.offerKey) ||
+        (existing &&
+          options.manualLockedKeys?.has(`${existing.platform}:${existing.externalItemId}`)) ||
+        (taobaoStableId && options.manualLockedKeys?.has(`TAOBAO:${taobaoStableId}`)),
+      );
 
       let effectiveProductId = classification.productId;
       let action: ClassifiedOfferEntry['action'] = existing ? 'updated' : 'created';
@@ -312,14 +526,22 @@ export class OfferClassifyService {
         action = 'manual_binding_preserved';
       }
 
-      await this.prisma.platformListing.upsert({
-        where: {
-          platform_externalItemId: {
-            platform: item.offer.platform,
-            externalItemId: item.offer.externalItemId,
-          },
-        },
-        update: {
+      const preserveJump =
+        Boolean(existing) &&
+        item.offer.platform === PlatformCode.TAOBAO &&
+        shouldKeepExistingTaobaoJumpOnUpdate(existing!, item.offer);
+
+      if (
+        existing &&
+        existing.externalItemId !== item.offer.externalItemId &&
+        typeof this.prisma.platformListing.update === 'function'
+      ) {
+        const canUpdateExternalItemId = !existingListings.hasOtherRowWithExternalId(
+          item.offer.platform,
+          item.offer.externalItemId,
+          existing.id,
+        );
+        const baseUpdateData = {
           ...(action === 'rebound' ? { productId: effectiveProductId } : {}),
           title: item.offer.title,
           ...(item.offer.shopName ? { shopName: item.offer.shopName } : {}),
@@ -328,26 +550,115 @@ export class OfferClassifyService {
           originalPriceAmount: item.offer.originalPriceAmount,
           cnyPriceCents: item.cnyPriceCents,
           inStock: item.offer.inStock,
-          jumpType: item.offer.jumpType,
-          jumpPayload: item.offer.jumpPayload,
+          ...(!preserveJump
+            ? {
+                jumpType: item.offer.jumpType,
+                jumpPayload: item.offer.jumpPayload,
+              }
+            : {}),
           lastSyncedAt: now,
-        },
-        create: {
+        };
+
+        let persistedExternalItemId = existing.externalItemId;
+        if (canUpdateExternalItemId) {
+          try {
+            await this.prisma.platformListing.update({
+              where: { id: existing.id },
+              data: {
+                ...baseUpdateData,
+                externalItemId: item.offer.externalItemId,
+              },
+            });
+            persistedExternalItemId = item.offer.externalItemId;
+          } catch (error) {
+            if (!isPrismaUniqueConstraintError(error)) {
+              throw error;
+            }
+            this.logger.warn(
+              `淘宝报价更新 externalItemId 触发唯一约束冲突，保留原 externalItemId 原地更新 id=${existing.id}`,
+            );
+            await this.prisma.platformListing.update({
+              where: { id: existing.id },
+              data: baseUpdateData,
+            });
+          }
+        } else {
+          await this.prisma.platformListing.update({
+            where: { id: existing.id },
+            data: baseUpdateData,
+          });
+        }
+
+        existingListings.replaceRow(existing, {
+          ...existing,
+          productId: effectiveProductId,
+          externalItemId: persistedExternalItemId,
+          title: item.offer.title,
+          shopName: item.offer.shopName ?? existing.shopName,
+          jumpType: preserveJump ? existing.jumpType : item.offer.jumpType,
+          jumpPayload: preserveJump ? existing.jumpPayload : item.offer.jumpPayload,
+          lastSyncedAt: now,
+          updatedAt: now,
+        });
+      } else {
+        const persistedRow = await this.prisma.platformListing.upsert({
+          where: {
+            platform_externalItemId: {
+              platform: item.offer.platform,
+              externalItemId: item.offer.externalItemId,
+            },
+          },
+          update: {
+            ...(action === 'rebound' ? { productId: effectiveProductId } : {}),
+            title: item.offer.title,
+            ...(item.offer.shopName ? { shopName: item.offer.shopName } : {}),
+            condition: item.offer.condition,
+            currency: item.offer.currency,
+            originalPriceAmount: item.offer.originalPriceAmount,
+            cnyPriceCents: item.cnyPriceCents,
+            inStock: item.offer.inStock,
+            ...(!preserveJump
+              ? {
+                  jumpType: item.offer.jumpType,
+                  jumpPayload: item.offer.jumpPayload,
+                }
+              : {}),
+            lastSyncedAt: now,
+          },
+          create: {
+            productId: effectiveProductId,
+            platform: item.offer.platform,
+            externalItemId: item.offer.externalItemId,
+            title: item.offer.title,
+            ...(item.offer.shopName ? { shopName: item.offer.shopName } : {}),
+            condition: item.offer.condition,
+            currency: item.offer.currency,
+            originalPriceAmount: item.offer.originalPriceAmount,
+            cnyPriceCents: item.cnyPriceCents,
+            inStock: item.offer.inStock,
+            jumpType: item.offer.jumpType,
+            jumpPayload: item.offer.jumpPayload,
+            lastSyncedAt: now,
+          },
+        });
+
+        const persistedId =
+          typeof (persistedRow as { id?: unknown } | null)?.id === 'string'
+            ? (persistedRow as { id: string }).id
+            : (existing?.id ?? `persisted:${item.offerKey}`);
+        existingListings.add({
+          id: persistedId,
           productId: effectiveProductId,
           platform: item.offer.platform,
           externalItemId: item.offer.externalItemId,
           title: item.offer.title,
-          ...(item.offer.shopName ? { shopName: item.offer.shopName } : {}),
-          condition: item.offer.condition,
-          currency: item.offer.currency,
-          originalPriceAmount: item.offer.originalPriceAmount,
-          cnyPriceCents: item.cnyPriceCents,
-          inStock: item.offer.inStock,
-          jumpType: item.offer.jumpType,
-          jumpPayload: item.offer.jumpPayload,
+          shopName: item.offer.shopName ?? existing?.shopName,
+          jumpType: preserveJump ? existing?.jumpType : item.offer.jumpType,
+          jumpPayload: preserveJump ? existing?.jumpPayload : item.offer.jumpPayload,
           lastSyncedAt: now,
-        },
-      });
+          updatedAt: now,
+        });
+      }
       persistedCount += 1;
 
       if (action !== 'rebind_pending' && !coverCandidateByProduct.has(effectiveProductId)) {
@@ -509,31 +820,63 @@ export class OfferClassifyService {
 
   private async loadExistingListings(
     offers: NormalizedOffer[],
-  ): Promise<Map<string, { id: string; productId: string }>> {
-    const map = new Map<string, { id: string; productId: string }>();
-    if (offers.length === 0) return map;
+    candidateProductIds: string[],
+  ): Promise<ExistingListingIndex> {
+    const index = new ExistingListingIndex();
+    if (offers.length === 0) return index;
+
+    const orConditions: Array<Record<string, unknown>> = offers.map((offer) => ({
+      platform: offer.platform,
+      externalItemId: offer.externalItemId,
+    }));
+
+    const hasTaobao = offers.some((offer) => offer.platform === PlatformCode.TAOBAO);
+    if (hasTaobao) {
+      if (candidateProductIds.length > 0) {
+        orConditions.push({
+          platform: PlatformCode.TAOBAO,
+          productId: { in: candidateProductIds },
+        });
+      }
+
+      const taobaoDynamicSuffixes = new Set<string>();
+      for (const offer of offers) {
+        if (offer.platform === PlatformCode.TAOBAO && isTaobaoDynamicItemId(offer.externalItemId)) {
+          const stableId = extractTaobaoStableItemId(offer.externalItemId);
+          if (stableId) {
+            taobaoDynamicSuffixes.add(stableId);
+          }
+        }
+      }
+      for (const suffix of taobaoDynamicSuffixes) {
+        orConditions.push({
+          platform: PlatformCode.TAOBAO,
+          externalItemId: { endsWith: `-${suffix}` },
+        });
+      }
+    }
 
     const rows = await this.prisma.platformListing.findMany({
       where: {
-        OR: offers.map((offer) => ({
-          platform: offer.platform,
-          externalItemId: offer.externalItemId,
-        })),
+        OR: orConditions,
       },
       select: {
         id: true,
         productId: true,
         platform: true,
         externalItemId: true,
+        shopName: true,
+        title: true,
+        jumpType: true,
+        jumpPayload: true,
+        lastSyncedAt: true,
+        updatedAt: true,
       },
     });
 
     for (const row of rows) {
-      map.set(`${row.platform}:${row.externalItemId}`, {
-        id: row.id,
-        productId: row.productId,
-      });
+      index.add(row as ExistingListingRecord);
     }
-    return map;
+    return index;
   }
 }

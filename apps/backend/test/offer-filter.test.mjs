@@ -238,4 +238,28 @@ describe('offer-filter', () => {
       ['duplicate_higher_price', 'non_full_payment:deposit', 'price_too_low'],
     );
   });
+
+  it('deduplicates rotated Taobao .upgrade dynamic prefixes sharing the same stable suffix', () => {
+    const offers = [
+      makeOffer({
+        externalItemId: 'AobN6QPFzt4XvDy7ZnIJVZuvtn-GKppyOWefb64D4obZIno',
+        shopName: undefined,
+        title: '万代 RG 1/144 自由高达 正版现货',
+        originalPriceAmount: 18900,
+      }),
+      makeOffer({
+        externalItemId: 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno',
+        shopName: undefined,
+        title: '万代 RG 1/144 自由高达 现货包邮',
+        originalPriceAmount: 17200,
+      }),
+    ];
+
+    const result = filterAndDedupeOffers(offers);
+    assert.equal(result.kept.length, 1);
+    assert.equal(result.kept[0].externalItemId, 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno');
+    assert.equal(result.kept[0].originalPriceAmount, 17200);
+    assert.equal(result.rejected.length, 1);
+    assert.equal(result.rejected[0].reason, 'duplicate_higher_price');
+  });
 });

@@ -1,6 +1,7 @@
-import type { CurrencyCode } from '@toy-price/api-types';
+import { PlatformCode, type CurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import type { NormalizedOffer } from './platform-adapter.interface';
+import { extractTaobaoStableItemId, isTaobaoDynamicItemId } from './taobao.adapter';
 
 export const MAX_PRICE_CENTS = 2_147_483_647;
 export const DEFAULT_MIN_VALID_PRICE_CENTS = 500; // 5 元以下默认视为引流/差价/运费链接
@@ -225,12 +226,16 @@ export function normalizeOfferTitle(title: string): string {
 /**
  * 生成用于同店去重的标题指纹：
  * - 使用 JSON.stringify 避免分隔符碰撞
- * - 当 shopName 缺失时附带 externalItemId，避免跨店误合并
+ * - 当 shopName 缺失时附带稳定商品标识（淘宝动态前缀 ID 提取稳定后缀），避免跨店误合并同时可合并同商品前缀漂移
  */
 export function buildOfferDedupeKey(offer: NormalizedOffer): string {
   const shop = normalizeOfferTitle(offer.shopName ?? '').toLowerCase();
   if (!shop) {
-    return JSON.stringify([offer.platform, '__no_shop__', offer.externalItemId]);
+    const stableExternalId =
+      offer.platform === PlatformCode.TAOBAO
+        ? extractTaobaoStableItemId(offer.externalItemId)
+        : offer.externalItemId;
+    return JSON.stringify([offer.platform, '__no_shop__', stableExternalId]);
   }
   const titleKey = normalizeOfferTitle(offer.title)
     .toLowerCase()
@@ -414,7 +419,7 @@ export function checkOfferPrice(
 }
 
 /**
- * 过滤非本体与异常报价，并对同平台同店铺重复铺货保留最低有效价
+ * 过滤非本体与异常报价，并对同平台同店铺重复铺货与淘宝同稳定后缀重复报价保留最低有效价
  */
 export function filterAndDedupeOffers(
   offers: NormalizedOffer[],
@@ -422,6 +427,7 @@ export function filterAndDedupeOffers(
 ): OfferFilterResult {
   const rejected: RejectedOffer[] = [];
   const bestByKey = new Map<string, { offer: NormalizedOffer; cnyPriceCents: number }>();
+  const keyByTaobaoStableId = new Map<string, string>();
 
   for (const offer of offers) {
     const titleReason = checkOfferTitle(offer.title);
@@ -444,13 +450,28 @@ export function filterAndDedupeOffers(
       continue;
     }
 
-    const key = buildOfferDedupeKey(offer);
+    const taobaoStableId =
+      offer.platform === PlatformCode.TAOBAO && isTaobaoDynamicItemId(offer.externalItemId)
+        ? extractTaobaoStableItemId(offer.externalItemId)
+        : null;
+    const rawKey = buildOfferDedupeKey(offer);
+    const key =
+      taobaoStableId && keyByTaobaoStableId.has(taobaoStableId)
+        ? keyByTaobaoStableId.get(taobaoStableId)!
+        : rawKey;
+
     const existing = bestByKey.get(key);
     if (!existing) {
       bestByKey.set(key, { offer, cnyPriceCents });
+      if (taobaoStableId) {
+        keyByTaobaoStableId.set(taobaoStableId, key);
+      }
     } else if (cnyPriceCents < existing.cnyPriceCents) {
       rejected.push({ offer: existing.offer, reason: 'duplicate_higher_price' });
       bestByKey.set(key, { offer, cnyPriceCents });
+      if (taobaoStableId) {
+        keyByTaobaoStableId.set(taobaoStableId, key);
+      }
     } else {
       rejected.push({ offer, reason: 'duplicate_higher_price' });
     }

@@ -6,7 +6,9 @@ import { MockAdapter } from '../dist/adapters/mock.adapter.js';
 import {
   TaobaoAdapter,
   extractTaobaoPromotionUrl,
+  extractTaobaoStableItemId,
   formatTaobaoTimestamp,
+  isTaobaoDynamicItemId,
   isTaobaoPromotionUrl,
   mapTaobaoItemToOffer,
   normalizeTaobaoJumpUrl,
@@ -2191,5 +2193,72 @@ describe('platform adapters', () => {
       PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE,
     );
     assert.equal(secondBatch.byPlatform.PINDUODUO?.rawCount, 0);
+  });
+
+  it('extractTaobaoStableItemId handles rotated .upgrade prefixes, numeric num_iids, and edge cases without breaking fetchByExternalId', async (t) => {
+    const idA = 'AobN6QPFzt4XvDy7ZnIJVZuvtn-GKppyOWefb64D4obZIno';
+    const idB = 'MWr8bdkcKtXeQXRgQgTYD7FQtA-GKppyOWefb64D4obZIno';
+    const id25Prefix19Suffix = 'vbYvnWxcZt67AOWWq5IM58s0t-0vZZKwjAcB4Zxprq4sn';
+
+    assert.equal(isTaobaoDynamicItemId(idA), true);
+    assert.equal(isTaobaoDynamicItemId(idB), true);
+    assert.equal(isTaobaoDynamicItemId(id25Prefix19Suffix), true);
+    assert.equal(extractTaobaoStableItemId(idA), 'GKppyOWefb64D4obZIno');
+    assert.equal(extractTaobaoStableItemId(idB), 'GKppyOWefb64D4obZIno');
+    assert.equal(extractTaobaoStableItemId(`  ${idA}  `), 'GKppyOWefb64D4obZIno');
+    assert.equal(extractTaobaoStableItemId(id25Prefix19Suffix), '0vZZKwjAcB4Zxprq4sn');
+
+    // 纯数字 num_iid、短测试 ID、下划线 seed ID、UUID 及空值应保持原样（不误截断）
+    for (const untouched of [
+      '654321000',
+      'tb-1001',
+      'tb_mg_freedom_001',
+      '550e8400-e29b-41d4-a716-446655440000',
+      'shortprefix-shortsuffix',
+    ]) {
+      assert.equal(isTaobaoDynamicItemId(untouched), false);
+      assert.equal(extractTaobaoStableItemId(untouched), untouched);
+    }
+    assert.equal(extractTaobaoStableItemId(''), '');
+    assert.equal(extractTaobaoStableItemId('   '), '');
+
+    // fetchByExternalId 必须透传完整 <prefix>-<suffix> 给 item.info.get，绝不截断为裸后缀
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      return createJsonResponse({
+        tbk_item_info_get_response: {
+          results: {
+            n_tbk_item: [
+              {
+                item_id: idB,
+                title: '万代 RG 1/144 自由高达 现货',
+                sale_price: '168.00',
+                item_url: 'https://s.click.taobao.com/t?e=promo1',
+              },
+            ],
+          },
+        },
+      });
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const fetched = await taobao.fetchByExternalId(idB);
+    assert.ok(fetched);
+    assert.equal(fetched.externalItemId, idB);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].num_iids, idB);
   });
 });
