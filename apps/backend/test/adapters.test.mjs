@@ -13,11 +13,15 @@ import {
   signTaobaoParams,
 } from '../dist/adapters/taobao.adapter.js';
 import {
+  DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS,
+  PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE,
+  PDD_DUO_ID_RESTRICTED_ERROR_CODE,
   PddAdapter,
   classifyPddErrorResponse,
   classifyPddHttpStatus,
   classifyPddNetworkError,
   computePddRetryDelayMs,
+  isPddDuoIdRestrictedError,
   mapPddItemToOffer,
   signPddParams,
 } from '../dist/adapters/pdd.adapter.js';
@@ -1831,5 +1835,361 @@ describe('platform adapters', () => {
     assert.ok(fetchTimestamps[1] - fetchTimestamps[0] >= 600);
     assert.ok(fetchTimestamps[2] - fetchTimestamps[1] >= 600);
     assert.equal(sleepCalls.length, 2);
+  });
+
+  it('classifies PDD 50001/40009 duoId restriction distinctly as non-retryable DUO_ID_RESTRICTED without misclassifying normal 50001 errors', () => {
+    const exactStringSubCode = classifyPddErrorResponse({
+      error_code: 50001,
+      sub_code: '40009',
+      sub_msg: '当前duoId因大量调取商品接口但出单较少被限制使用',
+    });
+    assert.equal(exactStringSubCode.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(exactStringSubCode.retryable, false);
+    assert.equal(
+      isPddDuoIdRestrictedError({
+        error_code: 50001,
+        sub_code: 40009,
+        sub_msg: 'restricted',
+      }),
+      true,
+    );
+
+    const byMessageCode = classifyPddErrorResponse({
+      error_code: 50001,
+      error_msg: '40009 当前duoId被限制使用 client_secret=LEAK_ME sign=DEAD1234',
+    });
+    assert.equal(byMessageCode.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(byMessageCode.retryable, false);
+    assert.equal(byMessageCode.errorMessage.includes('LEAK_ME'), false);
+    assert.equal(byMessageCode.errorMessage.includes('DEAD1234'), false);
+
+    const byRestrictionTextOnly = classifyPddErrorResponse({
+      error_code: 50001,
+      sub_msg: '当前duoId因出单较少被限制使用',
+    });
+    assert.equal(byRestrictionTextOnly.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(byRestrictionTextOnly.retryable, false);
+
+    // 普通 50001 参数错误或仅数字巧合包含 40009123 不可误判为 duoId 熔断
+    for (const nonDuoError of [
+      { error_code: 50001, error_msg: 'invalid pid parameter' },
+      { error_code: 50001, sub_code: '40001', sub_msg: 'invalid goods_sign' },
+      { error_code: 50001, error_msg: 'goods_id 40009123 invalid' },
+    ]) {
+      assert.equal(isPddDuoIdRestrictedError(nonDuoError), false);
+      const classified = classifyPddErrorResponse(nonDuoError);
+      assert.equal(classified.errorCode, 'INVALID_PARAM');
+      assert.equal(classified.retryable, false);
+    }
+  });
+
+  it('opens PDD cooldown circuit on 50001/40009, skips subsequent search/detail calls without fetch, keeps generatePromotionJump exempt, and auto-resets after cooldown', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let nowMs = 1_700_000_000_000;
+    const sleeps = [];
+    const fetchCalls = [];
+    let searchMode = 'duo_limit';
+
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      const type = form.get('type') ?? '';
+      fetchCalls.push({ type, keyword: form.get('keyword') ?? '', at: nowMs });
+
+      if (type === 'pdd.ddk.goods.promotion.url.generate') {
+        return createJsonResponse({
+          goods_promotion_url_generate_response: {
+            goods_promotion_url_list: [
+              {
+                short_url: 'https://p.pinduoduo.com/promo-exempt',
+                we_app_info: {
+                  app_id: 'wx32540bd863b27570',
+                  page_path: 'pages/goods/detail?goods_sign=Y9exempt',
+                },
+              },
+            ],
+          },
+        });
+      }
+
+      if (searchMode === 'duo_limit') {
+        return createJsonResponse({
+          error_response: {
+            error_code: 50001,
+            sub_code: '40009',
+            sub_msg: '当前duoId因大量调取商品接口但出单较少被限制使用',
+          },
+        });
+      }
+
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: 'pdd-recovered-1',
+              goods_name: '恢复后的拼多多商品',
+              min_group_price: 12800,
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-1',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '3',
+        PDD_DUO_LIMIT_COOLDOWN_MS: '60000',
+      }),
+      {
+        now: () => nowMs,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          nowMs += ms;
+        },
+        random: () => 0,
+      },
+    );
+
+    assert.equal(pdd.duoLimitCooldownMs, 60_000);
+    assert.equal(
+      new PddAdapter(createConfig()).duoLimitCooldownMs,
+      DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS,
+    );
+
+    // 1. 首次 50001/40009 -> 返回 DUO_ID_RESTRICTED，不重试，开启 60s 冷却熔断
+    const first = await pdd.searchByKeywordWithMeta('RG 自由高达', 10);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(sleeps.length, 0);
+    assert.equal(first.offers.length, 0);
+    assert.equal(first.stat.status, 'error');
+    assert.equal(first.stat.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(first.stat.retryCount, 0);
+
+    // 2. 冷却期内（now < cooldownUntil）：searchByKeyword / searchByKeywordWithMeta / fetchByExternalId 立即短路且不发 HTTP 请求
+    nowMs += 30_000;
+    const skippedSearch = await pdd.searchByKeywordWithMeta('MG 强袭自由', 10);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(skippedSearch.offers.length, 0);
+    assert.equal(skippedSearch.stat.status, 'skipped');
+    assert.equal(skippedSearch.stat.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
+    assert.equal(skippedSearch.stat.durationMs, 0);
+    assert.equal(skippedSearch.stat.retryCount, 0);
+    assert.match(skippedSearch.stat.errorMessage ?? '', /冷却中/);
+
+    const skippedPlain = await pdd.searchByKeyword('HG 风灵高达', 10);
+    assert.deepEqual(skippedPlain, []);
+    const skippedDetail = await pdd.fetchByExternalId('Y9detail');
+    assert.equal(skippedDetail, null);
+    assert.equal(fetchCalls.length, 1);
+
+    // 3. 推广转链 generatePromotionJump 保持豁免（可促成出单），且其成功不会提前解除商品接口冷却
+    const jumpDuringCooldown = await pdd.generatePromotionJump('Y9exempt');
+    assert.ok(jumpDuringCooldown);
+    assert.equal(jumpDuringCooldown.fallbackUrl, 'https://p.pinduoduo.com/promo-exempt');
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(fetchCalls[1].type, 'pdd.ddk.goods.promotion.url.generate');
+
+    const stillSkipped = await pdd.searchByKeywordWithMeta('PG 元祖高达', 10);
+    assert.equal(stillSkipped.stat.status, 'skipped');
+    assert.equal(stillSkipped.stat.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
+    assert.equal(fetchCalls.length, 2);
+
+    // 4. 冷却刚好到期（now === cooldownUntil）：自动重置并正常探测网关，成功后保持打开状态
+    nowMs += 30_000; // 距首次触发恰好 60_000ms
+    searchMode = 'ok';
+    const probeSuccess = await pdd.searchByKeywordWithMeta('RG 牛高达', 10);
+    assert.equal(fetchCalls.length, 3);
+    assert.equal(probeSuccess.stat.status, 'ok');
+    assert.equal(probeSuccess.offers.length, 1);
+    assert.equal(probeSuccess.offers[0].externalItemId, 'pdd-recovered-1');
+
+    // 5. 恢复后后续请求继续正常放行
+    const afterRecovery = await pdd.searchByKeywordWithMeta('RG 沙扎比', 10);
+    assert.equal(fetchCalls.length, 4);
+    assert.equal(afterRecovery.stat.status, 'ok');
+    assert.equal(afterRecovery.offers.length, 1);
+  });
+
+  it('does NOT open PDD circuit breaker on non-40009 50001 errors and honors PDD_DUO_LIMIT_COOLDOWN_MS=0', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let callIndex = 0;
+    globalThis.fetch = async () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return createJsonResponse({
+          error_response: {
+            error_code: 50001,
+            sub_code: '40001',
+            sub_msg: 'invalid keyword parameter',
+          },
+        });
+      }
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: 'pdd-after-50001',
+              goods_name: '非40009后续商品',
+              min_group_price: 9900,
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '2',
+        PDD_DUO_LIMIT_COOLDOWN_MS: '60000',
+      }),
+      { now: () => 10_000, sleep: async () => {}, random: () => 0 },
+    );
+
+    const first = await pdd.searchByKeywordWithMeta('测试参数', 10);
+    assert.equal(first.stat.status, 'error');
+    assert.equal(first.stat.errorCode, 'INVALID_PARAM');
+    assert.equal(callIndex, 1);
+
+    const second = await pdd.searchByKeywordWithMeta('自由高达', 10);
+    assert.equal(callIndex, 2);
+    assert.equal(second.stat.status, 'ok');
+    assert.equal(second.offers.length, 1);
+
+    // PDD_DUO_LIMIT_COOLDOWN_MS=0 时禁用熔断冷却：每次 50001/40009 都识别为 DUO_ID_RESTRICTED 但不短路后续请求
+    let disabledCalls = 0;
+    globalThis.fetch = async () => {
+      disabledCalls += 1;
+      return createJsonResponse({
+        error_response: {
+          error_code: 50001,
+          sub_code: '40009',
+          sub_msg: '当前duoId因大量调取商品接口但出单较少被限制使用',
+        },
+      });
+    };
+
+    const disabledCooldownPdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '2',
+        PDD_DUO_LIMIT_COOLDOWN_MS: '0',
+      }),
+      { now: () => 20_000, sleep: async () => {}, random: () => 0 },
+    );
+
+    const r1 = await disabledCooldownPdd.searchByKeywordWithMeta('A', 10);
+    const r2 = await disabledCooldownPdd.searchByKeywordWithMeta('B', 10);
+    assert.equal(disabledCalls, 2);
+    assert.equal(r1.stat.status, 'error');
+    assert.equal(r1.stat.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(r2.stat.status, 'error');
+    assert.equal(r2.stat.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+  });
+
+  it('keeps TAOBAO unaffected in AdaptersService.searchAllRawWithStats when PDD duoId circuit is open', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let nowMs = 500_000;
+    let taobaoCalls = 0;
+    let pddCalls = 0;
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('taobao')) {
+        taobaoCalls += 1;
+        return createJsonResponse({
+          tbk_dg_material_optional_upgrade_response: {
+            result_list: {
+              map_data: [
+                {
+                  item_id: `tb-${taobaoCalls}`,
+                  item_basic_info: { title: `淘宝高达 ${taobaoCalls}` },
+                  price_promotion_info: { final_promotion_price: '188.00' },
+                  publish_info: { click_url: `https://s.click.taobao.com/tb-${taobaoCalls}` },
+                },
+              ],
+            },
+          },
+        });
+      }
+
+      pddCalls += 1;
+      return createJsonResponse({
+        error_response: {
+          error_code: 50001,
+          sub_code: '40009',
+          sub_msg: '当前duoId因大量调取商品接口但出单较少被限制使用',
+        },
+      });
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '12345',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '2',
+        PDD_DUO_LIMIT_COOLDOWN_MS: '120000',
+      }),
+      { now: () => nowMs, sleep: async () => {}, random: () => 0 },
+    );
+    const service = new AdaptersService(taobao, pdd, new MockAdapter());
+
+    // 第 1 轮：TAOBAO 正常，PDD 触发 50001/40009 并开启熔断
+    const firstBatch = await service.searchAllRawWithStats('RG 自由高达', 10);
+    assert.equal(taobaoCalls, 1);
+    assert.equal(pddCalls, 1);
+    assert.equal(firstBatch.offers.length, 1);
+    assert.equal(firstBatch.offers[0].platform, 'TAOBAO');
+    assert.equal(firstBatch.byPlatform.TAOBAO?.status, 'ok');
+    assert.equal(firstBatch.byPlatform.TAOBAO?.rawCount, 1);
+    assert.equal(firstBatch.byPlatform.PINDUODUO?.status, 'error');
+    assert.equal(firstBatch.byPlatform.PINDUODUO?.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+
+    // 第 2 轮（冷却期内）：TAOBAO 依然正常调用，PDD 短路为 skipped/CIRCUIT_OPEN_DUO_LIMIT 且不调用 fetch
+    nowMs += 10_000;
+    const secondBatch = await service.searchAllRawWithStats('MG 强袭自由', 10);
+    assert.equal(taobaoCalls, 2);
+    assert.equal(pddCalls, 1);
+    assert.equal(secondBatch.offers.length, 1);
+    assert.equal(secondBatch.offers[0].externalItemId, 'tb-2');
+    assert.equal(secondBatch.byPlatform.TAOBAO?.status, 'ok');
+    assert.equal(secondBatch.byPlatform.TAOBAO?.rawCount, 1);
+    assert.equal(secondBatch.byPlatform.PINDUODUO?.status, 'skipped');
+    assert.equal(
+      secondBatch.byPlatform.PINDUODUO?.errorCode,
+      PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE,
+    );
+    assert.equal(secondBatch.byPlatform.PINDUODUO?.rawCount, 0);
   });
 });

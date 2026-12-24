@@ -23,6 +23,10 @@ const DEFAULT_PDD_MAX_RETRIES = 2;
 const MAX_ALLOWED_PDD_RETRIES = 5;
 const DEFAULT_PDD_RETRY_BASE_DELAY_MS = 800;
 const DEFAULT_PDD_RETRY_MAX_DELAY_MS = 5000;
+export const DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS = 1_800_000;
+const MAX_ALLOWED_PDD_DUO_LIMIT_COOLDOWN_MS = 86_400_000;
+export const PDD_DUO_ID_RESTRICTED_ERROR_CODE = 'DUO_ID_RESTRICTED';
+export const PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE = 'CIRCUIT_OPEN_DUO_LIMIT';
 
 const PDD_RATE_LIMIT_ERROR_CODES = new Set([429, 10015, 70031, 70032, 70033, 70034]);
 const PDD_AUTH_ERROR_CODES = new Set([
@@ -31,6 +35,10 @@ const PDD_AUTH_ERROR_CODES = new Set([
 const PDD_PERMISSION_ERROR_CODES = new Set([20001, 20002, 20003, 20004, 20010]);
 const PDD_PARAM_ERROR_CODES = new Set([10001, 50001]);
 
+const DUO_ID_RESTRICTED_SUB_CODE = '40009';
+const DUO_ID_RESTRICTED_SUB_CODE_REGEX = /\b40009\b/;
+const DUO_ID_RESTRICTED_TEXT_REGEX =
+  /被限制使用|出单较少|大量调取商品接口|duo\s*id.{0,24}(?:限制|禁用|受限)/i;
 const RATE_LIMIT_TEXT_REGEX =
   /rate[_\s-]?limit|qps|too\s+many\s+requests|throttl|frequency|调用频率|频次|频率过快|频率超限|调用次数超过|限流|请求过于频繁|访问过于频繁|并发超限/i;
 const UPSTREAM_BUSY_TEXT_REGEX =
@@ -73,7 +81,7 @@ interface PddGoodsItem {
 export interface PddErrorResponse {
   error_code?: number;
   error_msg?: string;
-  sub_code?: string;
+  sub_code?: string | number;
   sub_msg?: string;
 }
 
@@ -101,7 +109,14 @@ interface PddApiResponse {
 
 type PddRequestOutcome =
   | { ok: true; data: PddApiResponse; retryCount: number }
-  | { ok: false; errorCode: string; errorMessage: string; retryCount: number };
+  | { ok: false; skipped?: true; errorCode: string; errorMessage: string; retryCount: number };
+
+interface PddRequestOptions {
+  /** 是否受 duoId 商品接口冷却熔断门控约束（商品搜索/详情开启，推广转链豁免） */
+  respectDuoLimitCooldown?: boolean;
+  /** 是否在触发 50001/40009 时开启冷却或在成功后清除冷却 */
+  manageDuoLimitCooldown?: boolean;
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -151,15 +166,46 @@ export function classifyPddHttpStatus(status: number): PddClassifiedError {
 }
 
 /**
- * 分类拼多多业务 error_response：仅明确限流/QPS/系统繁忙允许重试，认证/权限/参数错误严禁重试
+ * 判断拼多多 error_response 是否属于账号级 duoId 限流/低转化率受限（50001/40009）
+ */
+export function isPddDuoIdRestrictedError(err: PddErrorResponse): boolean {
+  const code = typeof err.error_code === 'number' ? err.error_code : undefined;
+  const subCode =
+    err.sub_code !== undefined && err.sub_code !== null ? String(err.sub_code).trim() : '';
+  const rawMessage = [err.sub_msg?.trim(), err.error_msg?.trim()].filter(Boolean).join(' ');
+
+  if (code === 50001 && subCode === DUO_ID_RESTRICTED_SUB_CODE) {
+    return true;
+  }
+  if (code === 50001 && DUO_ID_RESTRICTED_SUB_CODE_REGEX.test(rawMessage)) {
+    return true;
+  }
+  if (DUO_ID_RESTRICTED_TEXT_REGEX.test(rawMessage)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 分类拼多多业务 error_response：仅明确限流/QPS/系统繁忙允许重试，认证/权限/参数/duoId 受限错误严禁重试
  */
 export function classifyPddErrorResponse(err: PddErrorResponse): PddClassifiedError {
   const code = typeof err.error_code === 'number' ? err.error_code : undefined;
-  const subCode = typeof err.sub_code === 'string' ? err.sub_code.trim() : '';
+  const subCode =
+    err.sub_code !== undefined && err.sub_code !== null ? String(err.sub_code).trim() : '';
   const rawMessage = err.sub_msg?.trim() || err.error_msg?.trim() || '未知错误';
   const combined = `${code ?? ''} ${subCode} ${rawMessage}`;
   const detailLabel = `[${code ?? ''}/${subCode}] ${rawMessage}`;
   const errorMessage = sanitizeErrorSummary(detailLabel);
+
+  // 优先识别账号级 duoId 50001/40009 限制，避免落入通用 50001 INVALID_PARAM 或可重试限流分支
+  if (isPddDuoIdRestrictedError(err)) {
+    return {
+      errorCode: PDD_DUO_ID_RESTRICTED_ERROR_CODE,
+      errorMessage,
+      retryable: false,
+    };
+  }
 
   if (
     (code !== undefined && PDD_RATE_LIMIT_ERROR_CODES.has(code)) ||
@@ -328,6 +374,7 @@ export class PddAdapter implements PlatformAdapter {
   private readonly randomFn: () => number;
   private throttleChain: Promise<void> = Promise.resolve();
   private lastRequestStartedAtMs = 0;
+  private duoLimitCooldownUntilMs = 0;
 
   constructor(
     private readonly configService: ConfigService,
@@ -386,6 +433,69 @@ export class PddAdapter implements PlatformAdapter {
     );
   }
 
+  get duoLimitCooldownMs(): number {
+    return parseBoundedNumber(
+      this.configService.get<string | number>(
+        'PDD_DUO_LIMIT_COOLDOWN_MS',
+        DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS,
+      ),
+      DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS,
+      0,
+      MAX_ALLOWED_PDD_DUO_LIMIT_COOLDOWN_MS,
+    );
+  }
+
+  /**
+   * 检查账号级 duoId 冷却窗口是否生效；若已到期（now >= cooldownUntil）自动重置
+   */
+  private getActiveDuoLimitCooldownRemainingMs(): number {
+    if (this.duoLimitCooldownUntilMs <= 0) {
+      return 0;
+    }
+    const nowMs = this.nowFn();
+    if (nowMs >= this.duoLimitCooldownUntilMs) {
+      this.duoLimitCooldownUntilMs = 0;
+      return 0;
+    }
+    return this.duoLimitCooldownUntilMs - nowMs;
+  }
+
+  private openDuoLimitCooldown(type: string, sanitizedReason: string): number {
+    const cooldownMs = this.duoLimitCooldownMs;
+    if (cooldownMs <= 0) {
+      return 0;
+    }
+    const nowMs = this.nowFn();
+    const wasAlreadyOpen = this.duoLimitCooldownUntilMs > nowMs;
+    const nextUntilMs = nowMs + cooldownMs;
+    this.duoLimitCooldownUntilMs = nextUntilMs;
+    if (!wasAlreadyOpen) {
+      this.logger.warn(
+        `PDD duoId 熔断冷却已开启 (${type}) code=${PDD_DUO_ID_RESTRICTED_ERROR_CODE} cooldownMs=${cooldownMs} cooldownUntil=${new Date(nextUntilMs).toISOString()} reason="${sanitizedReason}"`,
+      );
+    } else {
+      this.logger.debug(
+        `PDD duoId 熔断冷却已顺延 (${type}) cooldownUntil=${new Date(nextUntilMs).toISOString()}`,
+      );
+    }
+    return cooldownMs;
+  }
+
+  private clearDuoLimitCooldown(): void {
+    this.duoLimitCooldownUntilMs = 0;
+  }
+
+  private buildDuoLimitCircuitOpenOutcome(remainingMs: number): PddRequestOutcome {
+    const remainingSec = Math.max(1, Math.ceil(remainingMs / 1000));
+    return {
+      ok: false,
+      skipped: true,
+      errorCode: PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE,
+      errorMessage: `PDD duoId 熔断冷却中（剩余约 ${remainingSec}s）`,
+      retryCount: 0,
+    };
+  }
+
   async searchByKeyword(keyword: string, limit = 10): Promise<NormalizedOffer[]> {
     const result = await this.searchByKeywordWithMeta(keyword, limit);
     return result.offers;
@@ -436,6 +546,23 @@ export class PddAdapter implements PlatformAdapter {
       };
     }
 
+    const remainingCooldownMs = this.getActiveDuoLimitCooldownRemainingMs();
+    if (remainingCooldownMs > 0) {
+      const skipped = this.buildDuoLimitCircuitOpenOutcome(remainingCooldownMs);
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: skipped.ok ? undefined : skipped.errorCode,
+          errorMessage: skipped.ok ? undefined : skipped.errorMessage,
+        },
+      };
+    }
+
     const pid = this.configService.get<string>('PDD_PID')?.trim();
     const customParameters =
       this.configService.get<string>('PDD_CUSTOM_PARAMETERS')?.trim() ||
@@ -448,16 +575,19 @@ export class PddAdapter implements PlatformAdapter {
       ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
-    const outcome = await this.requestWithOutcome('pdd.ddk.goods.search', businessParams);
+    const outcome = await this.requestWithOutcome('pdd.ddk.goods.search', businessParams, {
+      respectDuoLimitCooldown: true,
+      manageDuoLimitCooldown: true,
+    });
     const durationMs = Math.max(0, this.nowFn() - startedAtMs);
     if (!outcome.ok) {
       return {
         offers: [],
         stat: {
           platform: this.platform,
-          status: 'error',
+          status: outcome.skipped ? 'skipped' : 'error',
           rawCount: 0,
-          durationMs,
+          durationMs: outcome.skipped ? 0 : durationMs,
           retryCount: outcome.retryCount,
           errorCode: outcome.errorCode,
           errorMessage: outcome.errorMessage,
@@ -492,6 +622,9 @@ export class PddAdapter implements PlatformAdapter {
       this.logger.debug(`PddAdapter 未配置凭据，跳过商品查询: ${normalizedId}`);
       return null;
     }
+    if (this.getActiveDuoLimitCooldownRemainingMs() > 0) {
+      return null;
+    }
 
     const pid = this.configService.get<string>('PDD_PID')?.trim();
     const customParameters =
@@ -505,7 +638,10 @@ export class PddAdapter implements PlatformAdapter {
       ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
-    const data = await this.request('pdd.ddk.goods.detail', businessParams);
+    const data = await this.request('pdd.ddk.goods.detail', businessParams, {
+      respectDuoLimitCooldown: true,
+      manageDuoLimitCooldown: true,
+    });
     const items = data?.goods_detail_response?.goods_details ?? [];
     const first = items[0];
     return first ? mapPddItemToOffer(first) : null;
@@ -539,7 +675,14 @@ export class PddAdapter implements PlatformAdapter {
       custom_parameters: customParameters,
     };
 
-    const data = await this.request('pdd.ddk.goods.promotion.url.generate', businessParams);
+    // 推广转链接口（pdd.ddk.goods.promotion.url.generate）豁免商品接口 50001/40009 冷却熔断：
+    // 1) 40009 限制针对高频调取商品检索/详情接口但出单较少，推广转链是促成用户真实下单、恢复转化的唯一路径；
+    // 2) 该方法仅在用户点击商品跳转时按需低频调用且具备 Redis 缓存，不参与批量抓取循环；
+    // 3) 转链成功不提前解除商品接口冷却（两者配额策略独立）。
+    const data = await this.request('pdd.ddk.goods.promotion.url.generate', businessParams, {
+      respectDuoLimitCooldown: false,
+      manageDuoLimitCooldown: false,
+    });
     const first = data?.goods_promotion_url_generate_response?.goods_promotion_url_list?.[0];
     if (!first) {
       return null;
@@ -566,9 +709,16 @@ export class PddAdapter implements PlatformAdapter {
    * 串行节流门控：确保同一适配器实例上连续发往拼多多网关的请求至少间隔 PDD_MIN_INTERVAL_MS，
    * 并在释放队列前同步启动当次网络请求以避免并发微任务乱序
    */
-  private async scheduleThrottled<T>(action: () => Promise<T>): Promise<T> {
+  private async scheduleThrottled<T>(
+    action: () => Promise<T>,
+    beforeExecute?: () => T | undefined,
+  ): Promise<T> {
     const intervalMs = this.minIntervalMs;
     if (intervalMs <= 0) {
+      const skipped = beforeExecute?.();
+      if (skipped !== undefined) {
+        return skipped;
+      }
       return action();
     }
     const previous = this.throttleChain;
@@ -579,12 +729,20 @@ export class PddAdapter implements PlatformAdapter {
     await previous;
     let actionPromise: Promise<T>;
     try {
+      const skippedBeforeWait = beforeExecute?.();
+      if (skippedBeforeWait !== undefined) {
+        return skippedBeforeWait;
+      }
       const now = this.nowFn();
       if (this.lastRequestStartedAtMs > 0) {
         const waitMs = intervalMs - (now - this.lastRequestStartedAtMs);
         if (waitMs > 0) {
           await this.sleepFn(waitMs);
         }
+      }
+      const skippedAfterWait = beforeExecute?.();
+      if (skippedAfterWait !== undefined) {
+        return skippedAfterWait;
       }
       this.lastRequestStartedAtMs = this.nowFn();
       actionPromise = action();
@@ -597,15 +755,27 @@ export class PddAdapter implements PlatformAdapter {
   private async request(
     type: string,
     businessParams: Record<string, string>,
+    options: PddRequestOptions = {},
   ): Promise<PddApiResponse | null> {
-    const outcome = await this.requestWithOutcome(type, businessParams);
+    const outcome = await this.requestWithOutcome(type, businessParams, options);
     return outcome.ok ? outcome.data : null;
   }
 
   private async requestWithOutcome(
     type: string,
     businessParams: Record<string, string>,
+    options: PddRequestOptions = {},
   ): Promise<PddRequestOutcome> {
+    const respectCooldown = options.respectDuoLimitCooldown ?? false;
+    const manageCooldown = options.manageDuoLimitCooldown ?? false;
+
+    if (respectCooldown) {
+      const remainingMs = this.getActiveDuoLimitCooldownRemainingMs();
+      if (remainingMs > 0) {
+        return this.buildDuoLimitCircuitOpenOutcome(remainingMs);
+      }
+    }
+
     const clientId = this.configService.get<string>('PDD_CLIENT_ID') ?? '';
     const clientSecret = this.configService.get<string>('PDD_CLIENT_SECRET') ?? '';
     const apiUrl = this.configService.get<string>('PDD_API_URL')?.trim() || DEFAULT_PDD_API_URL;
@@ -624,27 +794,50 @@ export class PddAdapter implements PlatformAdapter {
       let retryAfterSeconds: number | undefined;
 
       try {
-        const response = await this.scheduleThrottled(() => {
-          const params: Record<string, string> = {
-            type,
-            client_id: clientId,
-            timestamp: String(Math.floor(this.nowFn() / 1000)),
-            data_type: 'JSON',
-            version: 'V1',
-            ...businessParams,
-          };
-          params.sign = signPddParams(params, clientSecret);
+        const throttledResult = await this.scheduleThrottled<
+          | { skipped: true; outcome: PddRequestOutcome }
+          | { skipped: false; response: Awaited<ReturnType<typeof fetch>> }
+        >(
+          async () => {
+            const params: Record<string, string> = {
+              type,
+              client_id: clientId,
+              timestamp: String(Math.floor(this.nowFn() / 1000)),
+              data_type: 'JSON',
+              version: 'V1',
+              ...businessParams,
+            };
+            params.sign = signPddParams(params, clientSecret);
 
-          return fetch(apiUrl, {
-            method: 'POST',
-            headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
-            body: new URLSearchParams(params).toString(),
-            signal: AbortSignal.timeout(
-              Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS,
-            ),
-          });
-        });
+            const response = await fetch(apiUrl, {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
+              body: new URLSearchParams(params).toString(),
+              signal: AbortSignal.timeout(
+                Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS,
+              ),
+            });
+            return { skipped: false, response };
+          },
+          respectCooldown
+            ? () => {
+                const remainingMs = this.getActiveDuoLimitCooldownRemainingMs();
+                if (remainingMs > 0) {
+                  return {
+                    skipped: true,
+                    outcome: this.buildDuoLimitCircuitOpenOutcome(remainingMs),
+                  };
+                }
+                return undefined;
+              }
+            : undefined,
+        );
 
+        if (throttledResult.skipped) {
+          return throttledResult.outcome;
+        }
+
+        const { response } = throttledResult;
         if (!response.ok) {
           failure = classifyPddHttpStatus(response.status);
           retryAfterSeconds = parseRetryAfterSeconds(response.headers);
@@ -653,6 +846,9 @@ export class PddAdapter implements PlatformAdapter {
           if (payload?.error_response) {
             failure = classifyPddErrorResponse(payload.error_response);
           } else {
+            if (manageCooldown) {
+              this.clearDuoLimitCooldown();
+            }
             return { ok: true, data: payload, retryCount };
           }
         }
@@ -678,9 +874,18 @@ export class PddAdapter implements PlatformAdapter {
         continue;
       }
 
-      this.logger.warn(
-        `PDD API 请求失败 (${type}) attempts=${attempt} retries=${retryCount} code=${failure.errorCode} reason="${failure.errorMessage}"`,
-      );
+      if (manageCooldown && failure.errorCode === PDD_DUO_ID_RESTRICTED_ERROR_CODE) {
+        const openedMs = this.openDuoLimitCooldown(type, failure.errorMessage);
+        if (openedMs === 0) {
+          this.logger.warn(
+            `PDD API 请求失败 (${type}) attempts=${attempt} retries=${retryCount} code=${failure.errorCode} reason="${failure.errorMessage}"`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          `PDD API 请求失败 (${type}) attempts=${attempt} retries=${retryCount} code=${failure.errorCode} reason="${failure.errorMessage}"`,
+        );
+      }
       return {
         ok: false,
         errorCode: failure.errorCode,

@@ -799,4 +799,61 @@ describe('discover-catalog CLI per-platform flags and byPlatform observability',
       logs.some((line) => line.startsWith('PINDUODUO | 1 | 1 | 0 | 10 | 3 | RATE_LIMIT(1:')),
     );
   });
+
+  it('surfaces PDD DUO_ID_RESTRICTED error and subsequent CIRCUIT_OPEN_DUO_LIMIT skips cleanly in row and summary output', () => {
+    const inlineSkipped = formatPlatformStatusInline({
+      TAOBAO: {
+        platform: 'TAOBAO',
+        status: 'skipped',
+        rawCount: 0,
+        retryCount: 0,
+        errorCode: 'LIMIT_ZERO',
+      },
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'skipped',
+        rawCount: 0,
+        retryCount: 0,
+        errorCode: 'CIRCUIT_OPEN_DUO_LIMIT',
+      },
+    });
+    assert.equal(inlineSkipped, 'TAOBAO=0(skip:LIMIT_ZERO), PDD=0(skip:CIRCUIT_OPEN_DUO_LIMIT)');
+
+    const totals = {};
+    accumulateByPlatform(totals, {
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'error',
+        rawCount: 0,
+        retryCount: 0,
+        errorCode: 'DUO_ID_RESTRICTED',
+        errorMessage: '[50001/40009] 当前duoId因大量调取商品接口但出单较少被限制使用',
+      },
+    });
+    accumulateByPlatform(totals, {
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'skipped',
+        rawCount: 0,
+        retryCount: 0,
+        errorCode: 'CIRCUIT_OPEN_DUO_LIMIT',
+      },
+    });
+    accumulateByPlatform(totals, {
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'skipped',
+        rawCount: 0,
+        retryCount: 0,
+        errorCode: 'CIRCUIT_OPEN_DUO_LIMIT',
+      },
+    });
+
+    const lines = formatByPlatformSummary(totals);
+    assert.equal(lines.length, 3);
+    assert.match(
+      lines[2],
+      /^PINDUODUO \| 0 \| 1 \| 2 \| 0 \| 0 \| DUO_ID_RESTRICTED\(1: \[50001\/40009\].*\), skip:CIRCUIT_OPEN_DUO_LIMIT\(2\)$/,
+    );
+  });
 });

@@ -687,6 +687,7 @@ export function accumulateByPlatform(byPlatformTotals, reportByPlatform) {
         totalRaw: 0,
         totalRetries: 0,
         errorCounts: {},
+        skipCounts: {},
       };
     }
     const bucket = byPlatformTotals[platform];
@@ -699,6 +700,14 @@ export function accumulateByPlatform(byPlatformTotals, reportByPlatform) {
       bucket.succeeded += 1;
     } else if (stat?.status === 'skipped') {
       bucket.skipped += 1;
+      const skipCode =
+        typeof stat?.errorCode === 'string' && stat.errorCode.trim() ? stat.errorCode.trim() : '';
+      if (skipCode) {
+        if (!bucket.skipCounts) {
+          bucket.skipCounts = {};
+        }
+        bucket.skipCounts[skipCode] = (bucket.skipCounts[skipCode] ?? 0) + 1;
+      }
     } else {
       bucket.failed += 1;
       const code =
@@ -740,7 +749,12 @@ export function formatByPlatformSummary(byPlatformTotals) {
           ? `${code}(${info.count}: ${info.sampleReason})`
           : `${code}(${info.count})`,
       );
-    const topErrorsStr = topErrors.length > 0 ? topErrors.join(', ') : '-';
+    const topSkips = Object.entries(bucket.skipCounts ?? {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([code, count]) => `skip:${code}(${count})`);
+    const detailItems = [...topErrors, ...topSkips];
+    const topErrorsStr = detailItems.length > 0 ? detailItems.join(', ') : '-';
     lines.push(
       `${platform} | ${bucket.succeeded} | ${bucket.failed} | ${bucket.skipped} | ${bucket.totalRaw} | ${bucket.totalRetries} | ${topErrorsStr}`,
     );
