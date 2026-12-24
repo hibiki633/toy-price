@@ -33,12 +33,13 @@ function getMiniProgramEnvVersion(): 'develop' | 'trial' | 'release' | 'unknown'
 
 /**
  * 获取当前生效的后端 API 基础地址。
- * - release（正式版）：强制忽略本地 storage 覆盖，始终返回 DEFAULT_API_BASE_URL
- * - develop / trial（开发版 / 体验版）：允许读取本地 storage 中的 http(s) 地址覆盖，便于真机局域网联调
+ * - 仅 develop / trial（开发版 / 体验版）：允许读取本地 storage 中的 http(s) 地址覆盖，便于真机局域网联调
+ * - release（正式版）或运行环境未知/探测异常：安全回退（fail-safe），忽略本地 storage 覆盖，始终返回 DEFAULT_API_BASE_URL
  */
 export function getApiBaseUrl(): string {
   const defaultUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
-  if (getMiniProgramEnvVersion() === 'release') {
+  const envVersion = getMiniProgramEnvVersion();
+  if (envVersion !== 'develop' && envVersion !== 'trial') {
     return defaultUrl;
   }
 

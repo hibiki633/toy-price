@@ -191,6 +191,49 @@ describe('HealthController', () => {
       (err) => err instanceof ServiceUnavailableException,
     );
   });
+
+  it('throws 503 ServiceUnavailableException when MySQL probe times out', async () => {
+    const controller = new HealthController(
+      { $queryRaw: () => new Promise(() => {}) },
+      { ping: async () => true },
+      50,
+    );
+
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => controller.check(),
+      (err) => err instanceof ServiceUnavailableException,
+    );
+    assert.equal(Date.now() - startedAt < 1000, true);
+  });
+
+  it('returns degraded when Redis probe times out while MySQL succeeds', async () => {
+    const controller = new HealthController(
+      { $queryRaw: async () => [{ 1: 1 }] },
+      { ping: () => new Promise(() => {}) },
+      50,
+    );
+
+    const startedAt = Date.now();
+    const res = await controller.check();
+    assert.deepEqual(res, { status: 'degraded', database: true, redis: false });
+    assert.equal(Date.now() - startedAt < 1000, true);
+  });
+
+  it('returns degraded when Redis probe throws unexpectedly while MySQL succeeds', async () => {
+    const controller = new HealthController(
+      { $queryRaw: async () => [{ 1: 1 }] },
+      {
+        ping: async () => {
+          throw new Error('redis socket hang up');
+        },
+      },
+      50,
+    );
+
+    const res = await controller.check();
+    assert.deepEqual(res, { status: 'degraded', database: true, redis: false });
+  });
 });
 
 describe('SnapshotsService PDD circuit breaker status & log sanitization', () => {
