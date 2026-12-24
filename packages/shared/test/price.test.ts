@@ -15,6 +15,12 @@ describe('price utilities', () => {
     assert.equal(centsToYuan(5990), '59.90');
     assert.equal(yuanToCents(69.9), 6990);
     assert.equal(yuanToCents('128.50'), 12850);
+    assert.equal(yuanToCents(' 128.50 '), 12850);
+    assert.equal(yuanToCents('0'), 0);
+    assert.throws(() => yuanToCents(''), RangeError);
+    assert.throws(() => yuanToCents('   '), RangeError);
+    assert.throws(() => yuanToCents('\t\n'), RangeError);
+    assert.throws(() => yuanToCents('abc'), RangeError);
   });
 
   it('converts JPY and CNY to CNY cents', () => {

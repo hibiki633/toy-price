@@ -1,11 +1,14 @@
 import {
+  BadGatewayException,
   Injectable,
   InternalServerErrorException,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 const DEFAULT_WECHAT_API_URL = 'https://api.weixin.qq.com';
@@ -78,16 +81,16 @@ export class AuthService {
     };
   }
 
-  private async resolveWechatIdentity(
-    code: string,
-  ): Promise<{ openId: string; unionId?: string }> {
-    const appId = this.configService.get<string>('WECHAT_APP_ID');
-    const appSecret = this.configService.get<string>('WECHAT_APP_SECRET');
-    const nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
+  private async resolveWechatIdentity(code: string): Promise<{ openId: string; unionId?: string }> {
+    const appId = (this.configService.get<string>('WECHAT_APP_ID') ?? '').trim();
+    const appSecret = (this.configService.get<string>('WECHAT_APP_SECRET') ?? '').trim();
+    const nodeEnv = (this.configService.get<string>('NODE_ENV', 'development') ?? 'development')
+      .trim()
+      .toLowerCase();
 
     if (appId && appSecret) {
       const apiUrl = (
-        this.configService.get<string>('WECHAT_API_URL', DEFAULT_WECHAT_API_URL).trim() ||
+        (this.configService.get<string>('WECHAT_API_URL', DEFAULT_WECHAT_API_URL) ?? '').trim() ||
         DEFAULT_WECHAT_API_URL
       ).replace(/\/+$/, '');
       const rawTimeout = Number(
@@ -102,12 +105,38 @@ export class AuthService {
       url.searchParams.set('js_code', code);
       url.searchParams.set('grant_type', 'authorization_code');
 
-      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) {
-        throw new UnauthorizedException('Failed to reach WeChat auth service');
+      let res: Response;
+      try {
+        res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      } catch (error) {
+        const summary = sanitizeErrorSummary(error);
+        const isTimeout =
+          error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+        this.logger.warn(`WeChat jscode2session request failed: ${summary}`);
+        if (isTimeout) {
+          throw new ServiceUnavailableException('WeChat auth service timed out');
+        }
+        throw new BadGatewayException('Failed to reach WeChat auth service');
       }
 
-      const data = (await res.json()) as WechatSessionResponse;
+      if (!res.ok) {
+        this.logger.warn(`WeChat jscode2session returned HTTP ${res.status}`);
+        throw new BadGatewayException('Failed to reach WeChat auth service');
+      }
+
+      let data: WechatSessionResponse;
+      try {
+        const parsed: unknown = await res.json();
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('WeChat jscode2session returned non-object JSON payload');
+        }
+        data = parsed as WechatSessionResponse;
+      } catch (error) {
+        const summary = sanitizeErrorSummary(error);
+        this.logger.warn(`WeChat jscode2session response parse failed: ${summary}`);
+        throw new BadGatewayException('Invalid response from WeChat auth service');
+      }
+
       if (!data.openid || data.errcode) {
         throw new UnauthorizedException(data.errmsg || 'WeChat code exchange failed');
       }

@@ -152,6 +152,9 @@ export function sortSearchCandidates<T extends SearchSortCandidate>(
 
 @Injectable()
 export class ProductsService {
+  /** 进程内转链请求 singleflight 去重表（按 Redis 跳转缓存 Key 归并并发未命中请求） */
+  private readonly offerJumpInFlight = new Map<string, Promise<OfferJumpDto>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
@@ -305,7 +308,7 @@ export class ProductsService {
           orderBy: { cnyPriceCents: 'asc' },
         },
         priceSnapshots: {
-          orderBy: { snapshotDate: 'asc' },
+          orderBy: { snapshotDate: 'desc' },
           take: 120,
         },
       },
@@ -374,7 +377,7 @@ export class ProductsService {
         jumpPayload: listing.jumpPayload,
         updatedAt: listing.lastSyncedAt.toISOString(),
       })),
-      priceHistory: product.priceSnapshots.map((snap) => ({
+      priceHistory: [...product.priceSnapshots].reverse().map((snap) => ({
         date: snap.snapshotDate.toISOString().slice(0, 10),
         platform: snap.platform as PlatformCode,
         cnyPriceCents: snap.cnyPriceCents,
@@ -427,6 +430,12 @@ export class ProductsService {
     }
 
     const cacheKey = `${PDD_OFFER_JUMP_CACHE_PREFIX}${externalItemId}`;
+    const existingInFlight = this.offerJumpInFlight.get(cacheKey);
+    if (existingInFlight) {
+      const shared = await existingInFlight;
+      return shared.offerId === listing.id ? shared : { ...shared, offerId: listing.id };
+    }
+
     const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
     const cachedAppId = cached?.miniProgram?.appId?.trim();
     const cachedPath = cached?.miniProgram?.path?.trim();
@@ -444,47 +453,49 @@ export class ProductsService {
       };
     }
 
-    let promoted: OfferPromotionJump | null;
-    try {
-      promoted =
-        (await this.adaptersService?.generateOfferJump(PlatformCode.PINDUODUO, externalItemId)) ??
-        null;
-    } catch {
-      promoted = null;
-    }
+    return this.runOfferJumpSingleflight(cacheKey, listing.id, async () => {
+      let promoted: OfferPromotionJump | null;
+      try {
+        promoted =
+          (await this.adaptersService?.generateOfferJump(PlatformCode.PINDUODUO, externalItemId)) ??
+          null;
+      } catch {
+        promoted = null;
+      }
 
-    const liveAppId = promoted?.miniProgram?.appId?.trim();
-    const livePath = promoted?.miniProgram?.path?.trim();
-    const liveFallbackUrl = promoted?.fallbackUrl?.trim();
+      const liveAppId = promoted?.miniProgram?.appId?.trim();
+      const livePath = promoted?.miniProgram?.path?.trim();
+      const liveFallbackUrl = promoted?.fallbackUrl?.trim();
 
-    if (liveAppId && livePath) {
-      const miniProgram = { appId: liveAppId, path: livePath };
-      const cacheValue: OfferPromotionJump = {
-        miniProgram,
-        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-      };
-      await this.redisService
-        .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
-        .catch(() => undefined);
+      if (liveAppId && livePath) {
+        const miniProgram = { appId: liveAppId, path: livePath };
+        const cacheValue: OfferPromotionJump = {
+          miniProgram,
+          ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+        };
+        await this.redisService
+          .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
+          .catch(() => undefined);
+        return {
+          offerId: listing.id,
+          platform: PlatformCode.PINDUODUO,
+          jumpType: JumpType.MINI_PROGRAM,
+          jumpPayload: miniProgram.path,
+          miniProgram,
+          ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+          source: 'live',
+        };
+      }
+
       return {
         offerId: listing.id,
         platform: PlatformCode.PINDUODUO,
-        jumpType: JumpType.MINI_PROGRAM,
-        jumpPayload: miniProgram.path,
-        miniProgram,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: liveFallbackUrl || listing.jumpPayload,
         ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-        source: 'live',
+        source: 'fallback',
       };
-    }
-
-    return {
-      offerId: listing.id,
-      platform: PlatformCode.PINDUODUO,
-      jumpType: listing.jumpType as JumpType,
-      jumpPayload: liveFallbackUrl || listing.jumpPayload,
-      ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-      source: 'fallback',
-    };
+    });
   }
 
   private async resolveTaobaoOfferJump(listing: {
@@ -516,6 +527,12 @@ export class ProductsService {
 
     const stableItemId = extractTaobaoStableItemId(externalItemId) || externalItemId;
     const cacheKey = `${TAOBAO_OFFER_JUMP_CACHE_PREFIX}${stableItemId}`;
+    const existingInFlight = this.offerJumpInFlight.get(cacheKey);
+    if (existingInFlight) {
+      const shared = await existingInFlight;
+      return shared.offerId === listing.id ? shared : { ...shared, offerId: listing.id };
+    }
+
     const cached = await this.redisService.getJson<OfferPromotionJump>(cacheKey).catch(() => null);
     const cachedCopyCode =
       typeof cached?.copyCode === 'string' && cached.copyCode.trim() !== ''
@@ -547,47 +564,69 @@ export class ProductsService {
       };
     }
 
-    let promoted: OfferPromotionJump | null;
-    try {
-      promoted =
-        (await this.adaptersService?.generateOfferJump(PlatformCode.TAOBAO, promoUrl)) ?? null;
-    } catch {
-      promoted = null;
-    }
+    return this.runOfferJumpSingleflight(cacheKey, listing.id, async () => {
+      let promoted: OfferPromotionJump | null;
+      try {
+        promoted =
+          (await this.adaptersService?.generateOfferJump(PlatformCode.TAOBAO, promoUrl)) ?? null;
+      } catch {
+        promoted = null;
+      }
 
-    const liveCopyCode =
-      typeof promoted?.copyCode === 'string' && promoted.copyCode.trim() !== ''
-        ? promoted.copyCode
-        : undefined;
-    const liveFallbackUrl = promoted?.fallbackUrl?.trim() || promoUrl;
+      const liveCopyCode =
+        typeof promoted?.copyCode === 'string' && promoted.copyCode.trim() !== ''
+          ? promoted.copyCode
+          : undefined;
+      const liveFallbackUrl = promoted?.fallbackUrl?.trim() || promoUrl;
 
-    if (liveCopyCode) {
-      const cacheValue: OfferPromotionJump = {
-        copyCode: liveCopyCode,
-        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-      };
-      await this.redisService
-        .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
-        .catch(() => undefined);
+      if (liveCopyCode) {
+        const cacheValue: OfferPromotionJump = {
+          copyCode: liveCopyCode,
+          ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+        };
+        await this.redisService
+          .setJson(cacheKey, cacheValue, OFFER_JUMP_TTL_SECONDS)
+          .catch(() => undefined);
+        return {
+          offerId: listing.id,
+          platform: PlatformCode.TAOBAO,
+          jumpType: JumpType.COPY_CODE,
+          jumpPayload: liveCopyCode,
+          copyCode: liveCopyCode,
+          ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+          source: 'live',
+        };
+      }
+
       return {
         offerId: listing.id,
         platform: PlatformCode.TAOBAO,
-        jumpType: JumpType.COPY_CODE,
-        jumpPayload: liveCopyCode,
-        copyCode: liveCopyCode,
+        jumpType: listing.jumpType as JumpType,
+        jumpPayload: liveFallbackUrl || listing.jumpPayload,
         ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-        source: 'live',
+        source: 'fallback',
       };
+    });
+  }
+
+  private async runOfferJumpSingleflight(
+    cacheKey: string,
+    offerId: string,
+    loader: () => Promise<OfferJumpDto>,
+  ): Promise<OfferJumpDto> {
+    const existing = this.offerJumpInFlight.get(cacheKey);
+    if (existing) {
+      const shared = await existing;
+      return shared.offerId === offerId ? shared : { ...shared, offerId };
     }
 
-    return {
-      offerId: listing.id,
-      platform: PlatformCode.TAOBAO,
-      jumpType: listing.jumpType as JumpType,
-      jumpPayload: liveFallbackUrl || listing.jumpPayload,
-      ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
-      source: 'fallback',
-    };
+    const pending = loader().finally(() => {
+      if (this.offerJumpInFlight.get(cacheKey) === pending) {
+        this.offerJumpInFlight.delete(cacheKey);
+      }
+    });
+    this.offerJumpInFlight.set(cacheKey, pending);
+    return pending;
   }
 
   private toProductSummary(record: ProductSummaryRecord): ProductSummaryDto {

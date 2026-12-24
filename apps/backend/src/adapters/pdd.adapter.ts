@@ -73,6 +73,7 @@ interface PddGoodsItem {
   min_group_price?: number;
   min_normal_price?: number;
   coupon_discount?: number;
+  coupon_min_order_amount?: number;
   has_coupon?: boolean;
   goods_thumbnail_url?: string;
   goods_image_url?: string;
@@ -334,10 +335,24 @@ export function mapPddItemToOffer(item: PddGoodsItem): NormalizedOffer | null {
   }
 
   const couponDiscountCents = Number(item.coupon_discount ?? 0);
-  const finalPriceCents =
-    Number.isFinite(couponDiscountCents) && couponDiscountCents > 0
-      ? Math.max(1, Math.round(groupPriceCents - couponDiscountCents))
-      : Math.round(groupPriceCents);
+  const rawMinOrderAmount = item.coupon_min_order_amount;
+  const hasMinOrderAmount =
+    rawMinOrderAmount !== undefined &&
+    rawMinOrderAmount !== null &&
+    String(rawMinOrderAmount).trim() !== '';
+  const couponMinOrderAmountCents = hasMinOrderAmount ? Number(rawMinOrderAmount) : 0;
+  const meetsCouponThreshold =
+    !hasMinOrderAmount ||
+    (Number.isFinite(couponMinOrderAmountCents) &&
+      (couponMinOrderAmountCents <= 0 || groupPriceCents >= couponMinOrderAmountCents));
+  const canApplyCoupon =
+    item.has_coupon !== false &&
+    Number.isFinite(couponDiscountCents) &&
+    couponDiscountCents > 0 &&
+    meetsCouponThreshold;
+  const finalPriceCents = canApplyCoupon
+    ? Math.max(1, Math.round(groupPriceCents - couponDiscountCents))
+    : Math.round(groupPriceCents);
 
   const externalItemId = String(rawId);
   const jumpPayload = item.goods_sign

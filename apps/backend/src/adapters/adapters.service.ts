@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PlatformCode } from '@toy-price/api-types';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { MockAdapter } from './mock.adapter';
@@ -68,6 +69,7 @@ export class AdaptersService {
     private readonly taobaoAdapter: TaobaoAdapter,
     private readonly pddAdapter: PddAdapter,
     private readonly mockAdapter: MockAdapter,
+    @Optional() private readonly configService?: ConfigService,
   ) {
     this.adapters = new Map<PlatformCode, PlatformAdapter>([
       [PlatformCode.TAOBAO, this.taobaoAdapter],
@@ -153,6 +155,14 @@ export class AdaptersService {
           retryCount: 0,
           errorCode: 'NOT_CONFIGURED',
         };
+      }
+      const rawNodeEnv = this.configService
+        ? this.configService.get<string>('NODE_ENV', 'development')
+        : process.env.NODE_ENV;
+      const nodeEnv = (rawNodeEnv ?? 'development').trim().toLowerCase();
+      if (nodeEnv === 'production') {
+        this.logger.warn('未配置任何真实平台适配器，生产环境禁止回退 MockAdapter，返回空报价结果');
+        return { offers: [], byPlatform };
       }
       const mockOffers = await this.mockAdapter.searchByKeyword(keyword, limitPerPlatform);
       return { offers: mockOffers, byPlatform };

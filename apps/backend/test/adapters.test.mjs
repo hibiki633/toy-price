@@ -2261,4 +2261,110 @@ describe('platform adapters', () => {
     assert.equal(requests.length, 1);
     assert.equal(requests[0].num_iids, idB);
   });
+
+  it('gates PDD coupon subtraction by has_coupon and coupon_min_order_amount threshold', () => {
+    const noCouponFlag = mapPddItemToOffer({
+      goods_sign: 'pdd-c1',
+      goods_name: '无券标记商品',
+      min_group_price: 6900,
+      coupon_discount: 500,
+      has_coupon: false,
+    });
+    assert.ok(noCouponFlag);
+    assert.equal(noCouponFlag.originalPriceAmount, 6900);
+
+    const belowMinOrder = mapPddItemToOffer({
+      goods_sign: 'pdd-c2',
+      goods_name: '未达满减门槛商品',
+      min_group_price: 6900,
+      coupon_discount: 500,
+      coupon_min_order_amount: 10000,
+      has_coupon: true,
+    });
+    assert.ok(belowMinOrder);
+    assert.equal(belowMinOrder.originalPriceAmount, 6900);
+
+    const equalMinOrder = mapPddItemToOffer({
+      goods_sign: 'pdd-c3',
+      goods_name: '刚好达满减门槛商品',
+      min_group_price: 6900,
+      coupon_discount: 500,
+      coupon_min_order_amount: 6900,
+      has_coupon: true,
+    });
+    assert.ok(equalMinOrder);
+    assert.equal(equalMinOrder.originalPriceAmount, 6400);
+
+    const zeroMinOrder = mapPddItemToOffer({
+      goods_sign: 'pdd-c4',
+      goods_name: '无门槛券商品',
+      min_group_price: 6900,
+      coupon_discount: 500,
+      coupon_min_order_amount: 0,
+      has_coupon: true,
+    });
+    assert.ok(zeroMinOrder);
+    assert.equal(zeroMinOrder.originalPriceAmount, 6400);
+
+    const invalidMinOrder = mapPddItemToOffer({
+      goods_sign: 'pdd-c5',
+      goods_name: '异常门槛商品',
+      min_group_price: 6900,
+      coupon_discount: 500,
+      coupon_min_order_amount: Number.NaN,
+      has_coupon: true,
+    });
+    assert.ok(invalidMinOrder);
+    assert.equal(invalidMinOrder.originalPriceAmount, 6900);
+  });
+
+  it('forbids MockAdapter fallback in production when no real adapters are configured', async () => {
+    let mockCalls = 0;
+    const mock = {
+      platform: 'TAOBAO',
+      isConfigured: true,
+      async searchByKeyword() {
+        mockCalls += 1;
+        return [
+          {
+            platform: 'TAOBAO',
+            externalItemId: 'mock-1',
+            title: 'Mock 商品',
+            condition: 'NEW',
+            currency: 'CNY',
+            originalPriceAmount: 9900,
+            inStock: true,
+            jumpType: 'H5_LINK',
+            jumpPayload: 'https://example.com/mock',
+          },
+        ];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+    const taobao = new TaobaoAdapter(createConfig());
+    const pdd = new PddAdapter(createConfig());
+    const service = new AdaptersService(
+      taobao,
+      pdd,
+      mock,
+      createConfig({ NODE_ENV: '  PRODUCTION  ' }),
+    );
+    const warnings = [];
+    service.logger.warn = (msg) => warnings.push(String(msg));
+
+    const result = await service.searchAllRawWithStats('自由高达', 5);
+    assert.deepEqual(result.offers, []);
+    assert.equal(result.byPlatform.TAOBAO?.status, 'skipped');
+    assert.equal(result.byPlatform.TAOBAO?.errorCode, 'NOT_CONFIGURED');
+    assert.equal(result.byPlatform.PINDUODUO?.status, 'skipped');
+    assert.equal(result.byPlatform.PINDUODUO?.errorCode, 'NOT_CONFIGURED');
+    assert.equal(mockCalls, 0);
+    assert.equal(warnings.length, 1);
+
+    const allOffers = await service.searchAll('自由高达', 5);
+    assert.deepEqual(allOffers, []);
+    assert.equal(mockCalls, 0);
+  });
 });

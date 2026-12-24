@@ -1163,4 +1163,194 @@ describe('ProductsService.resolveOfferJump', () => {
     assert.equal(second.copyCode, '08￥ CZ0009 StableTpwd￥ https://m.tb.cn/h.stable');
     assert.equal(adapterCalls, 1);
   });
+
+  it('deduplicates concurrent cache-miss PDD and Taobao offer jumps via in-process singleflight and cleans up map', async () => {
+    const prisma = createListingPrismaMock(
+      new Map([
+        [
+          'offer-pdd-sf',
+          {
+            id: 'offer-pdd-sf',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9singleflight1',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9singleflight1',
+          },
+        ],
+        [
+          'offer-tb-sf',
+          {
+            id: 'offer-tb-sf',
+            platform: PlatformCode.TAOBAO,
+            externalItemId: '888999000',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://s.click.taobao.com/t?e=singleflight',
+          },
+        ],
+      ]),
+    );
+    const redis = createMemoryRedis();
+    let pddCalls = 0;
+    let tbCalls = 0;
+    let releasePdd;
+    let releaseTb;
+    const pddGate = new Promise((resolve) => {
+      releasePdd = resolve;
+    });
+    const tbGate = new Promise((resolve) => {
+      releaseTb = resolve;
+    });
+
+    const adaptersService = {
+      async generateOfferJump(platform, target) {
+        if (platform === PlatformCode.PINDUODUO) {
+          pddCalls += 1;
+          await pddGate;
+          return {
+            miniProgram: {
+              appId: 'wx32540bd863b27570',
+              path: `package_a/welfare_coupon/welfare_coupon?goods_sign=${target}`,
+            },
+            fallbackUrl: 'https://p.pinduoduo.com/sf-short',
+          };
+        }
+        tbCalls += 1;
+        await tbGate;
+        if (tbCalls === 1) {
+          throw new Error('transient upstream error');
+        }
+        return {
+          copyCode: '08￥ CZ0010 RetryTpwd￥ https://m.tb.cn/h.retry',
+          fallbackUrl: target,
+        };
+      },
+    };
+
+    const service = new ProductsService(prisma, redis, adaptersService);
+
+    // 1. PDD 并发 4 次缓存未命中请求仅触发 1 次上游转链
+    const pddPromises = [
+      service.resolveOfferJump('offer-pdd-sf'),
+      service.resolveOfferJump('offer-pdd-sf'),
+      service.resolveOfferJump('offer-pdd-sf'),
+      service.resolveOfferJump('offer-pdd-sf'),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(pddCalls, 1);
+    releasePdd();
+    const pddResults = await Promise.all(pddPromises);
+    assert.equal(pddCalls, 1);
+    assert.equal(redis.setCalls.length, 1);
+    for (const result of pddResults) {
+      assert.equal(result.source, 'live');
+      assert.equal(result.miniProgram?.appId, 'wx32540bd863b27570');
+    }
+    assert.equal(service.offerJumpInFlight.size, 0);
+
+    // 2. Taobao 并发 3 次缓存未命中请求仅触发 1 次上游转链；失败降级后 in-flight key 已清理，下一次可重试成功
+    const tbPromises = [
+      service.resolveOfferJump('offer-tb-sf'),
+      service.resolveOfferJump('offer-tb-sf'),
+      service.resolveOfferJump('offer-tb-sf'),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(tbCalls, 1);
+    releaseTb();
+    const tbFirstBatch = await Promise.all(tbPromises);
+    assert.equal(tbCalls, 1);
+    for (const result of tbFirstBatch) {
+      assert.equal(result.source, 'fallback');
+    }
+    assert.equal(service.offerJumpInFlight.size, 0);
+
+    const tbRetry = await service.resolveOfferJump('offer-tb-sf');
+    assert.equal(tbCalls, 2);
+    assert.equal(tbRetry.source, 'live');
+    assert.equal(tbRetry.copyCode, '08￥ CZ0010 RetryTpwd￥ https://m.tb.cn/h.retry');
+    assert.equal(service.offerJumpInFlight.size, 0);
+  });
+});
+
+describe('ProductsService.getDetail', () => {
+  it('fetches latest 120 priceSnapshots in desc order and returns priceHistory in ascending chronological order', async () => {
+    const findUniqueCalls = [];
+    // 模拟数据库按 snapshotDate desc 取最新 120 条（此处用 3 条代表最新窗口，最新日期在前）
+    const descSnapshots = [
+      {
+        snapshotDate: new Date('2026-12-24T00:00:00.000Z'),
+        platform: PlatformCode.TAOBAO,
+        cnyPriceCents: 18500,
+      },
+      {
+        snapshotDate: new Date('2026-12-23T00:00:00.000Z'),
+        platform: PlatformCode.PINDUODUO,
+        cnyPriceCents: 18900,
+      },
+      {
+        snapshotDate: new Date('2026-12-22T00:00:00.000Z'),
+        platform: PlatformCode.TAOBAO,
+        cnyPriceCents: 19500,
+      },
+    ];
+    const originalOrderSnapshotDates = descSnapshots.map((s) => s.snapshotDate.toISOString());
+
+    const prisma = {
+      toyProduct: {
+        async findUnique(args) {
+          findUniqueCalls.push(args);
+          return {
+            id: 'prod-1',
+            name: 'RG 自由高达',
+            series: 'RG',
+            modelCode: 'RG-05',
+            brand: { id: 'b1', nameZh: '万代' },
+            category: 'GUNDAM',
+            coverUrl: 'https://example.com/rg-05.jpg',
+            barcode: null,
+            releaseDate: null,
+            officialCurrency: 'JPY',
+            officialOriginalAmount: 2500,
+            officialPriceCents: 12500,
+            listings: [
+              {
+                id: 'l-1',
+                platform: PlatformCode.TAOBAO,
+                externalItemId: 'tb-1',
+                title: 'RG 自由高达',
+                shopName: '模玩店',
+                condition: 'NEW',
+                currency: 'CNY',
+                originalPriceAmount: 18500,
+                cnyPriceCents: 18500,
+                inStock: true,
+                jumpType: JumpType.H5_LINK,
+                jumpPayload: 'https://item.taobao.com/item.htm?id=1',
+                lastSyncedAt: new Date('2026-12-24T08:00:00.000Z'),
+              },
+            ],
+            priceSnapshots: descSnapshots,
+          };
+        },
+      },
+    };
+
+    const service = new ProductsService(prisma, createMemoryRedis());
+    const detail = await service.getDetail('prod-1');
+
+    assert.equal(findUniqueCalls.length, 1);
+    assert.deepEqual(findUniqueCalls[0].include.priceSnapshots, {
+      orderBy: { snapshotDate: 'desc' },
+      take: 120,
+    });
+    assert.deepEqual(detail.priceHistory, [
+      { date: '2026-12-22', platform: PlatformCode.TAOBAO, cnyPriceCents: 19500 },
+      { date: '2026-12-23', platform: PlatformCode.PINDUODUO, cnyPriceCents: 18900 },
+      { date: '2026-12-24', platform: PlatformCode.TAOBAO, cnyPriceCents: 18500 },
+    ]);
+    // 确认未原地反转 Prisma 返回数组
+    assert.deepEqual(
+      descSnapshots.map((s) => s.snapshotDate.toISOString()),
+      originalOrderSnapshotDates,
+    );
+  });
 });

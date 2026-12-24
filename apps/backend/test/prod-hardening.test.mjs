@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants.js';
@@ -372,5 +373,18 @@ describe('Seed script production guard', () => {
 
     assert.equal(result.status, 1);
     assert.match(result.stderr, /NODE_ENV=production/i);
+  });
+});
+
+describe('Backend Dockerfile Alpine OpenSSL support', () => {
+  it('installs openssl in both builder and runner stages for Prisma v6 musl engine', () => {
+    const dockerfilePath = resolve(process.cwd(), 'Dockerfile');
+    const content = readFileSync(dockerfilePath, 'utf8');
+    const [builderStage = '', runnerStage = ''] = content.split(
+      /FROM\s+node:24-alpine\s+AS\s+runner/i,
+    );
+
+    assert.match(builderStage, /apk add --no-cache openssl/);
+    assert.match(runnerStage, /apk add --no-cache openssl/);
   });
 });

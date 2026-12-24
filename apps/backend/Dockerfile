@@ -1,6 +1,8 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
 
+RUN apk add --no-cache openssl
+
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages/api-types/package.json packages/api-types/
 COPY packages/shared/package.json packages/shared/
@@ -17,6 +19,8 @@ RUN npx --no-install prisma generate && npm run build && npm run build -w @toy-p
 FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+
+RUN apk add --no-cache openssl
 
 COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node packages/api-types/package.json packages/api-types/

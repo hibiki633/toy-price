@@ -6,21 +6,56 @@ import { AuthController } from './auth.controller';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 
+const DEV_JWT_SECRET_FALLBACK = 'toy-price-dev-jwt-secret-change-me';
+const MIN_PRODUCTION_JWT_SECRET_LENGTH = 32;
+const DISALLOWED_PRODUCTION_JWT_SECRET_PATTERNS: readonly RegExp[] = [
+  /^change[_-]?me/i,
+  /^toy-price-dev-jwt-secret/i,
+  /^your[_-]?jwt[_-]?secret/i,
+  /^replace[_-]?me/i,
+  /^dev[_-]?secret/i,
+];
+
+/**
+ * 解析并校验 JWT 签名密钥：生产环境强制要求非空、非占位符/开发默认值且长度至少 32 位
+ */
+export function resolveJwtSecret(configService: ConfigService): string {
+  const nodeEnv = (configService.get<string>('NODE_ENV', 'development') ?? 'development')
+    .trim()
+    .toLowerCase();
+  const secret = (configService.get<string>('JWT_SECRET') ?? '').trim();
+
+  if (nodeEnv === 'production') {
+    if (!secret) {
+      throw new Error('JWT_SECRET must be set in production');
+    }
+    if (DISALLOWED_PRODUCTION_JWT_SECRET_PATTERNS.some((pattern) => pattern.test(secret))) {
+      throw new Error('JWT_SECRET must not use a placeholder or development default in production');
+    }
+    if (secret.length < MIN_PRODUCTION_JWT_SECRET_LENGTH) {
+      throw new Error(
+        `JWT_SECRET must be at least ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters in production`,
+      );
+    }
+    return secret;
+  }
+
+  return secret || DEV_JWT_SECRET_FALLBACK;
+}
+
 @Global()
 @Module({
   imports: [
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        const nodeEnv = configService.get<string>('NODE_ENV', 'development');
-        const secret = configService.get<string>('JWT_SECRET');
-        if (!secret && nodeEnv === 'production') {
-          throw new Error('JWT_SECRET must be set in production');
-        }
+        const secret = resolveJwtSecret(configService);
+        const expiresIn =
+          (configService.get<string>('JWT_EXPIRES_IN', '7d') ?? '7d').trim() || '7d';
         return {
-          secret: secret || 'toy-price-dev-jwt-secret-change-me',
+          secret,
           signOptions: {
-            expiresIn: configService.get<string>('JWT_EXPIRES_IN', '7d') as never,
+            expiresIn: expiresIn as never,
           },
         };
       },

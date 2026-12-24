@@ -15,7 +15,16 @@ export function centsToYuan(cents: number): string {
  * 将元金额转换为整数分（四舍五入）
  */
 export function yuanToCents(yuan: number | string): number {
-  const numeric = typeof yuan === 'string' ? Number(yuan.trim()) : yuan;
+  let numeric: number;
+  if (typeof yuan === 'string') {
+    const trimmed = yuan.trim();
+    if (trimmed === '') {
+      throw new RangeError('yuan must be a finite number');
+    }
+    numeric = Number(trimmed);
+  } else {
+    numeric = yuan;
+  }
   if (!Number.isFinite(numeric)) {
     throw new RangeError('yuan must be a finite number');
   }
