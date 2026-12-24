@@ -28,6 +28,17 @@ export interface OfferPromotionJump {
 /** 单平台关键词检索状态 */
 export type PlatformSearchStatus = 'ok' | 'error' | 'skipped';
 
+/** 单条外部商品刷新状态（区分正常命中、未找到/已下架、上游异常与跳过） */
+export type PlatformFetchStatus = 'ok' | 'not_found' | 'error' | 'skipped';
+
+/** 适配器带状态分类的单条商品刷新结果 */
+export interface AdapterFetchResult {
+  status: PlatformFetchStatus;
+  offer: NormalizedOffer | null;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
 /** 单平台关键词检索可观测元数据 */
 export interface PlatformSearchStat {
   platform: PlatformCode;
@@ -63,5 +74,6 @@ export interface PlatformAdapter {
   searchByKeyword(keyword: string, limit?: number): Promise<NormalizedOffer[]>;
   searchByKeywordWithMeta?(keyword: string, limit?: number): Promise<AdapterSearchResult>;
   fetchByExternalId(externalItemId: string): Promise<NormalizedOffer | null>;
+  fetchByExternalIdWithMeta?(externalItemId: string): Promise<AdapterFetchResult>;
   generatePromotionJump?(target: string): Promise<OfferPromotionJump | null>;
 }

@@ -2367,4 +2367,83 @@ describe('platform adapters', () => {
     assert.deepEqual(allOffers, []);
     assert.equal(mockCalls, 0);
   });
+
+  it('distinguishes ok, not_found, error, and skipped in fetchByExternalIdWithMeta without breaking fetchByExternalId', async (t) => {
+    let tbResponse = {
+      status: 200,
+      payload: { tbk_item_info_get_response: { results: { n_tbk_item: [] } } },
+    };
+    let pddResponse = {
+      status: 200,
+      payload: { goods_detail_response: { goods_details: [] } },
+    };
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('taobao')) {
+        return createJsonResponse(tbResponse.payload, tbResponse.status);
+      }
+      return createJsonResponse(pddResponse.payload, pddResponse.status);
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_PID: 'pid-1',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '0',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+      }),
+    );
+    const service = new AdaptersService(taobao, pdd, new MockAdapter());
+
+    // 1. not_found（上游 200 返回空数组）
+    const tbNotFound = await service.fetchByExternalIdWithMeta('TAOBAO', '10001');
+    assert.equal(tbNotFound.status, 'not_found');
+    assert.equal(tbNotFound.offer, null);
+
+    const pddNotFound = await service.fetchByExternalIdWithMeta('PINDUODUO', 'Y9missing');
+    assert.equal(pddNotFound.status, 'not_found');
+    assert.equal(pddNotFound.offer, null);
+
+    // 2. error（上游 HTTP 502 / API error_response）
+    tbResponse = { status: 502, payload: { message: 'bad gateway' } };
+    const tbErr = await service.fetchByExternalIdWithMeta('TAOBAO', '10001');
+    assert.equal(tbErr.status, 'error');
+    assert.equal(tbErr.offer, null);
+    assert.equal(tbErr.errorCode, 'HTTP_502');
+    // 旧接口保持兼容返回 null
+    assert.equal(await service.fetchByExternalId('TAOBAO', '10001'), null);
+
+    pddResponse = {
+      status: 200,
+      payload: {
+        error_response: {
+          error_code: 50001,
+          sub_code: '40009',
+          sub_msg: '当前duoId被限制使用',
+        },
+      },
+    };
+    const pddRestricted = await service.fetchByExternalIdWithMeta('PINDUODUO', 'Y9pdd1');
+    assert.equal(pddRestricted.status, 'error');
+    assert.equal(pddRestricted.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+
+    // 3. duoId 熔断冷却期间再次拉取返回 skipped（不误计为新错误）
+    const pddSkipped = await service.fetchByExternalIdWithMeta('PINDUODUO', 'Y9pdd1');
+    assert.equal(pddSkipped.status, 'skipped');
+    assert.equal(pddSkipped.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
+  });
 });

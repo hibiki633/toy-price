@@ -259,20 +259,26 @@ export function parseGundamSignals(title: string): GundamSignals {
 
   const brandKey = matchBrandKey(upper, GUNDAM_BRAND_PATTERNS);
 
-  // 1. 先提取并遮罩版本号（同步遮罩 gradeWork 与 codeWork，避免 PGU2.0/MG2.0/RG2.0/HG1.0 紧贴数字阻塞线别边界）
-  let version: string | null = null;
+  // 1. 先全量提取并遮罩版本号（同步遮罩 gradeWork 与 codeWork，避免 PGU2.0/MG2.0/RG2.0/HG1.0 紧贴数字阻塞线别边界，同时识别多版本混写冲突）
+  const versions: string[] = [];
   let gradeWork = upper;
   let codeWork = upper;
   for (const entry of GUNDAM_VERSION_PATTERNS) {
     entry.regex.lastIndex = 0;
-    const match = entry.regex.exec(codeWork);
-    if (match) {
-      version = entry.version;
+    let match: RegExpExecArray | null;
+    while ((match = entry.regex.exec(codeWork)) !== null) {
+      if (match[0].length === 0) {
+        entry.regex.lastIndex += 1;
+        continue;
+      }
+      versions.push(entry.version);
       gradeWork = maskSpan(gradeWork, match.index, match[0].length);
       codeWork = maskSpan(codeWork, match.index, match[0].length);
-      break;
+      entry.regex.lastIndex = match.index + match[0].length;
     }
   }
+  const uniqueVersions = uniqueOrdered(versions);
+  let version: string | null = uniqueVersions[0] ?? null;
   if (!version && PGU_DEFAULT_VERSION_REGEX.test(gradeWork)) {
     version = 'Ver.2.0';
   }
@@ -418,6 +424,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   const internalConflicts: string[] = [];
   if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
   if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
+  if (uniqueVersions.length > 1) internalConflicts.push('multi_version');
   if (uniqueFamilies.length > 1 || uniqueAliases.length > 1) {
     internalConflicts.push('multi_model');
   }
@@ -488,17 +495,24 @@ export function parseBlindBoxSignals(title: string): BlindBoxSignals {
   if (/整套不重复|端盒不重复|不重款|全套不重复/.test(normalized)) determinacies.push('FULL_SET');
   if (/随机盲盒|随机单盒|随机发|盲抽/.test(normalized)) determinacies.push('RANDOM');
 
-  // 提取百分比尺寸
-  let sizePct: number | null = null;
-  if (/1000%/.test(normalized)) sizePct = 1000;
-  else if (/400%/.test(normalized)) sizePct = 400;
+  // 提取百分比尺寸（全量收集，避免 400%/1000% 混写被静默忽略）
+  const sizePcts: number[] = [];
+  if (/(?<!\d)1000%/.test(normalized)) sizePcts.push(1000);
+  if (/(?<!\d)400%/.test(normalized)) sizePcts.push(400);
+  const uniqueSizePcts = uniqueOrdered(sizePcts);
+  const sizePct: number | null = uniqueSizePcts[0] ?? null;
 
-  // 提取代数/版本
-  let edition: string | null = null;
-  if (/一代|第一代|第一弹|(?<![A-Z0-9])V1(?![A-Z0-9])/i.test(normalized)) edition = '1';
-  else if (/二代|第二代|第二弹|(?<![A-Z0-9])V2(?![A-Z0-9])/i.test(normalized)) edition = '2';
-  else if (/三代|第三代|第三弹|(?<![A-Z0-9])V3(?![A-Z0-9])/i.test(normalized)) edition = '3';
-  else if (/复刻/.test(normalized)) edition = 'REISSUE';
+  // 提取代数/版本（全量收集，避免多代数/复刻混写被静默忽略）
+  const editions: string[] = [];
+  if (/一代|第一代|第一弹|(?<![A-Z0-9])V1(?![A-Z0-9])/i.test(normalized)) editions.push('1');
+  if (/二代|第二代|第二弹|(?<![A-Z0-9])V2(?![A-Z0-9])/i.test(normalized)) editions.push('2');
+  if (/三代|第三代|第三弹|(?<![A-Z0-9])V3(?![A-Z0-9])/i.test(normalized)) editions.push('3');
+  if (/复刻/.test(normalized)) editions.push('REISSUE');
+  const uniqueEditions = uniqueOrdered(editions);
+  const edition: string | null = uniqueEditions[0] ?? null;
+
+  // 检测合拍/多款/任选等跨 SKU 选款链接风险词
+  const bundleTerms = extractBundleTerms(normalized);
 
   // 提取纯系列名（剥离品牌、IP、通用噪词）
   let seriesWork = normalized;
@@ -517,6 +531,9 @@ export function parseBlindBoxSignals(title: string): BlindBoxSignals {
     internalConflicts.push('multi_spec');
   }
   if (determinacies.length > 1) internalConflicts.push('multi_determinacy');
+  if (uniqueSizePcts.length > 1) internalConflicts.push('multi_size_pct');
+  if (uniqueEditions.length > 1) internalConflicts.push('multi_edition');
+  if (bundleTerms.length > 0) internalConflicts.push('bundle_conflict');
 
   return {
     brandKey,

@@ -2456,4 +2456,83 @@ describe('offer-matcher pure functions', () => {
     assert.equal(tieSeatRes.confidence, 'AMBIGUOUS');
     assert.equal(tieSeatRes.reason, 'ambiguous_margin');
   });
+
+  it('flags multi-version gundam and multi-size/multi-edition/bundle blind-box conflicts as AMBIGUOUS (audit #11)', () => {
+    // 1. 高达多版本混写（1.0 + 2.0）触发 multi_version -> AMBIGUOUS / title_internal_conflict
+    const multiVersionTitle = '万代 MG 自由高达 1.0 2.0 可选';
+    const multiVersionSig = parseOfferSignals(multiVersionTitle);
+    assert.equal(multiVersionSig.category, 'GUNDAM');
+    assert.ok(multiVersionSig.gundam.internalConflicts.includes('multi_version'));
+
+    const multiVersionRes = classifyOffer(
+      makeOffer({ title: multiVersionTitle }),
+      products,
+      'ok',
+      policy,
+    );
+    assert.equal(multiVersionRes.confidence, 'AMBIGUOUS');
+    assert.equal(multiVersionRes.reason, 'title_internal_conflict');
+    assert.ok(multiVersionRes.warnings.includes('multi_version'));
+
+    // 同一版本中英文同写（Ver.Ka + 卡版）不误报 multi_version
+    const singleVersionDupRes = classifyOffer(
+      makeOffer({ title: '万代 MG 1/100 RX-93 ν高达 Ver.Ka 卡版' }),
+      products,
+      'ok',
+      policy,
+    );
+    assert.equal(singleVersionDupRes.confidence, 'MATCHED');
+    assert.equal(singleVersionDupRes.productId, 'prod-rx93-ka');
+
+    // 2. 盲盒多尺寸百分比混写（400% + 1000%）触发 multi_size_pct -> AMBIGUOUS / title_internal_conflict
+    const multiSizeTitle = '泡泡玛特 MEGA SPACE MOLLY 400% 1000% 宇航员';
+    const multiSizeSig = parseOfferSignals(multiSizeTitle);
+    assert.equal(multiSizeSig.category, 'BLIND_BOX');
+    assert.ok(multiSizeSig.blindBox.internalConflicts.includes('multi_size_pct'));
+
+    const multiSizeRes = classifyOffer(
+      makeOffer({ title: multiSizeTitle }),
+      products,
+      'ok',
+      policy,
+    );
+    assert.equal(multiSizeRes.confidence, 'AMBIGUOUS');
+    assert.equal(multiSizeRes.reason, 'title_internal_conflict');
+    assert.ok(multiSizeRes.warnings.includes('multi_size_pct'));
+
+    // 3. 盲盒多代数/复刻混写（一代 二代 / 一代 复刻）触发 multi_edition -> AMBIGUOUS / title_internal_conflict
+    for (const multiEditionTitle of [
+      '泡泡玛特 MOLLY 开学季 一代 二代 盲盒 单盒',
+      '泡泡玛特 MOLLY 开学季 一代 复刻 盲盒 单盒',
+    ]) {
+      const sig = parseOfferSignals(multiEditionTitle);
+      assert.equal(sig.category, 'BLIND_BOX');
+      assert.ok(
+        sig.blindBox.internalConflicts.includes('multi_edition'),
+        `expected multi_edition for: ${multiEditionTitle}`,
+      );
+      const res = classifyOffer(makeOffer({ title: multiEditionTitle }), products, 'ok', policy);
+      assert.equal(res.confidence, 'AMBIGUOUS');
+      assert.equal(res.reason, 'title_internal_conflict');
+      assert.ok(res.warnings.includes('multi_edition'));
+    }
+
+    // 4. 盲盒多款/任选/合集/合拍/拍前联系等选款风险词触发 bundle_conflict -> AMBIGUOUS / title_internal_conflict
+    for (const bundleTitle of [
+      '泡泡玛特 LABUBU 心动马卡龙 盲盒 多款任选',
+      '泡泡玛特 SKULLPANDA 温度系列盲盒 合集 拍前联系',
+      '泡泡玛特 MOLLY 开学季 一代 盲盒 单盒 合拍',
+    ]) {
+      const sig = parseOfferSignals(bundleTitle);
+      assert.equal(sig.category, 'BLIND_BOX');
+      assert.ok(
+        sig.blindBox.internalConflicts.includes('bundle_conflict'),
+        `expected bundle_conflict for: ${bundleTitle}`,
+      );
+      const res = classifyOffer(makeOffer({ title: bundleTitle }), products, 'ok', policy);
+      assert.equal(res.confidence, 'AMBIGUOUS');
+      assert.equal(res.reason, 'title_internal_conflict');
+      assert.ok(res.warnings.includes('bundle_conflict'));
+    }
+  });
 });

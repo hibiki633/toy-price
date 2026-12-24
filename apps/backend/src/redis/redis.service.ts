@@ -96,6 +96,19 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** 仅在当前持有者仍持有锁时续期分布式锁（CAS 语义，不匹配或异常时返回 false） */
+  async renewLock(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    try {
+      const safeTtl = Math.max(1, Math.trunc(ttlSeconds));
+      const script =
+        'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end';
+      const result = await this.client.eval(script, 1, key, token, String(safeTtl));
+      return Number(result) === 1;
+    } catch {
+      return false;
+    }
+  }
+
   /** 仅释放当前持有者对应的分布式锁 */
   async releaseLock(key: string, token: string): Promise<void> {
     try {

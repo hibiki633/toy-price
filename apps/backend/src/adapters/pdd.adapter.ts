@@ -5,6 +5,7 @@ import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
+  AdapterFetchResult,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -643,16 +644,28 @@ export class PddAdapter implements PlatformAdapter {
   }
 
   async fetchByExternalId(externalItemId: string): Promise<NormalizedOffer | null> {
+    const result = await this.fetchByExternalIdWithMeta(externalItemId);
+    return result.offer;
+  }
+
+  async fetchByExternalIdWithMeta(externalItemId: string): Promise<AdapterFetchResult> {
     const normalizedId = externalItemId.trim();
     if (!normalizedId) {
-      return null;
+      return { status: 'skipped', offer: null, errorCode: 'EMPTY_ID' };
     }
     if (!this.isConfigured) {
       this.logger.debug(`PddAdapter 未配置凭据，跳过商品查询: ${normalizedId}`);
-      return null;
+      return { status: 'skipped', offer: null, errorCode: 'NOT_CONFIGURED' };
     }
-    if (this.getActiveDuoLimitCooldownRemainingMs() > 0) {
-      return null;
+    const remainingCooldownMs = this.getActiveDuoLimitCooldownRemainingMs();
+    if (remainingCooldownMs > 0) {
+      const skipped = this.buildDuoLimitCircuitOpenOutcome(remainingCooldownMs);
+      return {
+        status: 'skipped',
+        offer: null,
+        errorCode: skipped.ok ? PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE : skipped.errorCode,
+        errorMessage: skipped.ok ? undefined : skipped.errorMessage,
+      };
     }
 
     const pid = this.configService.get<string>('PDD_PID')?.trim();
@@ -667,13 +680,26 @@ export class PddAdapter implements PlatformAdapter {
       ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
-    const data = await this.request('pdd.ddk.goods.detail', businessParams, {
+    const outcome = await this.requestWithOutcome('pdd.ddk.goods.detail', businessParams, {
       respectDuoLimitCooldown: true,
       manageDuoLimitCooldown: true,
     });
-    const items = data?.goods_detail_response?.goods_details ?? [];
+    if (!outcome.ok) {
+      return {
+        status: outcome.skipped ? 'skipped' : 'error',
+        offer: null,
+        errorCode: outcome.errorCode,
+        errorMessage: outcome.errorMessage,
+      };
+    }
+
+    const items = outcome.data?.goods_detail_response?.goods_details ?? [];
     const first = items[0];
-    return first ? mapPddItemToOffer(first) : null;
+    const offer = first ? mapPddItemToOffer(first) : null;
+    if (!offer) {
+      return { status: 'not_found', offer: null };
+    }
+    return { status: 'ok', offer };
   }
 
   async generatePromotionJump(externalItemId: string): Promise<OfferPromotionJump | null> {

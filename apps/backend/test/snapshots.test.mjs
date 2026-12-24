@@ -11,6 +11,9 @@ import {
   selectProductsForScheduledSync,
   shouldPreserveExistingTaobaoJump,
 } from '../dist/snapshots/snapshots.service.js';
+import { RedisService } from '../dist/redis/redis.service.js';
+import { AdaptersService } from '../dist/adapters/adapters.service.js';
+import { MockAdapter } from '../dist/adapters/mock.adapter.js';
 import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
 
 function createConfig(values = {}) {
@@ -1576,7 +1579,11 @@ describe('SnapshotsService', () => {
 
     const prisma = {
       toyProduct: {
-        async findMany() {
+        async findMany(args) {
+          const ids = args?.where?.id?.in;
+          if (Array.isArray(ids)) {
+            return catalog.filter((item) => ids.includes(item.id));
+          }
           return catalog;
         },
       },
@@ -1748,7 +1755,11 @@ describe('SnapshotsService', () => {
 
     const prisma = {
       toyProduct: {
-        async findMany() {
+        async findMany(args) {
+          const ids = args?.where?.id?.in;
+          if (Array.isArray(ids)) {
+            return catalog.filter((item) => ids.includes(item.id));
+          }
           return catalog;
         },
       },
@@ -1965,5 +1976,344 @@ describe('SnapshotsService', () => {
     assert.equal(overrideSummary.scheduling?.bypassed, true);
     assert.equal(overrideSummary.scheduling?.selectedCount, 1);
     assert.deepEqual(fetchCalls, ['TAOBAO:tb-manual-1', 'PINDUODUO:pdd-manual-1']);
+  });
+
+  it('surfaces upstream errors from fetchByExternalIdWithMeta and prevents zombie due loops on null/not_found and repeated failures', async () => {
+    let clockMs = Date.parse('2026-12-24T12:00:00Z');
+    const staleSyncedAt = new Date(clockMs - 48 * 3_600_000);
+    const fetchCalls = [];
+    const warnLogs = [];
+    const errorLogs = [];
+    let tbMode = 'error';
+
+    const taobaoAdapter = {
+      platform: 'TAOBAO',
+      isConfigured: true,
+      async searchByKeyword() {
+        return [];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+      async fetchByExternalIdWithMeta(externalItemId) {
+        fetchCalls.push(`TAOBAO:${externalItemId}`);
+        if (tbMode === 'error') {
+          return {
+            status: 'error',
+            offer: null,
+            errorCode: 'HTTP_502',
+            errorMessage: 'HTTP 502 upstream gateway error',
+          };
+        }
+        if (tbMode === 'not_found') {
+          return { status: 'not_found', offer: null };
+        }
+        return {
+          status: 'ok',
+          offer: {
+            platform: 'TAOBAO',
+            externalItemId,
+            title: '恢复正常报价',
+            condition: 'NEW',
+            currency: 'CNY',
+            originalPriceAmount: 19900,
+            inStock: true,
+            jumpType: 'H5_LINK',
+            jumpPayload: `https://s.click.taobao.com/${externalItemId}`,
+          },
+        };
+      },
+    };
+    const pddAdapter = {
+      platform: 'PINDUODUO',
+      isConfigured: false,
+      async searchByKeyword() {
+        return [];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+    const adapters = new AdaptersService(taobaoAdapter, pddAdapter, new MockAdapter());
+
+    const catalog = [
+      {
+        id: 'p-err',
+        name: '上游故障测试款',
+        modelCode: 'ERR-LOOP',
+        listings: [{ inStock: true, lastSyncedAt: staleSyncedAt }],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+      {
+        id: 'p-delisted',
+        name: '已下架空返回测试款',
+        modelCode: 'DELISTED-1',
+        listings: [{ inStock: true, lastSyncedAt: staleSyncedAt }],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+    ];
+    const listingsByProduct = new Map([
+      [
+        'p-err',
+        [{ id: 'l-err', productId: 'p-err', platform: 'TAOBAO', externalItemId: 'tb-err' }],
+      ],
+      [
+        'p-delisted',
+        [
+          {
+            id: 'l-delisted',
+            productId: 'p-delisted',
+            platform: 'TAOBAO',
+            externalItemId: 'tb-delisted',
+          },
+        ],
+      ],
+    ]);
+
+    const prisma = {
+      toyProduct: {
+        async findMany(args) {
+          const ids = args?.where?.id?.in;
+          if (Array.isArray(ids)) {
+            return catalog.filter((item) => ids.includes(item.id));
+          }
+          return catalog;
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId) {
+            return listingsByProduct.get(args.where.productId) ?? [];
+          }
+          return [];
+        },
+        async update(args) {
+          for (const product of catalog) {
+            const target = listingsByProduct
+              .get(product.id)
+              ?.find((item) => item.id === args.where.id);
+            if (target) {
+              product.listings[0].lastSyncedAt = args.data.lastSyncedAt;
+            }
+          }
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({
+        SNAPSHOT_PLATFORM_FAILURE_ALERT_THRESHOLD: '1',
+        SNAPSHOT_RUN_FAILURE_RATE_ALERT_THRESHOLD: '0.5',
+        SYNC_TIER_WARM_INTERVAL_HOURS: '24',
+      }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { now: () => new Date(clockMs) },
+    );
+    service.logger.warn = (msg) => warnLogs.push(String(msg));
+    service.logger.error = (msg) => errorLogs.push(String(msg));
+
+    // 1. 上游返回 status=error 时不再盲区静默：errors/failureRate/platformStats/[SNAPSHOT_ALERT] 全部准确暴露
+    const run1 = await service.runScheduledSync(new Date(clockMs), { productIds: ['p-err'] });
+    assert.equal(run1.listingsChecked, 1);
+    assert.equal(run1.listingsUpdated, 0);
+    assert.equal(run1.errors, 1);
+    assert.equal(run1.failureRate, 1);
+    assert.equal(run1.failureBreakdown?.byPlatform?.TAOBAO, 1);
+    assert.equal(service.getStatus().failures.byPlatform.TAOBAO.totalFailures, 1);
+    assert.equal(service.getStatus().failures.byPlatform.TAOBAO.consecutiveFailures, 1);
+    assert.equal(
+      errorLogs.some((line) => line.includes('[SNAPSHOT_ALERT] type=platform_consecutive_failures')),
+      true,
+    );
+
+    // 2. 5 分钟内再次调度：p-err 处于异常退避冷却窗口，不会无限重复打上游烧配额
+    fetchCalls.length = 0;
+    clockMs += 5 * 60_000;
+    const run2 = await service.runScheduledSync(new Date(clockMs), { productIds: ['p-err'] });
+    assert.deepEqual(fetchCalls, []);
+    assert.equal(run2.scheduling?.dueCount, 0);
+    assert.equal(run2.scheduling?.skippedNotDue, 1);
+
+    // 3. 超过 15 分钟冷却窗口后恢复重试并成功清零错误冷却
+    tbMode = 'ok';
+    clockMs += 15 * 60_000;
+    const run3 = await service.runScheduledSync(new Date(clockMs), { productIds: ['p-err'] });
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-err']);
+    assert.equal(run3.errors, 0);
+    assert.equal(run3.listingsUpdated, 1);
+    assert.equal(service.getStatus().failures.byPlatform.TAOBAO.consecutiveFailures, 0);
+
+    // 4. 已有旧 lastSyncedAt 的下架商品返回 not_found/null：记告警日志但不计为平台错误，且记录尝试时间避免下一轮无限 due
+    tbMode = 'not_found';
+    fetchCalls.length = 0;
+    warnLogs.length = 0;
+    const delistedRun1 = await service.runScheduledSync(new Date(clockMs), {
+      productIds: ['p-delisted'],
+    });
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-delisted']);
+    assert.equal(delistedRun1.listingsChecked, 1);
+    assert.equal(delistedRun1.listingsUpdated, 0);
+    assert.equal(delistedRun1.errors, 0);
+    assert.equal(
+      warnLogs.some((line) => line.includes('报价未返回或可能已下架') && line.includes('tb-delisted')),
+      true,
+    );
+
+    // 6 小时后仍在 WARM 24h 周期内，不应被当作僵尸商品反复拉取
+    fetchCalls.length = 0;
+    clockMs += 6 * 3_600_000;
+    const delistedRun2 = await service.runScheduledSync(new Date(clockMs), {
+      productIds: ['p-delisted'],
+    });
+    assert.deepEqual(fetchCalls, []);
+    assert.equal(delistedRun2.scheduling?.dueCount, 0);
+    assert.equal(delistedRun2.scheduling?.skippedNotDue, 1);
+
+    // 满 24 小时后正常重新到期检查
+    clockMs += 18 * 3_600_000;
+    const delistedRun3 = await service.runScheduledSync(new Date(clockMs), {
+      productIds: ['p-delisted'],
+    });
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-delisted']);
+    assert.equal(delistedRun3.scheduling?.dueCount, 1);
+  });
+
+  it('renews distributed lock periodically via Lua CAS during scheduled sync and clears timer in finally', async () => {
+    // 1. 直接验证 RedisService.renewLock 的 Lua CAS 行为与异常降级
+    const redisService = new RedisService(createConfig());
+    const evalCalls = [];
+    let evalMode = 'match';
+    redisService.client = {
+      status: 'end',
+      async eval(script, numKeys, key, token, ttl) {
+        evalCalls.push({ script, numKeys, key, token, ttl });
+        if (evalMode === 'error') {
+          throw new Error('redis down');
+        }
+        return evalMode === 'match' ? 1 : 0;
+      },
+      async quit() {},
+      disconnect() {},
+    };
+
+    assert.equal(await redisService.renewLock('snapshots:sync:lock', 'tok-1', 300), true);
+    assert.equal(evalCalls.length, 1);
+    assert.equal(evalCalls[0].numKeys, 1);
+    assert.equal(evalCalls[0].key, 'snapshots:sync:lock');
+    assert.equal(evalCalls[0].token, 'tok-1');
+    assert.equal(evalCalls[0].ttl, '300');
+    assert.equal(evalCalls[0].script.includes('redis.call("get", KEYS[1]) == ARGV[1]'), true);
+    assert.equal(evalCalls[0].script.includes('redis.call("expire", KEYS[1], ARGV[2])'), true);
+
+    evalMode = 'mismatch';
+    assert.equal(await redisService.renewLock('snapshots:sync:lock', 'tok-wrong', 300), false);
+
+    evalMode = 'error';
+    assert.equal(await redisService.renewLock('snapshots:sync:lock', 'tok-1', 300), false);
+
+    // 2. 验证 SnapshotsService.runScheduledSync 启动锁续期心跳并在正常完成/异常退出时都在 finally 清理定时器
+    const events = [];
+    let acquiredToken = null;
+    let shouldThrowInCapture = false;
+
+    const prisma = {
+      platformListing: {
+        async findMany() {
+          await new Promise((resolve) => setTimeout(resolve, 65));
+          if (shouldThrowInCapture) {
+            throw new Error('db connection lost during snapshot capture');
+          }
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock(key, token, ttl) {
+        acquiredToken = token;
+        events.push(`acquire:${key}:${ttl}`);
+        return true;
+      },
+      async renewLock(key, token, ttl) {
+        assert.equal(key, 'snapshots:sync:lock');
+        assert.equal(token, acquiredToken);
+        assert.equal(ttl, 300);
+        events.push('renew');
+        return true;
+      },
+      async releaseLock(key, token) {
+        assert.equal(key, 'snapshots:sync:lock');
+        assert.equal(token, acquiredToken);
+        events.push('release');
+      },
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [],
+      hasConfiguredAdapter: () => false,
+    };
+
+    const service = new SnapshotsService(
+      createConfig(),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { lockRenewIntervalMs: 20 },
+    );
+
+    const summary = await service.runScheduledSync(new Date('2026-12-24T12:00:00Z'));
+    assert.equal(summary.skipped, false);
+    const renewCountAfterRun = events.filter((e) => e === 'renew').length;
+    assert.ok(renewCountAfterRun >= 1, `expected at least 1 lock renewal, got ${renewCountAfterRun}`);
+    assert.equal(events[events.length - 1], 'release');
+
+    // 等待超过 2 个续期间隔，确认定时器已被清理，不再触发 renewLock
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(events.filter((e) => e === 'renew').length, renewCountAfterRun);
+
+    // 异常分支下同样必须在 finally 清理定时器并释放锁
+    events.length = 0;
+    shouldThrowInCapture = true;
+    await assert.rejects(
+      () => service.runScheduledSync(new Date('2026-12-24T13:00:00Z')),
+      /db connection lost during snapshot capture/,
+    );
+    const renewCountAfterError = events.filter((e) => e === 'renew').length;
+    assert.ok(
+      renewCountAfterError >= 1,
+      `expected at least 1 lock renewal before error, got ${renewCountAfterError}`,
+    );
+    assert.equal(events[events.length - 1], 'release');
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(events.filter((e) => e === 'renew').length, renewCountAfterError);
   });
 });

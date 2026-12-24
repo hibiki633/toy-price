@@ -47,6 +47,12 @@ const SYNC_TIER_PRIORITY: Record<SyncTier, number> = {
 };
 const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
 const SNAPSHOT_LOCK_TTL_SECONDS = 300;
+const DEFAULT_SNAPSHOT_LOCK_RENEW_INTERVAL_MS = Math.max(
+  10_000,
+  Math.floor((SNAPSHOT_LOCK_TTL_SECONDS * 1000) / 3),
+);
+const DEFAULT_SYNC_ERROR_COOLDOWN_BASE_MS = 15 * 60 * 1000;
+const MAX_SYNC_ERROR_COOLDOWN_MS = 6 * HOUR_MS;
 const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
@@ -230,6 +236,7 @@ export interface SnapshotSchedulingSummary {
 
 export interface SnapshotsRuntimeOptions {
   now?: () => Date | number;
+  lockRenewIntervalMs?: number;
 }
 
 export interface RunScheduledSyncOptions {
@@ -248,6 +255,7 @@ export interface SyncProductTierSignals {
 export interface SyncProductScheduleInput extends SyncProductTierSignals {
   id: string;
   lastSyncedAt: Date | null;
+  retryAfterAt?: Date | null;
 }
 
 export interface ScheduledSyncCandidate<T extends SyncProductScheduleInput> {
@@ -337,14 +345,21 @@ export function classifySyncTier(signals: SyncProductTierSignals): SyncTier {
 }
 
 /**
- * 判断商品在当前时钟下是否达到其分层同步周期（lastSyncedAt 为 null 视为立即到期）
+ * 判断商品在当前时钟下是否达到其分层同步周期（lastSyncedAt 为 null 视为立即到期；若处于异常退避冷却窗口内则暂不到期）
  */
 export function isProductSyncDue(
   tier: SyncTier,
   lastSyncedAt: Date | null,
   now: Date,
   intervalsHours: Record<SyncTier, number>,
+  retryAfterAt?: Date | null,
 ): boolean {
+  if (retryAfterAt) {
+    const retryAfterMs = retryAfterAt.getTime();
+    if (Number.isFinite(retryAfterMs) && now.getTime() < retryAfterMs) {
+      return false;
+    }
+  }
   if (!lastSyncedAt) {
     return true;
   }
@@ -375,7 +390,15 @@ export function selectProductsForScheduledSync<T extends SyncProductScheduleInpu
   for (const product of products) {
     const tier = classifySyncTier(product);
     tierCounts[tier] += 1;
-    if (isProductSyncDue(tier, product.lastSyncedAt, now, policy.intervalsHours)) {
+    if (
+      isProductSyncDue(
+        tier,
+        product.lastSyncedAt,
+        now,
+        policy.intervalsHours,
+        product.retryAfterAt,
+      )
+    ) {
       dueByTier[tier] += 1;
       dueCandidates.push({ product, tier });
     }
@@ -457,6 +480,7 @@ interface SyncProductListingsInternalOptions {
 interface SyncProductListingsInternalResult {
   checked: number;
   updated: number;
+  notFound: number;
   errors: number;
   skippedByTier: number;
   skippedByCircuitBreaker: number;
@@ -579,7 +603,12 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
   private totalFailedRuns = 0;
   private readonly platformStats = new Map<PlatformCode, PlatformFailureStats>();
   private readonly lastCleanAttemptByProduct = new Map<string, number>();
+  private readonly syncErrorCooldownByProduct = new Map<
+    string,
+    { consecutiveErrors: number; retryAfterMs: number }
+  >();
   private readonly nowFn: () => Date;
+  private readonly lockRenewIntervalMs: number;
   private readonly stageStats = new Map<SnapshotSyncStage, StageFailureStats>(
     ALL_SYNC_STAGES.map((stage) => [
       stage,
@@ -611,6 +640,13 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       const value = runtimeOptions.now();
       return value instanceof Date ? new Date(value.getTime()) : new Date(value);
     };
+    const configuredRenewMs = runtimeOptions?.lockRenewIntervalMs;
+    this.lockRenewIntervalMs =
+      typeof configuredRenewMs === 'number' &&
+      Number.isFinite(configuredRenewMs) &&
+      configuredRenewMs > 0
+        ? Math.trunc(configuredRenewMs)
+        : DEFAULT_SNAPSHOT_LOCK_RENEW_INTERVAL_MS;
   }
 
   get isEnabled(): boolean {
@@ -827,13 +863,25 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const dbLastSyncedAt = latestSyncedMs !== null ? new Date(latestSyncedMs) : null;
-    if (dbLastSyncedAt !== null) {
+    const recordedCleanMs = this.lastCleanAttemptByProduct.get(row.id);
+    if (
+      dbLastSyncedAt !== null &&
+      recordedCleanMs !== undefined &&
+      dbLastSyncedAt.getTime() >= recordedCleanMs
+    ) {
       this.lastCleanAttemptByProduct.delete(row.id);
     }
-    const fallbackAttemptMs =
-      dbLastSyncedAt === null ? this.lastCleanAttemptByProduct.get(row.id) : undefined;
-    const effectiveLastSyncedAt =
-      dbLastSyncedAt ?? (fallbackAttemptMs !== undefined ? new Date(fallbackAttemptMs) : null);
+    const effectiveAttemptMs = this.lastCleanAttemptByProduct.get(row.id);
+    let effectiveLastSyncedAt = dbLastSyncedAt;
+    if (
+      effectiveAttemptMs !== undefined &&
+      (effectiveLastSyncedAt === null || effectiveAttemptMs > effectiveLastSyncedAt.getTime())
+    ) {
+      effectiveLastSyncedAt = new Date(effectiveAttemptMs);
+    }
+
+    const errorCooldown = this.syncErrorCooldownByProduct.get(row.id);
+    const retryAfterAt = errorCooldown ? new Date(errorCooldown.retryAfterMs) : null;
 
     const favoriteCount =
       typeof row._count?.favorites === 'number'
@@ -857,6 +905,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       inStockListingCount,
       dbLastSyncedAt,
       lastSyncedAt: effectiveLastSyncedAt,
+      retryAfterAt,
     };
   }
 
@@ -1078,6 +1127,9 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       allowPdd: true,
       respectPddCircuitBreaker: false,
     });
+    if (result.errors === 0 && result.updated > 0) {
+      this.syncErrorCooldownByProduct.delete(productId);
+    }
     return {
       checked: result.checked,
       updated: result.updated,
@@ -1100,6 +1152,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
 
     let checked = 0;
     let updated = 0;
+    let notFound = 0;
     let errors = 0;
     let skippedByTier = 0;
     let skippedByCircuitBreaker = 0;
@@ -1129,11 +1182,40 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       const itemStartedAtMs = Date.now();
 
       try {
-        const offer = await this.adaptersService.fetchByExternalId(
-          platform,
-          listing.externalItemId,
-        );
+        let offer = null;
+        if (typeof this.adaptersService.fetchByExternalIdWithMeta === 'function') {
+          const fetchResult = await this.adaptersService.fetchByExternalIdWithMeta(
+            platform,
+            listing.externalItemId,
+          );
+          if (fetchResult.status === 'skipped') {
+            checked -= 1;
+            platformStats.totalChecks -= 1;
+            if (
+              platform === PlatformCode.PINDUODUO &&
+              fetchResult.errorCode === 'CIRCUIT_OPEN_DUO_LIMIT'
+            ) {
+              skippedByCircuitBreaker += 1;
+            }
+            continue;
+          }
+          if (fetchResult.status === 'error') {
+            const detail = fetchResult.errorCode
+              ? `[${fetchResult.errorCode}] ${fetchResult.errorMessage ?? 'upstream fetch failed'}`
+              : (fetchResult.errorMessage ?? 'upstream fetch failed');
+            throw new Error(detail);
+          }
+          offer = fetchResult.offer;
+        } else {
+          offer = await this.adaptersService.fetchByExternalId(platform, listing.externalItemId);
+        }
+
         if (!offer) {
+          notFound += 1;
+          const durationMs = Date.now() - itemStartedAtMs;
+          this.logger.warn(
+            `报价未返回或可能已下架 stage=sync_listings platform=${platform} productId=${productId} externalItemId=${listing.externalItemId} durationMs=${durationMs}`,
+          );
           continue;
         }
 
@@ -1201,7 +1283,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    return { checked, updated, errors, skippedByTier, skippedByCircuitBreaker };
+    return { checked, updated, notFound, errors, skippedByTier, skippedByCircuitBreaker };
   }
 
   /**
@@ -1325,6 +1407,37 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     }
 
     this.isRunning = true;
+    let lockRenewTimer: NodeJS.Timeout | null = null;
+    if (typeof this.redisService.renewLock === 'function') {
+      let isRenewing = false;
+      lockRenewTimer = setInterval(() => {
+        if (isRenewing || !lockRenewTimer) {
+          return;
+        }
+        isRenewing = true;
+        void Promise.resolve()
+          .then(() =>
+            this.redisService.renewLock(SNAPSHOT_LOCK_KEY, lockToken, SNAPSHOT_LOCK_TTL_SECONDS),
+          )
+          .then((renewed) => {
+            if (!renewed && lockRenewTimer) {
+              this.logger.warn(
+                `分布式锁续期未生效 stage=scheduled_sync snapshotDate=${dateStr}`,
+              );
+            }
+          })
+          .catch((renewError: unknown) => {
+            const sanitizedError = sanitizeErrorSummary(renewError);
+            this.logger.warn(
+              `分布式锁续期异常 stage=scheduled_sync snapshotDate=${dateStr} error="${sanitizedError}"`,
+            );
+          })
+          .finally(() => {
+            isRenewing = false;
+          });
+      }, this.lockRenewIntervalMs);
+      lockRenewTimer.unref?.();
+    }
     let listingsChecked = 0;
     let listingsUpdated = 0;
     let discoveredMatched = 0;
@@ -1555,6 +1668,8 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
           const { product, tier } = candidate;
           const pddAllowedByTier = bypassed || pddTierSet.has(tier);
           const productStartedAtMs = Date.now();
+          let productUpdated = 0;
+          let productSkippedByBreaker = 0;
           try {
             const result = await this.syncProductListingsInternal(product.id, runContext, {
               now: date,
@@ -1563,6 +1678,8 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
             });
             listingsChecked += result.checked;
             listingsUpdated += result.updated;
+            productUpdated = result.updated;
+            productSkippedByBreaker = result.skippedByCircuitBreaker;
             errors += result.errors;
             pddSkippedByTier += result.skippedByTier;
             pddSkippedByCircuitBreaker += result.skippedByCircuitBreaker;
@@ -1592,8 +1709,26 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
             );
           }
 
-          if (product.dbLastSyncedAt === null && (productErrorsById.get(product.id) ?? 0) === 0) {
-            this.lastCleanAttemptByProduct.set(product.id, date.getTime());
+          const productErrorCount = productErrorsById.get(product.id) ?? 0;
+          if (productErrorCount === 0) {
+            this.syncErrorCooldownByProduct.delete(product.id);
+            if (
+              productSkippedByBreaker === 0 &&
+              (product.dbLastSyncedAt === null || productUpdated === 0)
+            ) {
+              this.lastCleanAttemptByProduct.set(product.id, date.getTime());
+            }
+          } else {
+            const prevCooldown = this.syncErrorCooldownByProduct.get(product.id);
+            const consecutiveErrors = (prevCooldown?.consecutiveErrors ?? 0) + 1;
+            const tierIntervalMs = Math.max(1, policy.intervalsHours[tier]) * HOUR_MS;
+            const backoffMs =
+              DEFAULT_SYNC_ERROR_COOLDOWN_BASE_MS * 2 ** Math.min(consecutiveErrors - 1, 5);
+            const cooldownMs = Math.min(tierIntervalMs, MAX_SYNC_ERROR_COOLDOWN_MS, backoffMs);
+            this.syncErrorCooldownByProduct.set(product.id, {
+              consecutiveErrors,
+              retryAfterMs: date.getTime() + cooldownMs,
+            });
           }
         }
 
@@ -1701,6 +1836,10 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       );
       throw error;
     } finally {
+      if (lockRenewTimer) {
+        clearInterval(lockRenewTimer);
+        lockRenewTimer = null;
+      }
       this.isRunning = false;
       try {
         await this.redisService.releaseLock(SNAPSHOT_LOCK_KEY, lockToken);

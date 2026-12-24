@@ -6,6 +6,7 @@ import { MockAdapter } from './mock.adapter';
 import { filterAndDedupeOffers, type OfferFilterOptions } from './offer-filter';
 import { PddAdapter } from './pdd.adapter';
 import type {
+  AdapterFetchResult,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -111,6 +112,39 @@ export class AdaptersService {
       const message = sanitizeErrorSummary(error);
       this.logger.warn(`平台 ${platform} 拉取商品 ${externalItemId} 失败: ${message}`);
       return null;
+    }
+  }
+
+  /**
+   * 按外部商品 ID 拉取单个平台最新报价并返回结构化状态（区分正常命中、未找到/已下架、上游异常与跳过）
+   */
+  async fetchByExternalIdWithMeta(
+    platform: PlatformCode,
+    externalItemId: string,
+  ): Promise<AdapterFetchResult> {
+    const adapter = this.adapters.get(platform);
+    if (!adapter || !adapter.isConfigured) {
+      return { status: 'skipped', offer: null, errorCode: 'NOT_CONFIGURED' };
+    }
+
+    try {
+      if (typeof adapter.fetchByExternalIdWithMeta === 'function') {
+        return await adapter.fetchByExternalIdWithMeta(externalItemId);
+      }
+      const offer = await adapter.fetchByExternalId(externalItemId);
+      return offer ? { status: 'ok', offer } : { status: 'not_found', offer: null };
+    } catch (error) {
+      const errorCode = inferAdapterErrorCode(error);
+      const errorMessage = sanitizeErrorSummary(error);
+      this.logger.warn(
+        `平台 ${platform} 拉取商品 ${externalItemId} 失败 code=${errorCode}: ${errorMessage}`,
+      );
+      return {
+        status: 'error',
+        offer: null,
+        errorCode,
+        errorMessage,
+      };
     }
   }
 

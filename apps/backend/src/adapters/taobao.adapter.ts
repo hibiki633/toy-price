@@ -6,6 +6,7 @@ import { yuanToCents } from '@toy-price/shared';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
+  AdapterFetchResult,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -631,13 +632,21 @@ export class TaobaoAdapter implements PlatformAdapter {
     externalItemId: string,
     options?: { bizSceneId?: string | number },
   ): Promise<NormalizedOffer | null> {
+    const result = await this.fetchByExternalIdWithMeta(externalItemId, options);
+    return result.offer;
+  }
+
+  async fetchByExternalIdWithMeta(
+    externalItemId: string,
+    options?: { bizSceneId?: string | number },
+  ): Promise<AdapterFetchResult> {
     const normalizedId = typeof externalItemId === 'string' ? externalItemId.trim() : '';
     if (!normalizedId) {
-      return null;
+      return { status: 'skipped', offer: null, errorCode: 'EMPTY_ID' };
     }
     if (!this.isConfigured) {
       this.logger.debug(`TaobaoAdapter 未配置凭据或已停用，跳过商品查询: ${normalizedId}`);
-      return null;
+      return { status: 'skipped', offer: null, errorCode: 'NOT_CONFIGURED' };
     }
 
     const rawBizSceneId =
@@ -651,10 +660,23 @@ export class TaobaoAdapter implements PlatformAdapter {
       ...(bizSceneId && /^[1-9]\d*$/.test(bizSceneId) ? { biz_scene_id: bizSceneId } : {}),
     };
 
-    const data = await this.request('taobao.tbk.item.info.get', businessParams);
-    const rawItems = data?.tbk_item_info_get_response?.results?.n_tbk_item;
+    const outcome = await this.requestWithOutcome('taobao.tbk.item.info.get', businessParams);
+    if (!outcome.ok) {
+      return {
+        status: 'error',
+        offer: null,
+        errorCode: outcome.errorCode,
+        errorMessage: outcome.errorMessage,
+      };
+    }
+
+    const rawItems = outcome.data?.tbk_item_info_get_response?.results?.n_tbk_item;
     const first = Array.isArray(rawItems) ? rawItems[0] : undefined;
-    return first ? mapTaobaoItemToOffer(first) : null;
+    const offer = first ? mapTaobaoItemToOffer(first) : null;
+    if (!offer) {
+      return { status: 'not_found', offer: null };
+    }
+    return { status: 'ok', offer };
   }
 
   /**
