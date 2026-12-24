@@ -121,6 +121,34 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('KO版 支持非ko勿拍'), 'bootleg:ko');
     assert.equal(checkOfferTitle('支持补件 补件另拍'), 'non_body:replacement_part');
     assert.equal(checkOfferTitle('未素组 素组特价'), 'incomplete:assembled');
+
+    // 6. Task 058 新增：代拼 / 代拼装 / 免拼装 / 议价 / 预定 / 预订 拦截与安全词防误伤
+    assert.equal(
+      checkOfferTitle('【万代】RG牛高达 ν高达RG高达拼装模型 店铺定制代拼装成品模型直发'),
+      'custom:commission',
+    );
+    assert.equal(
+      checkOfferTitle('【万代】RG海牛高达(模型成品) 店铺代拼装模型直发免拼装'),
+      'custom:commission',
+    );
+    assert.equal(checkOfferTitle('RG 沙扎比 代拼服务 成品直发'), 'custom:commission');
+    assert.equal(checkOfferTitle('万代 RG 沙扎比 免拼装 成品直发'), 'custom:commission');
+    assert.equal(checkOfferTitle('万代 RG 牛高达 已拼成品 现货'), 'incomplete:assembled');
+    assert.equal(
+      checkOfferTitle('议价万代 HG 异灵高达 卡利班 拼装模型 议价'),
+      'service_link:negotiable',
+    );
+    assert.equal(
+      checkOfferTitle('预定 万代 SHF 迪迦奥特曼 超古代龙 美尔巴 MELBA 先行'),
+      'non_full_payment:presale',
+    );
+    assert.equal(checkOfferTitle('预订 万代 METAL BUILD 能天使高达'), 'non_full_payment:presale');
+
+    // 严格保护“万代拼装”不被“代拼装”误伤，且保留带支架/不议价/非代拼/现货全款
+    assert.equal(checkOfferTitle('万代拼装模型 MG 1/100 自由高达 Ver.2.0 带支架 现货'), null);
+    assert.equal(checkOfferTitle('万代高达拼装模型 HG 1/144 风灵高达 全新未拆'), null);
+    assert.equal(checkOfferTitle('万代 RG 沙扎比 现货 正品 不议价 非代拼'), null);
+    assert.equal(checkOfferTitle('万代 SHF 迪迦奥特曼 复合型 现货全款 无预定'), null);
   });
 
   it('filters invalid, overflow, lure, and official-price outlier amounts', () => {

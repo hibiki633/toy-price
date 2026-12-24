@@ -58,10 +58,14 @@ export interface GundamSignals {
   readonly brandKey: string | null;
   readonly scales: readonly Scale[];
   readonly grades: readonly Grade[];
+  readonly negatedGrades: readonly Grade[];
   readonly modelFamilies: readonly string[];
   readonly modelVariants: readonly string[];
   readonly variantKey: string | null;
   readonly collabKey: string | null;
+  readonly kaijuKeys: readonly string[];
+  readonly bundleTerms: readonly string[];
+  readonly isPrizeFigure: boolean;
   readonly version: string | null;
   readonly flags: readonly GundamFlag[];
   readonly workSeries: string | null;

@@ -139,5 +139,175 @@
     "coverUrl": "https://placehold.co/400x400?text=SHF+Ultraman+Tiga",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 8250
+  },
+  {
+    "name": "METAL BUILD 能天使高达 概念型（Devise）",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB能天使概念型", "MB概念型能天使", "METAL BUILD Gundam Devise Exia"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Devise+Exia"
+  },
+  {
+    "name": "METAL BUILD 能天使高达 R1",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB能天使R1", "METAL BUILD Exia Repair I"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R1"
+  },
+  {
+    "name": "METAL BUILD 能天使高达 R2",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB能天使R2", "METAL BUILD Exia Repair II"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R2"
+  },
+  {
+    "name": "METAL BUILD 能天使高达 R3",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB能天使R3", "METAL BUILD Exia Repair III"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R3"
+  },
+  {
+    "name": "METAL BUILD 能天使高达 R4",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB能天使R4", "格拉汉姆能天使", "METAL BUILD Exia Repair IV"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R4"
+  },
+  {
+    "name": "METAL BUILD 雪崩能天使高达（Avalanche）",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD",
+    "aliases": ["MB雪崩能天使", "METAL BUILD Avalanche Exia"],
+    "coverUrl": "https://placehold.co/400x400?text=MB+Avalanche+Exia"
+  },
+  {
+    "name": "GFFMC RX-78-2 元祖高达 周杰伦联名款",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "GFFMC",
+    "modelCode": "RX-78-2",
+    "aliases": ["FIX金属元祖周杰伦联名", "GFFMC FIX周杰伦联名元祖高达"],
+    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+JayChou"
+  },
+  {
+    "name": "GFFMC RX-78-2 元祖高达 CLOT联名款",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "GFFMC",
+    "modelCode": "RX-78-2",
+    "aliases": ["FIX金属元祖CLOT联名", "GFFMC FIX CLOT 冠希联名元祖高达"],
+    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+CLOT"
+  },
+  {
+    "name": "SHF 迪迦奥特曼 强力型",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": [
+      "S.H.Figuarts 迪迦奥特曼 强力型",
+      "SHF真骨雕迪迦强力型",
+      "S.H.Figuarts Ultraman Tiga Power Type"
+    ],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Power"
+  },
+  {
+    "name": "SHF 迪迦奥特曼 空中型",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": [
+      "S.H.Figuarts 迪迦奥特曼 空中型",
+      "SHF真骨雕迪迦空中型",
+      "S.H.Figuarts Ultraman Tiga Sky Type"
+    ],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Sky"
+  },
+  {
+    "name": "SHF 迪迦奥特曼（复合型）30周年纪念版",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": [
+      "S.H.Figuarts 迪迦奥特曼 复合型 30周年纪念版",
+      "SHF真骨雕迪迦30周年纪念版",
+      "SHF迪迦复合型30周年版"
+    ],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+30th"
+  },
+  {
+    "name": "SHF 迪迦奥特曼（复合型）30周年豪华版",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "SHF",
+    "aliases": ["S.H.Figuarts 迪迦奥特曼 复合型 30周年豪华版", "SHF真骨雕迪迦30周年豪华版"],
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+30th+Deluxe"
+  },
+  {
+    "name": "METAL ROBOT魂 强袭自由高达 二式",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL ROBOT魂",
+    "aliases": ["MR魂强袭自由二式", "MR魂强自二式", "METAL ROBOT SPIRITS Strike Freedom Spec II"],
+    "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom+SpecII"
+  },
+  {
+    "name": "METAL ROBOT魂 强袭自由高达 二式 初音未来联动",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL ROBOT魂",
+    "aliases": [
+      "MR魂强袭自由二式初音未来联动",
+      "METAL ROBOT SPIRITS Strike Freedom Spec II Hatsune Miku"
+    ],
+    "coverUrl": "https://placehold.co/400x400?text=MR+SF+SpecII+Miku"
+  },
+  {
+    "name": "METAL BUILD 强袭自由高达 光翼套装",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "METAL BUILD 扩展装备",
+    "aliases": {
+      "v": 2,
+      "classification": "EXPANSION_PACK",
+      "names": ["MB强袭自由光翼", "MB强自光之翼", "METAL BUILD Strike Freedom Wings of Light"]
+    },
+    "coverUrl": "https://placehold.co/400x400?text=MB+SF+Wings+of+Light"
+  },
+  {
+    "name": "ROBOT魂 RX-78-2 元祖高达 15周年版",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "ROBOT魂",
+    "modelCode": "RX-78-2",
+    "aliases": [
+      "R魂元祖15周年版",
+      "ROBOT魂元祖ANIME 15周年版",
+      "ROBOT SPIRITS RX-78-2 15th Anniversary"
+    ],
+    "coverUrl": "https://placehold.co/400x400?text=ROBOT+RX-78-2+15th"
   }
 ]

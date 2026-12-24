@@ -6,18 +6,25 @@ import {
   BLINDBOX_IP_PATTERNS,
   BLINDBOX_NON_TOY_REGEX,
   BLINDBOX_SPEC_PATTERNS,
+  EXPLICIT_COLLAB_MARKER_REGEX,
   GRADE_DEFAULT_SCALE,
   GRADE_PATTERNS,
   GUNDAM_ALIAS_CANONICAL,
   GUNDAM_ASYMMETRIC_FLAGS,
   GUNDAM_BRAND_PATTERNS,
+  GUNDAM_BUNDLE_PATTERNS,
   GUNDAM_COLLAB_PATTERNS,
   GUNDAM_FLAG_PATTERNS,
+  GUNDAM_MS_ALIAS_CANONICAL,
   GUNDAM_VARIANT_PATTERNS,
   GUNDAM_VERSION_PATTERNS,
   GUNDAM_WORK_SERIES,
   MODEL_CODE_FALSE_POSITIVES,
+  NEGATED_GRADE_PATTERNS,
+  PRIZE_FIGURE_REGEX,
   SERIES_NOISE_PATTERNS,
+  TOKUSATSU_KAIJU_PATTERNS,
+  VALID_MS_PILOT_PAIRS,
 } from './matching-dictionaries';
 import {
   type BlindBoxSignals,
@@ -145,6 +152,9 @@ function matchBrandKey(
 }
 
 const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
+const GUNDAM_MS_ALIAS_KEY_SET: ReadonlySet<string> = new Set(
+  GUNDAM_MS_ALIAS_CANONICAL.map((entry) => entry.key),
+);
 
 /**
  * 通用两阶段 canonical 词典提取（长词优先全量遮罩 + 条件兜底）
@@ -232,6 +242,16 @@ export function extractCollabKey(title: string): string | null {
   return keys.length > 0 ? keys.join('+') : null;
 }
 
+/** 提取特摄怪兽/反派角色键 */
+export function extractKaijuKeys(title: string): string[] {
+  return extractCanonicalKeys(title, TOKUSATSU_KAIJU_PATTERNS).sort();
+}
+
+/** 提取合拍/多款/选款链接风险标记 */
+export function extractBundleTerms(title: string): string[] {
+  return extractCanonicalKeys(title, GUNDAM_BUNDLE_PATTERNS).sort();
+}
+
 /** 解析高达拼装模型/成品标题特征 */
 export function parseGundamSignals(title: string): GundamSignals {
   const normalized = normalizeOfferTitle(title);
@@ -257,7 +277,19 @@ export function parseGundamSignals(title: string): GundamSignals {
     version = 'Ver.2.0';
   }
 
-  // 2. 提取线别（长前缀优先并遮罩，避免 METAL ROBOT魂/超合金魂/MGEX 二次触发短词）
+  // 2. 先检测并遮罩前置否定线别（如“非ROBOT魂”“非 RO魂”“非 万代 ROBOT魂”），再提取正向线别
+  const negatedGrades: Grade[] = [];
+  for (const { grade, regex } of NEGATED_GRADE_PATTERNS) {
+    regex.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(gradeWork)) !== null) {
+      negatedGrades.push(grade);
+      gradeWork = maskSpan(gradeWork, match.index, match[0].length);
+      regex.lastIndex = match.index + match[0].length;
+    }
+  }
+  const uniqueNegatedGrades = uniqueOrdered(negatedGrades);
+
   const grades: Grade[] = [];
   for (const { grade, regex } of GRADE_PATTERNS) {
     regex.lastIndex = 0;
@@ -346,12 +378,41 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
-  // 7. 提取装备/修复/衍生变体键与联名/特殊涂装键
+  // 7. 提取装备/修复/衍生变体键、联名/特殊涂装键、怪兽/合拍标记与景品线标志
   const variantKey = extractVariantKey(normalized);
   const collabKey = extractCollabKey(normalized);
+  const kaijuKeys = extractKaijuKeys(normalized);
+  const bundleTerms = extractBundleTerms(normalized);
+  const isPrizeFigure = PRIZE_FIGURE_REGEX.test(normalized);
 
-  // 8. 提取机体/角色别名 canonical 键（两阶段：主匹配长词优先全量遮罩 + 条件兜底）
-  const uniqueAliases = extractAliasKeys(normalized);
+  // 8. 提取机体/角色别名 canonical 键，并豁免合法“机体 + 驾驶员”共现以及显式联名联动涂装角色
+  const rawAliases = extractAliasKeys(normalized);
+  let resolvedAliases = rawAliases;
+  if (rawAliases.length > 1 && !uniqueGrades.includes('SHF')) {
+    const allowedPilots = new Set<string>();
+    let hasMsAlias = false;
+    for (const key of rawAliases) {
+      if (GUNDAM_MS_ALIAS_KEY_SET.has(key)) {
+        hasMsAlias = true;
+      }
+      const pairedPilots = VALID_MS_PILOT_PAIRS[key];
+      if (pairedPilots) {
+        for (const pilot of pairedPilots) {
+          allowedPilots.add(pilot);
+        }
+      }
+    }
+    const suppressMikuAsCollab =
+      hasMsAlias &&
+      rawAliases.includes('ANIME_MIKU') &&
+      EXPLICIT_COLLAB_MARKER_REGEX.test(normalized);
+    if (allowedPilots.size > 0 || suppressMikuAsCollab) {
+      resolvedAliases = rawAliases.filter(
+        (key) => !allowedPilots.has(key) && !(suppressMikuAsCollab && key === 'ANIME_MIKU'),
+      );
+    }
+  }
+  const uniqueAliases = uniqueOrdered(resolvedAliases);
 
   // 9. 标题自检
   const internalConflicts: string[] = [];
@@ -371,10 +432,14 @@ export function parseGundamSignals(title: string): GundamSignals {
     brandKey,
     scales: uniqueScales,
     grades: uniqueGrades,
+    negatedGrades: uniqueNegatedGrades,
     modelFamilies: uniqueFamilies,
     modelVariants: uniqueVariants,
     variantKey,
     collabKey,
+    kaijuKeys,
+    bundleTerms,
+    isPrizeFigure,
     version,
     flags: uniqueOrdered(flags),
     workSeries,
@@ -476,9 +541,11 @@ export function detectCategory(
 
   const gundamScore =
     gundam.grades.length * 2 +
+    gundam.negatedGrades.length * 2 +
     gundam.scales.length * 2 +
     gundam.modelFamilies.length * 2 +
     gundam.aliasKeys.length * 2 +
+    gundam.kaijuKeys.length * 2 +
     (gundam.brandKey ? 1 : 0) +
     (/高达|拼装模型|GUNPLA/i.test(normalizedTitle) ? 1 : 0);
 
@@ -611,10 +678,14 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       brandKey,
       scales: s?.scale ? [s.scale] : parsed.scales,
       grades: s?.grade ? [s.grade] : parsed.grades,
+      negatedGrades: parsed.negatedGrades,
       modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
       modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
       variantKey: s?.variantKey !== undefined ? s.variantKey : parsed.variantKey,
       collabKey: s?.collabKey !== undefined ? s.collabKey : parsed.collabKey,
+      kaijuKeys: parsed.kaijuKeys,
+      bundleTerms: parsed.bundleTerms,
+      isPrizeFigure: parsed.isPrizeFigure,
       version: s?.version ?? parsed.version,
       flags: s?.flags ? s.flags : parsed.flags,
       workSeries: s?.workSeries ?? parsed.workSeries,
@@ -745,6 +816,16 @@ export function evaluateCandidate(
     if (og.grades.length > 0 && pg.grades.length > 0 && !hasIntersection(og.grades, pg.grades)) {
       hardVetoes.push('grade_mismatch');
     }
+    if (
+      og.negatedGrades.length > 0 &&
+      pg.grades.length > 0 &&
+      hasIntersection(og.negatedGrades, pg.grades)
+    ) {
+      hardVetoes.push('negated_grade_mismatch');
+    }
+    if (og.isPrizeFigure !== pg.isPrizeFigure) {
+      hardVetoes.push('prize_line_mismatch');
+    }
     if (og.scales.length > 0 && pg.scales.length > 0 && !hasIntersection(og.scales, pg.scales)) {
       hardVetoes.push('scale_mismatch');
     }
@@ -755,12 +836,18 @@ export function evaluateCandidate(
     ) {
       hardVetoes.push('model_family_mismatch');
     }
-    if (
-      og.aliasKeys.length > 0 &&
-      pg.aliasKeys.length > 0 &&
-      !hasIntersection(og.aliasKeys, pg.aliasKeys)
-    ) {
-      hardVetoes.push('alias_mismatch');
+    if (og.aliasKeys.length > 0 && pg.aliasKeys.length > 0) {
+      if (!hasIntersection(og.aliasKeys, pg.aliasKeys)) {
+        hardVetoes.push('alias_mismatch');
+      } else if (og.aliasKeys.some((key) => !pg.aliasKeys.includes(key))) {
+        hardVetoes.push('extra_alias_mismatch');
+      }
+    }
+    if (!sameStringSet(og.kaijuKeys, pg.kaijuKeys)) {
+      hardVetoes.push('kaiju_mismatch');
+    }
+    if (og.bundleTerms.some((term) => !pg.bundleTerms.includes(term))) {
+      hardVetoes.push('bundle_mismatch');
     }
     if (!sameStringSet(og.modelVariants, pg.modelVariants)) {
       hardVetoes.push('model_variant_mismatch');

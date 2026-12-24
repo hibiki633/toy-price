@@ -1349,7 +1349,7 @@ describe('offer-matcher pure functions', () => {
       }),
       extractProductSignals({
         id: 'prod-shf-tiga',
-        name: 'SHF 迪迦奥特曼',
+        name: 'SHF 迪迦奥特曼（复合型）',
         aliases: ['S.H.Figuarts Ultraman Tiga'],
         category: 'GUNDAM',
         series: 'SHF',
@@ -1735,7 +1735,6 @@ describe('offer-matcher pure functions', () => {
       '万代 METAL BUILD 能天使高达 GN-001 现货',
       '万代 MG 1/100 RX-78-2 元祖高达 Ver.3.0',
       '万代 RG 1/144 Hi-Nu 海牛高达 RX-93-v2',
-      '万代 RG 1/144 脉冲高达 Spec II',
       '万代 HG 1/144 夏亚专用扎古II',
       '万代 METAL ROBOT魂 强袭自由高达',
       '万代 ROBOT魂 R魂 沙扎比',
@@ -1759,5 +1758,454 @@ describe('offer-matcher pure functions', () => {
     // 同义组合不产生重复键
     assert.equal(extractVariantKey('万代 METAL BUILD 能天使高达 R4 Repair IV 修复型'), 'REPAIR_4');
     assert.equal(extractVariantKey('万代 METAL BUILD 概念型能天使 Devise'), 'DEVISE');
+    // Spec II / 二式 在 058 升级为独立 variantKey
+    assert.equal(extractVariantKey('万代 RG 1/144 脉冲高达 Spec II'), 'SPEC_II');
+  });
+
+  it('enforces tokusatsu/edition/bundle/weapon isolation, pure reissue exemption, pilot co-occurrence fix, and full catalog SKU split (058)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { ImportProductsDto } = await import('../dist/products/dto/import-products.dto.js');
+
+    // 1. SHF 迪迦奥特曼（复合型）严格隔离 30周年纪念版 / 30周年豪华版 / 形态变体 / 怪兽 / 合拍链接
+    const shfTigaBase = extractProductSignals({
+      id: 'prod-shf-tiga-multi',
+      name: 'SHF 迪迦奥特曼（复合型）',
+      aliases: ['S.H.Figuarts 迪迦奥特曼', 'SHF真骨雕迪迦', 'S.H.Figuarts Ultraman Tiga'],
+      category: 'GUNDAM',
+      series: 'SHF',
+      modelCode: null,
+      barcode: null,
+      officialPriceCents: 39600,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    assert.equal(shfTigaBase.gundam.variantKey, 'MULTI_TYPE');
+    assert.equal(shfTigaBase.gundam.collabKey, null);
+
+    const tigaRejectTitles = [
+      '现货万代 SHF真骨雕 迪迦奥特曼复合型30周年纪念版 可动模型玩具',
+      '全新 万代 真骨雕 SHF 迪迦奥特曼 TIGA 复合型 30周年豪华版',
+      '万代 SHF 真骨雕 迪迦奥特曼 复合型 30周年 现货',
+      '万代 SHF 真骨雕 迪迦奥特曼 复合型 豪华版',
+      '万代 SHF 真骨雕 迪迦奥特曼 复合型 纪念版',
+      '万代 SHF 真骨雕 迪迦奥特曼 复合型 周年限定',
+      '现货 万代 SHF 真骨雕 迪迦奥特曼 强力型 力量形态 手办',
+      '万代 SHF 真骨雕 迪迦奥特曼 Power Type 力量形态',
+      'Shf迪迦真骨雕 空中型态奥特曼 特摄可动手办',
+      'BANDAI S.H.Figuarts Ultraman Tiga Sky Type',
+      '万代 SHF 真骨雕 闪耀迪迦奥特曼 Glitter',
+      '万代 SHF 真骨雕 黑暗迪迦奥特曼 Dark',
+      '万代 SHF 真骨雕 真理迪迦奥特曼 Truth',
+      '万代 SHF 真骨雕 邪恶迪迦奥特曼 Evil',
+      '月枭 万代 SHF 迪迦奥特曼 哥尔赞 怪兽 30周年版 可动手办',
+      '万代 SHF 迪迦奥特曼 超古代龙 美尔巴 MELBA 先行',
+      '万代 SHF 迪迦奥特曼 加坦杰厄 怪兽',
+      '万代 SHF 迪迦奥特曼 基里艾洛德 怪兽套装',
+      '万代 SHF 迪迦奥特曼 巴尔坦星人 哥莫拉 杰顿',
+      '万代 SHF 迪迦奥特曼 贝利亚 卡蜜拉 达拉姆 希特拉',
+      '现货 万代 shf SHF 真骨雕 迪迦奥特曼 复合强力型双形态合拍 任选多款',
+      '万代 SHF 迪迦奥特曼 复合型 合集 拍前联系',
+    ];
+    for (const title of tigaRejectTitles) {
+      const sig = parseOfferSignals(title);
+      const evalRes = evaluateCandidate(sig, shfTigaBase, policy);
+      assert.ok(
+        evalRes.hardVetoes.length > 0,
+        `expected hard veto against SHF Tiga base for: ${title}`,
+      );
+      const cls = classifyOffer(makeOffer({ title }), [shfTigaBase], 'ok', policy);
+      assert.notEqual(cls.confidence, 'MATCHED', `SHF Tiga base must reject: ${title}`);
+    }
+
+    // 2. 纯粹再版豁免：再版 / 再贩 / 再发 / 初版 / 再版现货 不产生 variantKey / collabKey，匹配同款基础或拆分 SKU
+    for (const reissueWord of ['再版', '再贩', '再发', '初版', '再版现货']) {
+      const exiaTitle = `万代 METAL BUILD 能天使高达 GN-001 ${reissueWord}`;
+      assert.equal(extractVariantKey(exiaTitle), null);
+      assert.equal(extractCollabKey(exiaTitle), null);
+
+      const tigaTitle = `万代 SHF 真骨雕 迪迦奥特曼 复合型 ${reissueWord}`;
+      assert.equal(extractVariantKey(tigaTitle), 'MULTI_TYPE');
+      assert.equal(extractCollabKey(tigaTitle), null);
+      const tigaRes = classifyOffer(makeOffer({ title: tigaTitle }), [shfTigaBase], 'ok', policy);
+      assert.equal(tigaRes.confidence, 'MATCHED', `pure reissue should match for ${tigaTitle}`);
+      assert.equal(tigaRes.productId, 'prod-shf-tiga-multi');
+    }
+
+    // 3. 驾驶员 + 机体合法共现不再误报 title_internal_conflict；跨 IP 冲突与错误驾驶员严格拦截
+    const pilotPool = [
+      extractProductSignals({
+        id: 'prod-mg-sazabi-ka',
+        name: 'MG 1/100 沙扎比 Ver.Ka（卡沙）',
+        aliases: ['MG卡沙', '卡版沙扎比', 'Sazabi Ver.Ka', 'MSN-04'],
+        category: 'GUNDAM',
+        series: 'MG Ver.Ka',
+        modelCode: 'MSN-04',
+        barcode: null,
+        officialPriceCents: 45000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-rg-sazabi',
+        name: 'RG 1/144 沙扎比',
+        aliases: ['RG沙扎比', 'RG Sazabi', 'MSN-04'],
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'MSN-04',
+        barcode: null,
+        officialPriceCents: 22500,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-rg-nu',
+        name: 'RG 1/144 ν高达（牛高达）',
+        aliases: ['RG牛', '牛高达', 'Nu Gundam', 'RX-93'],
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'RX-93',
+        barcode: null,
+        officialPriceCents: 21000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-rg-hinu',
+        name: 'RG 1/144 Hi-ν高达（海牛高达）',
+        aliases: ['RG海牛', '海牛高达', 'Hi-Nu Gundam', 'RX-93-v2'],
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'RX-93-ν2',
+        barcode: null,
+        officialPriceCents: 22500,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'prod-mr-sf-base',
+        name: 'METAL ROBOT魂 强袭自由高达',
+        aliases: ['MR魂强袭自由', 'MR魂强自'],
+        category: 'GUNDAM',
+        series: 'METAL ROBOT魂',
+        modelCode: 'ZGMF-X20A',
+        barcode: null,
+        officialPriceCents: 99000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    const pilotValidCases = [
+      ['【万代】MG 1/100 沙扎比高达 SAZABI 夏亚Ver.KA卡版 拼装模型 卡沙', 'prod-mg-sazabi-ka'],
+      ['现货 万代 RG 29 1/144 沙扎比 SAZABI 夏亚 沙煞比 高达 拼装', 'prod-rg-sazabi'],
+      ['万代 RG 32 1/144 逆袭的夏亚 RX-93 ν 牛高达 阿姆罗 拼装模型', 'prod-rg-nu'],
+      ['万代 RG 1/144 Hi-ν 海牛高达 阿姆罗 拼装模型 现货', 'prod-rg-hinu'],
+    ];
+    for (const [title, expectedId] of pilotValidCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM');
+      assert.deepEqual(
+        sig.gundam.internalConflicts,
+        [],
+        `pilot+MS should not trigger internal conflict for: ${title}`,
+      );
+      const res = classifyOffer(makeOffer({ title }), pilotPool, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for ${title}, got ${res.reason}`);
+      assert.equal(res.productId, expectedId);
+    }
+
+    // 强袭自由二式 + 初音未来 必须严格拦截（不匹配基础版 MR魂 强袭自由）
+    for (const mikuTitle of [
+      '万代 METAL ROBOT魂 强袭自由二式 初音未来',
+      '【万代】 MR魂 强袭自由 二式 初音未来联动 METAL ROBOT魂 高达模型',
+    ]) {
+      const sig = parseOfferSignals(mikuTitle);
+      const mrBase = pilotPool.find((p) => p.productId === 'prod-mr-sf-base');
+      const evalRes = evaluateCandidate(sig, mrBase, policy);
+      assert.ok(evalRes.hardVetoes.includes('collab_mismatch'));
+      assert.ok(evalRes.hardVetoes.includes('variant_mismatch'));
+      const clsRes = classifyOffer(makeOffer({ title: mikuTitle }), pilotPool, 'ok', policy);
+      assert.notEqual(clsRes.confidence, 'MATCHED');
+    }
+
+    // 4. 武器/扩展包拦截（RG Hi-ν 拒绝巴祖卡；HG 风灵拒绝机动飞行背包；MG 自由 2.0 带支架不误伤）
+    const rgHiNuBase = pilotPool.find((p) => p.productId === 'prod-rg-hinu');
+    for (const bazookaTitle of [
+      '日本直邮Bandai RG 1/144 Hi-ν高达专用级巨型巴祖卡发射器 模',
+      '万代 RG 1/144 Hi-ν高达 巨型巴祖卡 武器包',
+      '万代 RG 1/144 Hi-ν高达 巴祖卡发射器 扩展包',
+      '万代 RG 1/144 Hi-ν高达 配件包 特效件',
+      '万代 RG 1/144 Hi-ν高达 膨胀单元',
+    ]) {
+      const evalRes = evaluateCandidate(parseOfferSignals(bazookaTitle), rgHiNuBase, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('variant_mismatch'),
+        `RG Hi-Nu should veto: ${bazookaTitle}`,
+      );
+      const clsRes = classifyOffer(makeOffer({ title: bazookaTitle }), [rgHiNuBase], 'ok', policy);
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+      assert.equal(clsRes.reason, 'all_vetoed');
+    }
+
+    const hgAerialBase = extractProductSignals({
+      id: 'prod-hg-aerial',
+      name: 'HG 1/144 风灵高达',
+      aliases: ['HG风灵', '风灵高达', 'Gundam Aerial', 'XVX-016'],
+      category: 'GUNDAM',
+      series: 'HG 水星的魔女',
+      modelCode: 'XVX-016',
+      barcode: '4573102630308',
+      officialPriceCents: 6500,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    for (const backpackTitle of [
+      '万代高达拼装模型 HG 1/144 水星的魔女 风灵机动背包 飞行背包',
+      '万代 HG 1/144 风灵高达 机动飞行背包 现货',
+    ]) {
+      const evalRes = evaluateCandidate(parseOfferSignals(backpackTitle), hgAerialBase, policy);
+      assert.ok(evalRes.hardVetoes.includes('variant_mismatch'));
+      const clsRes = classifyOffer(
+        makeOffer({ title: backpackTitle }),
+        [hgAerialBase],
+        'ok',
+        policy,
+      );
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+    }
+
+    // MG 自由 2.0 带支架：L0 与 Matcher 均不得误拦
+    const freedomStandOffer = makeOffer({
+      externalItemId: 'mg-freedom-stand',
+      title: '万代 MG 1/100 自由高达 Ver.2.0 带支架 拼装模型 现货',
+      originalPriceAmount: 22900,
+    });
+    const freedomL0 = filterAndDedupeOffers([freedomStandOffer]);
+    assert.equal(freedomL0.kept.length, 1);
+    const freedomMatch = classifyOffer(freedomStandOffer, products, 'ok', policy);
+    assert.equal(freedomMatch.confidence, 'MATCHED');
+    assert.equal(freedomMatch.productId, 'prod-mg-freedom-2');
+
+    // 5. 非ROBOT魂 / 一番赏 / 眼镜厂 / 景品 / 涂装 / 魂会场 / NBA湖人 / 代拼装 / 议价 拦截
+    const robotRx78Base = extractProductSignals({
+      id: 'prod-robot-rx78',
+      name: 'ROBOT魂 RX-78-2 元祖高达',
+      aliases: ['R魂元祖', 'ROBOT魂元祖'],
+      category: 'GUNDAM',
+      series: 'ROBOT魂',
+      modelCode: 'RX-78-2',
+      barcode: null,
+      officialPriceCents: 39600,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const shfLuffyBase = extractProductSignals({
+      id: 'prod-shf-luffy',
+      name: 'SHF 蒙奇·D·路飞',
+      aliases: ['SHF路飞'],
+      category: 'GUNDAM',
+      series: 'SHF',
+      modelCode: null,
+      barcode: null,
+      officialPriceCents: 22000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const rgGodBase = extractProductSignals({
+      id: 'prod-rg-god',
+      name: 'RG 1/144 神高达',
+      aliases: ['RG神高达'],
+      category: 'GUNDAM',
+      series: 'RG 1/144',
+      modelCode: 'GF13-017NJII',
+      barcode: null,
+      officialPriceCents: 17500,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const mbSfBase = extractProductSignals({
+      id: 'prod-mb-sf',
+      name: 'METAL BUILD 强袭自由高达',
+      aliases: ['MB强袭自由'],
+      category: 'GUNDAM',
+      series: 'METAL BUILD',
+      modelCode: 'ZGMF-X20A',
+      barcode: null,
+      officialPriceCents: 185000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const gffmcRx78Base = extractProductSignals({
+      id: 'prod-gffmc-rx78',
+      name: 'GFFMC RX-78-2 元祖高达',
+      aliases: ['FIX金属元祖'],
+      category: 'GUNDAM',
+      series: 'GFFMC',
+      modelCode: 'RX-78-2',
+      barcode: null,
+      officialPriceCents: 132000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+
+    const matcherRejectionMatrix = [
+      ['万代 RX-78-2 元祖高达 爱美号 艾尔美斯 场景 非 ROBOT魂 一番赏', robotRx78Base],
+      ['SCM EX RX-78-2 元祖高达 眼镜厂 非 万代 ROBOT魂', robotRx78Base],
+      ['眼镜厂 RX-78-2 元祖高达 景品 非 RO魂', robotRx78Base],
+      ['万代 ROBOT魂 RX-78-2 元祖高达 TNT 彩色透明', robotRx78Base],
+      ['万代 RG 1/144 沙扎比 电镜红沙煞比', pilotPool[1]],
+      ['万代 RG 1/144 神高达 金属着色RG神高达明镜止水', rgGodBase],
+      ['万代 METAL BUILD 强袭自由 魂会场 重生版', mbSfBase],
+      ['SHF 海贼王 蒙奇D路飞 洛杉矶湖人 NBA队服 紫金', shfLuffyBase],
+      ['万代官方正版 全新 GFFMC FIX周杰伦联名元祖高达Rx78-2', gffmcRx78Base],
+      ['现货 日本万代 GFFMC FIX CLOT 冠希联名 元祖高达 RX-78-2', gffmcRx78Base],
+    ];
+    for (const [title, target] of matcherRejectionMatrix) {
+      const cls = classifyOffer(makeOffer({ title }), [target], 'ok', policy);
+      assert.equal(cls.confidence, 'UNMATCHED', `expected UNMATCHED for: ${title}`);
+      assert.equal(cls.reason, 'all_vetoed', `expected all_vetoed for: ${title}`);
+    }
+
+    // L0 过滤：代拼装 / 议价 拦截，同时万代拼装模型不被误伤
+    const l0CommissionCheck = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'comm-1',
+        title: '【万代】RG牛高达 ν高达RG高达拼装模型 店铺定制代拼装成品模型直发',
+        originalPriceAmount: 45500,
+      }),
+      makeOffer({
+        externalItemId: 'neg-1',
+        title: '议价万代 HG 异灵高达 卡利班 拼装模型 议价',
+        originalPriceAmount: 24000,
+      }),
+      makeOffer({
+        externalItemId: 'kit-ok',
+        title: '万代拼装模型 RG 1/144 RX-93 牛高达 全新现货',
+        originalPriceAmount: 22900,
+      }),
+    ]);
+    assert.equal(l0CommissionCheck.kept.length, 1);
+    assert.equal(l0CommissionCheck.kept[0].externalItemId, 'kit-ok');
+    assert.deepEqual(
+      l0CommissionCheck.rejected.map((r) => r.reason),
+      ['custom:commission', 'service_link:negotiable'],
+    );
+
+    // 6. 全量目录 JSON（含新建独立变体/联名/扩展包 SKU）干跑验证：DTO 合法、自匹配通过、兄弟/基础交叉硬否决、纯再版匹配
+    const repoRoot = resolve(process.cwd(), '..', '..');
+    const initialCatalog = JSON.parse(
+      readFileSync(resolve(repoRoot, 'database/catalog/initial-catalog.json'), 'utf8'),
+    );
+    const finishedCatalog = JSON.parse(
+      readFileSync(resolve(repoRoot, 'database/catalog/finished-figures-catalog.json'), 'utf8'),
+    );
+    const allCatalogRaw = [...initialCatalog, ...finishedCatalog];
+    assert.ok(allCatalogRaw.length >= 60);
+
+    // 校验所有目录项通过 ImportProductsDto 校验（无非法字段/枚举）
+    const importDto = plainToInstance(ImportProductsDto, { items: allCatalogRaw, dryRun: true });
+    const dtoErrors = await validate(importDto, { whitelist: true, forbidNonWhitelisted: true });
+    assert.equal(
+      dtoErrors.length,
+      0,
+      `catalog DTO validation errors: ${JSON.stringify(dtoErrors)}`,
+    );
+
+    const fullCatalogPool = allCatalogRaw.map((item, idx) =>
+      extractProductSignals({
+        id: `catalog-${idx + 1}:${item.name}`,
+        name: item.name,
+        aliases: item.aliases ?? [],
+        category: item.category,
+        series: item.series ?? null,
+        modelCode: item.modelCode ?? null,
+        barcode: item.barcode ?? null,
+        officialPriceCents: item.officialPriceCents ?? null,
+        brand: { name: item.brandName, nameZh: item.brandNameZh },
+      }),
+    );
+
+    const byName = (name) => {
+      const found = fullCatalogPool.find((p) => p.productId.endsWith(`:${name}`));
+      assert.ok(found, `missing catalog SKU: ${name}`);
+      return found;
+    };
+
+    // 校验所有 GUNDAM 目录 SKU 自匹配与纯粹再版匹配全部通过
+    for (const raw of allCatalogRaw) {
+      if (raw.category !== 'GUNDAM') continue;
+      const target = byName(raw.name);
+      const selfTitle = `${raw.brandNameZh} ${raw.name} 现货`;
+      const selfRes = classifyOffer(makeOffer({ title: selfTitle }), fullCatalogPool, 'ok', policy);
+      assert.equal(
+        selfRes.confidence,
+        'MATCHED',
+        `self-match failed for ${raw.name}: ${selfRes.reason}`,
+      );
+      assert.equal(selfRes.productId, target.productId);
+
+      const reissueTitle = `${raw.brandNameZh} ${raw.name} 再版现货`;
+      const reissueRes = classifyOffer(
+        makeOffer({ title: reissueTitle }),
+        fullCatalogPool,
+        'ok',
+        policy,
+      );
+      assert.equal(
+        reissueRes.confidence,
+        'MATCHED',
+        `reissue self-match failed for ${raw.name}: ${reissueRes.reason}`,
+      );
+      assert.equal(reissueRes.productId, target.productId);
+    }
+
+    // 拆分 SKU 兄弟交叉否决检查（MB 能天使 R3 / SHF 迪迦 30周年纪念版 / GFFMC 周杰伦 / RG Hi-ν 巴祖卡 / MR魂 二式初音联动）
+    const crossVetoGroups = [
+      [
+        'METAL BUILD 能天使高达',
+        'METAL BUILD 能天使高达 概念型（Devise）',
+        'METAL BUILD 能天使高达 R1',
+        'METAL BUILD 能天使高达 R2',
+        'METAL BUILD 能天使高达 R3',
+        'METAL BUILD 能天使高达 R4',
+        'METAL BUILD 雪崩能天使高达（Avalanche）',
+      ],
+      [
+        'GFFMC RX-78-2 元祖高达',
+        'GFFMC RX-78-2 元祖高达 周杰伦联名款',
+        'GFFMC RX-78-2 元祖高达 CLOT联名款',
+      ],
+      [
+        'SHF 迪迦奥特曼（复合型）',
+        'SHF 迪迦奥特曼 强力型',
+        'SHF 迪迦奥特曼 空中型',
+        'SHF 迪迦奥特曼（复合型）30周年纪念版',
+        'SHF 迪迦奥特曼（复合型）30周年豪华版',
+      ],
+      ['RG 1/144 ν高达（牛高达）', 'RG 1/144 ν高达 双翅片漏斗膨胀单元'],
+      ['RG 1/144 Hi-ν高达（海牛高达）', 'RG 1/144 Hi-ν高达 专用级巨型巴祖卡发射器'],
+      ['HG 1/144 风灵高达', 'HG 1/144 风灵高达 机动飞行背包'],
+      [
+        'METAL ROBOT魂 强袭自由高达',
+        'METAL ROBOT魂 强袭自由高达 二式',
+        'METAL ROBOT魂 强袭自由高达 二式 初音未来联动',
+      ],
+      ['METAL BUILD 强袭自由高达', 'METAL BUILD 强袭自由高达 光翼套装'],
+      ['MG 1/100 独角兽高达 Ver.Ka', 'MG 1/100 全武装独角兽高达 Ver.Ka'],
+      ['ROBOT魂 RX-78-2 元祖高达', 'ROBOT魂 RX-78-2 元祖高达 15周年版'],
+    ];
+
+    for (const group of crossVetoGroups) {
+      for (const sourceName of group) {
+        const offerSig = parseOfferSignals(`万代 ${sourceName} 现货`);
+        for (const targetName of group) {
+          const targetProd = byName(targetName);
+          const evalRes = evaluateCandidate(offerSig, targetProd, policy);
+          if (sourceName === targetName) {
+            assert.deepEqual(
+              evalRes.hardVetoes,
+              [],
+              `self-eval should have no vetoes for ${sourceName}`,
+            );
+          } else {
+            assert.ok(
+              evalRes.hardVetoes.length > 0,
+              `cross-eval should veto "${sourceName}" against "${targetName}"`,
+            );
+          }
+        }
+      }
+    }
   });
 });

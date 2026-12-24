@@ -69,6 +69,21 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safeContains: ['非预售', '无预售', '现货全款', '全款现货'],
   },
   {
+    keyword: '预定',
+    reason: 'non_full_payment:presale',
+    safeContains: ['非预定', '无预定', '现货全款', '全款现货'],
+  },
+  {
+    keyword: '预订',
+    reason: 'non_full_payment:presale',
+    safeContains: ['非预订', '无预订', '现货全款', '全款现货'],
+  },
+  {
+    keyword: '议价',
+    reason: 'service_link:negotiable',
+    safeContains: ['不议价', '谢绝议价', '勿议价', '非议价'],
+  },
+  {
     keyword: '运费',
     reason: 'service_link:shipping',
     safeContains: ['免运费', '含运费', '包运费'],
@@ -143,6 +158,12 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   { keyword: '改件', reason: 'custom:conversion_kit' },
   { keyword: '改造件', reason: 'custom:conversion_kit' },
   { keyword: '代工', reason: 'custom:commission', safeContains: ['非代工'] },
+  {
+    pattern: /(?<!万)代拼装?/g,
+    reason: 'custom:commission',
+    safeContains: ['非代拼', '非代拼装', '不是代拼'],
+  },
+  { keyword: '免拼装', reason: 'custom:commission', safeContains: ['非免拼装'] },
   // 补件 / 缺件 / 非全新类
   {
     keyword: '补件',

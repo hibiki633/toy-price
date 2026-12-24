@@ -210,6 +210,63 @@
     "officialOriginalAmount": 3100
   },
   {
+    "name": "RG 1/144 ν高达 双翅片漏斗膨胀单元",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "RG 1/144 扩展装备",
+    "aliases": {
+      "v": 2,
+      "classification": "EXPANSION_PACK",
+      "names": [
+        "RG牛高达双浮游炮扩展包",
+        "RG ν高达双翅片漏斗膨胀单元",
+        "RG Nu Gundam Double Fin Funnel Expansion Set"
+      ]
+    },
+    "coverUrl": "https://placehold.co/400x400?text=RG+Nu+Double+Fin+Funnel"
+  },
+  {
+    "name": "RG 1/144 Hi-ν高达 专用级巨型巴祖卡发射器",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "RG 1/144 扩展装备",
+    "aliases": {
+      "v": 2,
+      "classification": "EXPANSION_PACK",
+      "names": [
+        "RG海牛巨型巴祖卡发射器",
+        "RG Hi-ν高达专用级巨型巴祖卡发射器",
+        "RG Hi-Nu Hyper Mega Bazooka Launcher"
+      ]
+    },
+    "coverUrl": "https://placehold.co/400x400?text=RG+Hi-Nu+Bazooka"
+  },
+  {
+    "name": "HG 1/144 风灵高达 机动飞行背包",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "HG 水星的魔女 扩展装备",
+    "aliases": {
+      "v": 2,
+      "classification": "EXPANSION_PACK",
+      "names": ["HG风灵机动背包", "HG风灵飞行背包", "HG Aerial Flight Unit"]
+    },
+    "coverUrl": "https://placehold.co/400x400?text=HG+Aerial+Flight+Unit"
+  },
+  {
+    "name": "MG 1/100 全武装独角兽高达 Ver.Ka",
+    "category": "GUNDAM",
+    "brandName": "BANDAI SPIRITS",
+    "brandNameZh": "万代",
+    "series": "MG Ver.Ka",
+    "modelCode": "RX-0",
+    "aliases": ["MG全武装独角兽", "MG全装备独角兽Ver.Ka", "MG Full Armor Unicorn Ver.Ka"],
+    "coverUrl": "https://placehold.co/400x400?text=MG+FA+Unicorn+VerKa"
+  },
+  {
     "name": "SKULLPANDA 温度系列盲盒（单盒）",
     "category": "BLIND_BOX",
     "brandName": "POP MART",
