@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  Inject,
   Injectable,
   Logger,
   Optional,
@@ -10,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
+import type { PlatformAdapter } from '../adapters/platform-adapter.interface';
 import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
@@ -19,12 +21,30 @@ import { RedisService } from '../redis/redis.service';
 
 export { normalizeSnapshotDate, sanitizeErrorSummary };
 
+export const SNAPSHOTS_RUNTIME_OPTIONS = Symbol('SNAPSHOTS_RUNTIME_OPTIONS');
+
 const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_DISCOVER_LIMIT_PER_PLATFORM = 5;
 const MAX_DISCOVER_LIMIT_PER_PLATFORM = 50;
 const MAX_DISCOVER_KEYWORD_LENGTH = 100;
 const DEFAULT_PLATFORM_FAILURE_ALERT_THRESHOLD = 3;
 const DEFAULT_RUN_FAILURE_RATE_ALERT_THRESHOLD = 0.5;
+const HOUR_MS = 60 * 60 * 1000;
+export const DEFAULT_SYNC_TIER_HOT_INTERVAL_HOURS = 6;
+export const DEFAULT_SYNC_TIER_WARM_INTERVAL_HOURS = 24;
+export const DEFAULT_SYNC_TIER_COLD_INTERVAL_HOURS = 72;
+export const DEFAULT_SYNC_BATCH_MAX_PRODUCTS = 50;
+export const DEFAULT_SYNC_PDD_TIERS: readonly SyncTier[] = ['HOT', 'WARM'];
+const MAX_SYNC_TIER_HOT_INTERVAL_HOURS = 168;
+const MAX_SYNC_TIER_WARM_INTERVAL_HOURS = 336;
+const MAX_SYNC_TIER_COLD_INTERVAL_HOURS = 720;
+const MAX_SYNC_BATCH_MAX_PRODUCTS = 500;
+const SYNC_TIER_ORDER: readonly SyncTier[] = ['HOT', 'WARM', 'COLD'];
+const SYNC_TIER_PRIORITY: Record<SyncTier, number> = {
+  HOT: 0,
+  WARM: 1,
+  COLD: 2,
+};
 const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
 const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
@@ -173,6 +193,275 @@ export type SnapshotSyncStage =
 
 export type SnapshotHealthStatus = 'idle' | 'healthy' | 'degraded' | 'unhealthy';
 
+export type SyncTier = 'HOT' | 'WARM' | 'COLD';
+
+export interface SyncTierCounts {
+  HOT: number;
+  WARM: number;
+  COLD: number;
+}
+
+export interface SyncSchedulingPolicyDto {
+  intervalsHours: Record<SyncTier, number>;
+  batchMaxProducts: number;
+  pddTiers: SyncTier[];
+}
+
+export interface SyncPlatformPolicySummary {
+  pddTiers: SyncTier[];
+  pddCircuitOpen: boolean;
+  pddSkippedByTier: number;
+  pddSkippedByCircuitBreaker: number;
+}
+
+export interface SnapshotSchedulingSummary {
+  totalProducts: number;
+  tierCounts: SyncTierCounts;
+  dueCount: number;
+  dueByTier: SyncTierCounts;
+  selectedCount: number;
+  selectedByTier: SyncTierCounts;
+  skippedNotDue: number;
+  deferredByBudget: number;
+  batchMaxProducts: number;
+  bypassed: boolean;
+  platformPolicy: SyncPlatformPolicySummary;
+}
+
+export interface SnapshotsRuntimeOptions {
+  now?: () => Date | number;
+}
+
+export interface RunScheduledSyncOptions {
+  /** 为 true 时跳过分层周期、单轮预算上限与 PDD 分层门控（用于显式全量覆盖） */
+  ignoreTierSchedule?: boolean;
+  /** 可选指定仅同步部分商品 ID */
+  productIds?: string[];
+}
+
+export interface SyncProductTierSignals {
+  activeAlertCount: number;
+  favoriteCount: number;
+  inStockListingCount: number;
+}
+
+export interface SyncProductScheduleInput extends SyncProductTierSignals {
+  id: string;
+  lastSyncedAt: Date | null;
+}
+
+export interface ScheduledSyncCandidate<T extends SyncProductScheduleInput> {
+  product: T;
+  tier: SyncTier;
+}
+
+export interface SyncScheduleSelectionResult<T extends SyncProductScheduleInput> {
+  selected: Array<ScheduledSyncCandidate<T>>;
+  tierCounts: SyncTierCounts;
+  dueCount: number;
+  dueByTier: SyncTierCounts;
+  selectedCount: number;
+  selectedByTier: SyncTierCounts;
+  skippedNotDue: number;
+  deferredByBudget: number;
+}
+
+function createEmptyTierCounts(): SyncTierCounts {
+  return { HOT: 0, WARM: 0, COLD: 0 };
+}
+
+function parseBoundedInt(
+  rawValue: string | number | undefined | null,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (
+    rawValue === undefined ||
+    rawValue === null ||
+    (typeof rawValue === 'string' && rawValue.trim() === '')
+  ) {
+    return fallback;
+  }
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+/**
+ * 解析 SYNC_PDD_TIERS 环境变量：
+ * - 空值/未配置回退默认 ['HOT', 'WARM']
+ * - 显式配置 NONE 表示定时同步全分层禁用拼多多（紧急保护 duoId 配额）
+ * - 其余按逗号解析并去重归一化为 HOT/WARM/COLD 规范顺序；全部无效时安全回退默认
+ */
+export function parseSyncPddTiers(raw?: string | null): SyncTier[] {
+  if (typeof raw !== 'string') {
+    return [...DEFAULT_SYNC_PDD_TIERS];
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [...DEFAULT_SYNC_PDD_TIERS];
+  }
+  if (trimmed.toUpperCase() === 'NONE') {
+    return [];
+  }
+  const parsedSet = new Set<SyncTier>();
+  for (const token of trimmed.split(',')) {
+    const normalized = token.trim().toUpperCase();
+    if (normalized === 'HOT' || normalized === 'WARM' || normalized === 'COLD') {
+      parsedSet.add(normalized);
+    }
+  }
+  if (parsedSet.size === 0) {
+    return [...DEFAULT_SYNC_PDD_TIERS];
+  }
+  return SYNC_TIER_ORDER.filter((tier) => parsedSet.has(tier));
+}
+
+/**
+ * 基于既有 DB 信号将标准商品划分为 HOT / WARM / COLD 三层：
+ * - HOT: 存在启用中的降价提醒（PriceAlert.enabled=true）或用户收藏（Favorite）
+ * - WARM: 非 HOT 且当前存在 >= 1 条有货报价（PlatformListing.inStock=true）
+ * - COLD: 其余零有货报价且无用户需求信号的低活跃商品
+ */
+export function classifySyncTier(signals: SyncProductTierSignals): SyncTier {
+  if (signals.activeAlertCount > 0 || signals.favoriteCount > 0) {
+    return 'HOT';
+  }
+  if (signals.inStockListingCount > 0) {
+    return 'WARM';
+  }
+  return 'COLD';
+}
+
+/**
+ * 判断商品在当前时钟下是否达到其分层同步周期（lastSyncedAt 为 null 视为立即到期）
+ */
+export function isProductSyncDue(
+  tier: SyncTier,
+  lastSyncedAt: Date | null,
+  now: Date,
+  intervalsHours: Record<SyncTier, number>,
+): boolean {
+  if (!lastSyncedAt) {
+    return true;
+  }
+  const lastMs = lastSyncedAt.getTime();
+  if (!Number.isFinite(lastMs)) {
+    return true;
+  }
+  const intervalMs = Math.max(1, intervalsHours[tier]) * HOUR_MS;
+  return now.getTime() - lastMs >= intervalMs;
+}
+
+/**
+ * 执行分层筛选、公平排序与单轮预算截断：
+ * - 仅筛选已到期商品（lastSyncedAt 超过分层周期或为 null）
+ * - 按 HOT > WARM > COLD 优先；同层内未同步（null）优先，其次按最久未同步（oldest lastSyncedAt）升序，最后按 id 稳定兜底
+ * - 按 batchMaxProducts 截断本轮处理上限
+ */
+export function selectProductsForScheduledSync<T extends SyncProductScheduleInput>(
+  products: readonly T[],
+  now: Date,
+  policy: SyncSchedulingPolicyDto,
+): SyncScheduleSelectionResult<T> {
+  const tierCounts = createEmptyTierCounts();
+  const dueByTier = createEmptyTierCounts();
+  const selectedByTier = createEmptyTierCounts();
+  const dueCandidates: Array<ScheduledSyncCandidate<T>> = [];
+
+  for (const product of products) {
+    const tier = classifySyncTier(product);
+    tierCounts[tier] += 1;
+    if (isProductSyncDue(tier, product.lastSyncedAt, now, policy.intervalsHours)) {
+      dueByTier[tier] += 1;
+      dueCandidates.push({ product, tier });
+    }
+  }
+
+  dueCandidates.sort((a, b) => {
+    const tierDiff = SYNC_TIER_PRIORITY[a.tier] - SYNC_TIER_PRIORITY[b.tier];
+    if (tierDiff !== 0) {
+      return tierDiff;
+    }
+    const aMs = a.product.lastSyncedAt
+      ? a.product.lastSyncedAt.getTime()
+      : Number.NEGATIVE_INFINITY;
+    const bMs = b.product.lastSyncedAt
+      ? b.product.lastSyncedAt.getTime()
+      : Number.NEGATIVE_INFINITY;
+    if (aMs !== bMs) {
+      return aMs - bMs;
+    }
+    return a.product.id.localeCompare(b.product.id);
+  });
+
+  const cap = Math.max(1, Math.trunc(policy.batchMaxProducts));
+  const selected = dueCandidates.slice(0, cap);
+  for (const item of selected) {
+    selectedByTier[item.tier] += 1;
+  }
+
+  const dueCount = dueCandidates.length;
+  const selectedCount = selected.length;
+  return {
+    selected,
+    tierCounts,
+    dueCount,
+    dueByTier,
+    selectedCount,
+    selectedByTier,
+    skippedNotDue: products.length - dueCount,
+    deferredByBudget: Math.max(0, dueCount - selectedCount),
+  };
+}
+
+function toValidDate(value?: Date | string | null): Date | null {
+  if (!value) {
+    return null;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+interface CatalogProductScheduleRow {
+  id: string;
+  name?: string | null;
+  modelCode?: string | null;
+  listings?: Array<{
+    inStock?: boolean | null;
+    lastSyncedAt?: Date | string | null;
+  }>;
+  _count?: {
+    favorites?: number;
+    priceAlerts?: number;
+  };
+  favorites?: Array<unknown>;
+  priceAlerts?: Array<{ enabled?: boolean | null }>;
+}
+
+interface ResolvedCatalogProduct extends SyncProductScheduleInput {
+  name?: string | null;
+  modelCode?: string | null;
+  dbLastSyncedAt: Date | null;
+}
+
+interface SyncProductListingsInternalOptions {
+  now?: Date;
+  allowPdd?: boolean;
+  respectPddCircuitBreaker?: boolean;
+}
+
+interface SyncProductListingsInternalResult {
+  checked: number;
+  updated: number;
+  errors: number;
+  skippedByTier: number;
+  skippedByCircuitBreaker: number;
+}
+
 export interface PlatformFailureStats {
   platform: PlatformCode;
   totalChecks: number;
@@ -211,6 +500,7 @@ export interface SnapshotRunSummary {
   failureBreakdown?: SnapshotRunFailureBreakdown;
   skipped: boolean;
   reason?: string;
+  scheduling?: SnapshotSchedulingSummary;
   alerts?: AlertEvaluationSummary;
 }
 
@@ -247,6 +537,7 @@ export interface SnapshotsStatusDto {
   intervalMs: number;
   isRunning: boolean;
   adapters: Array<{ platform: PlatformCode; configured: boolean }>;
+  schedulingPolicy: SyncSchedulingPolicyDto;
   lastRun: SnapshotRunSummary | null;
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
@@ -280,6 +571,8 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
   private totalRuns = 0;
   private totalFailedRuns = 0;
   private readonly platformStats = new Map<PlatformCode, PlatformFailureStats>();
+  private readonly lastCleanAttemptByProduct = new Map<string, number>();
+  private readonly nowFn: () => Date;
   private readonly stageStats = new Map<SnapshotSyncStage, StageFailureStats>(
     ALL_SYNC_STAGES.map((stage) => [
       stage,
@@ -300,7 +593,18 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     private readonly adaptersService: AdaptersService,
     @Optional() private readonly priceAlertsService?: PriceAlertsService,
     @Optional() private readonly offerClassifyService?: OfferClassifyService,
-  ) {}
+    @Optional()
+    @Inject(SNAPSHOTS_RUNTIME_OPTIONS)
+    runtimeOptions?: SnapshotsRuntimeOptions,
+  ) {
+    this.nowFn = () => {
+      if (!runtimeOptions?.now) {
+        return new Date();
+      }
+      const value = runtimeOptions.now();
+      return value instanceof Date ? new Date(value.getTime()) : new Date(value);
+    };
+  }
 
   get isEnabled(): boolean {
     const raw = this.configService.get<string>('SNAPSHOT_SYNC_ENABLED', 'false');
@@ -363,6 +667,153 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     return Number.isFinite(raw) && raw > 0 && raw <= 1
       ? raw
       : DEFAULT_RUN_FAILURE_RATE_ALERT_THRESHOLD;
+  }
+
+  get syncTierHotIntervalHours(): number {
+    return parseBoundedInt(
+      this.configService.get<string | number>(
+        'SYNC_TIER_HOT_INTERVAL_HOURS',
+        DEFAULT_SYNC_TIER_HOT_INTERVAL_HOURS,
+      ),
+      DEFAULT_SYNC_TIER_HOT_INTERVAL_HOURS,
+      1,
+      MAX_SYNC_TIER_HOT_INTERVAL_HOURS,
+    );
+  }
+
+  get syncTierWarmIntervalHours(): number {
+    return parseBoundedInt(
+      this.configService.get<string | number>(
+        'SYNC_TIER_WARM_INTERVAL_HOURS',
+        DEFAULT_SYNC_TIER_WARM_INTERVAL_HOURS,
+      ),
+      DEFAULT_SYNC_TIER_WARM_INTERVAL_HOURS,
+      1,
+      MAX_SYNC_TIER_WARM_INTERVAL_HOURS,
+    );
+  }
+
+  get syncTierColdIntervalHours(): number {
+    return parseBoundedInt(
+      this.configService.get<string | number>(
+        'SYNC_TIER_COLD_INTERVAL_HOURS',
+        DEFAULT_SYNC_TIER_COLD_INTERVAL_HOURS,
+      ),
+      DEFAULT_SYNC_TIER_COLD_INTERVAL_HOURS,
+      1,
+      MAX_SYNC_TIER_COLD_INTERVAL_HOURS,
+    );
+  }
+
+  get syncBatchMaxProducts(): number {
+    return parseBoundedInt(
+      this.configService.get<string | number>(
+        'SYNC_BATCH_MAX_PRODUCTS',
+        DEFAULT_SYNC_BATCH_MAX_PRODUCTS,
+      ),
+      DEFAULT_SYNC_BATCH_MAX_PRODUCTS,
+      1,
+      MAX_SYNC_BATCH_MAX_PRODUCTS,
+    );
+  }
+
+  get syncPddTiers(): SyncTier[] {
+    return parseSyncPddTiers(
+      this.configService.get<string>('SYNC_PDD_TIERS', DEFAULT_SYNC_PDD_TIERS.join(',')),
+    );
+  }
+
+  getSchedulingPolicy(): SyncSchedulingPolicyDto {
+    return {
+      intervalsHours: {
+        HOT: this.syncTierHotIntervalHours,
+        WARM: this.syncTierWarmIntervalHours,
+        COLD: this.syncTierColdIntervalHours,
+      },
+      batchMaxProducts: this.syncBatchMaxProducts,
+      pddTiers: this.syncPddTiers,
+    };
+  }
+
+  private isPlatformConfigured(platform: PlatformCode): boolean {
+    const statusList = this.adaptersService.getStatus?.() ?? [];
+    if (statusList.length > 0) {
+      return statusList.some((item) => item.platform === platform && item.configured);
+    }
+    return Boolean(this.adaptersService.getAdapter?.(platform)?.isConfigured);
+  }
+
+  private isPddCircuitOpen(): boolean {
+    const pddAdapter = this.adaptersService.getAdapter?.(PlatformCode.PINDUODUO) as
+      (PlatformAdapter & { getDuoLimitCooldownRemainingMs?: () => number }) | undefined;
+    if (!pddAdapter || typeof pddAdapter.getDuoLimitCooldownRemainingMs !== 'function') {
+      return false;
+    }
+    return pddAdapter.getDuoLimitCooldownRemainingMs() > 0;
+  }
+
+  private cloneSchedulingSummary(scheduling: SnapshotSchedulingSummary): SnapshotSchedulingSummary {
+    return {
+      ...scheduling,
+      tierCounts: { ...scheduling.tierCounts },
+      dueByTier: { ...scheduling.dueByTier },
+      selectedByTier: { ...scheduling.selectedByTier },
+      platformPolicy: {
+        ...scheduling.platformPolicy,
+        pddTiers: [...scheduling.platformPolicy.pddTiers],
+      },
+    };
+  }
+
+  private resolveCatalogProductForSchedule(row: CatalogProductScheduleRow): ResolvedCatalogProduct {
+    const listings = Array.isArray(row.listings) ? row.listings : [];
+    let inStockListingCount = 0;
+    let latestSyncedMs: number | null = null;
+    for (const listing of listings) {
+      if (listing.inStock === true) {
+        inStockListingCount += 1;
+      }
+      const syncedAt = toValidDate(listing.lastSyncedAt);
+      if (syncedAt) {
+        const ms = syncedAt.getTime();
+        if (latestSyncedMs === null || ms > latestSyncedMs) {
+          latestSyncedMs = ms;
+        }
+      }
+    }
+
+    const dbLastSyncedAt = latestSyncedMs !== null ? new Date(latestSyncedMs) : null;
+    if (dbLastSyncedAt !== null) {
+      this.lastCleanAttemptByProduct.delete(row.id);
+    }
+    const fallbackAttemptMs =
+      dbLastSyncedAt === null ? this.lastCleanAttemptByProduct.get(row.id) : undefined;
+    const effectiveLastSyncedAt =
+      dbLastSyncedAt ?? (fallbackAttemptMs !== undefined ? new Date(fallbackAttemptMs) : null);
+
+    const favoriteCount =
+      typeof row._count?.favorites === 'number'
+        ? row._count.favorites
+        : Array.isArray(row.favorites)
+          ? row.favorites.length
+          : 0;
+    const activeAlertCount =
+      typeof row._count?.priceAlerts === 'number'
+        ? row._count.priceAlerts
+        : Array.isArray(row.priceAlerts)
+          ? row.priceAlerts.filter((alert) => alert.enabled !== false).length
+          : 0;
+
+    return {
+      id: row.id,
+      name: row.name,
+      modelCode: row.modelCode,
+      activeAlertCount,
+      favoriteCount,
+      inStockListingCount,
+      dbLastSyncedAt,
+      lastSyncedAt: effectiveLastSyncedAt,
+    };
   }
 
   onModuleInit(): void {
@@ -521,6 +972,9 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
                 },
               }
             : {}),
+          ...(this.lastRun.scheduling
+            ? { scheduling: this.cloneSchedulingSummary(this.lastRun.scheduling) }
+            : {}),
           ...(this.lastRun.alerts ? { alerts: { ...this.lastRun.alerts } } : {}),
         }
       : null;
@@ -544,6 +998,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       intervalMs: this.intervalMs,
       isRunning: this.isRunning,
       adapters,
+      schedulingPolicy: this.getSchedulingPolicy(),
       lastRun: lastRunCopy,
       lastSuccessAt: this.lastSuccessAt,
       lastFailureAt: this.lastFailureAt,
@@ -566,31 +1021,43 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 同步单个商品下已配置平台的最新报价
+   * 同步单个商品下已配置平台的最新报价（手动/单品入口，不受分层周期与 PDD 分层门控限制）
    */
   async syncProductListings(productId: string): Promise<{
     checked: number;
     updated: number;
     errors: number;
   }> {
-    return this.syncProductListingsInternal(productId);
+    const result = await this.syncProductListingsInternal(productId, undefined, {
+      now: this.nowFn(),
+      allowPdd: true,
+      respectPddCircuitBreaker: false,
+    });
+    return {
+      checked: result.checked,
+      updated: result.updated,
+      errors: result.errors,
+    };
   }
 
   private async syncProductListingsInternal(
     productId: string,
     runContext?: SyncRunFailureContext,
-  ): Promise<{
-    checked: number;
-    updated: number;
-    errors: number;
-  }> {
+    options?: SyncProductListingsInternalOptions,
+  ): Promise<SyncProductListingsInternalResult> {
     const listings = await this.prisma.platformListing.findMany({
       where: { productId },
     });
 
+    const allowPdd = options?.allowPdd ?? true;
+    const respectPddCircuitBreaker = options?.respectPddCircuitBreaker ?? false;
+    const syncedAt = options?.now ?? this.nowFn();
+
     let checked = 0;
     let updated = 0;
     let errors = 0;
+    let skippedByTier = 0;
+    let skippedByCircuitBreaker = 0;
     const alertThreshold = this.platformFailureAlertThreshold;
 
     for (const listing of listings) {
@@ -598,6 +1065,17 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       const adapter = this.adaptersService.getAdapter(platform);
       if (!adapter || !adapter.isConfigured) {
         continue;
+      }
+
+      if (platform === PlatformCode.PINDUODUO) {
+        if (!allowPdd) {
+          skippedByTier += 1;
+          continue;
+        }
+        if (respectPddCircuitBreaker && this.isPddCircuitOpen()) {
+          skippedByCircuitBreaker += 1;
+          continue;
+        }
       }
 
       checked += 1;
@@ -641,7 +1119,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
                   jumpPayload: offer.jumpPayload,
                 }
               : {}),
-            lastSyncedAt: new Date(),
+            lastSyncedAt: syncedAt,
           },
         });
         updated += 1;
@@ -678,7 +1156,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    return { checked, updated, errors };
+    return { checked, updated, errors, skippedByTier, skippedByCircuitBreaker };
   }
 
   /**
@@ -753,9 +1231,12 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 执行一次完整的价格同步 + 每日快照写入（带进程内锁与 Redis 分布式锁防重入）
+   * 执行一次完整的价格同步 + 每日快照写入（带进程内锁与 Redis 分布式锁防重入，支持分层调度与预算控制）
    */
-  async runScheduledSync(date: Date = new Date()): Promise<SnapshotRunSummary> {
+  async runScheduledSync(
+    date: Date = this.nowFn(),
+    options: RunScheduledSyncOptions = {},
+  ): Promise<SnapshotRunSummary> {
     const runStartedAtMs = Date.now();
     const startedAt = new Date(runStartedAtMs).toISOString();
     const { dateStr } = normalizeSnapshotDate(date);
@@ -808,6 +1289,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     let snapshotsUpserted = 0;
     let errors = 0;
     let alerts: AlertEvaluationSummary | undefined;
+    let scheduling: SnapshotSchedulingSummary | undefined;
     const runContext: SyncRunFailureContext = {
       byPlatform: {},
       byStage: {},
@@ -817,16 +1299,120 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
 
     try {
       if (this.adaptersService.hasConfiguredAdapter()) {
-        const products = await this.prisma.toyProduct.findMany({
-          select: { id: true, name: true, modelCode: true },
-        });
+        const policy = this.getSchedulingPolicy();
+        const bypassed = options.ignoreTierSchedule === true;
+        const pddTierSet = new Set<SyncTier>(policy.pddTiers);
+        const pddConfigured = this.isPlatformConfigured(PlatformCode.PINDUODUO);
+        let pddSkippedByTier = 0;
+        let pddSkippedByCircuitBreaker = 0;
+        let pddCircuitOpenObserved = this.isPddCircuitOpen();
+
+        const productIdFilter =
+          Array.isArray(options.productIds) && options.productIds.length > 0
+            ? options.productIds
+            : undefined;
+        const rawProducts = (await this.prisma.toyProduct.findMany({
+          ...(productIdFilter ? { where: { id: { in: productIdFilter } } } : {}),
+          select: {
+            id: true,
+            name: true,
+            modelCode: true,
+            listings: {
+              select: {
+                inStock: true,
+                lastSyncedAt: true,
+              },
+            },
+            _count: {
+              select: {
+                favorites: true,
+                priceAlerts: {
+                  where: { enabled: true },
+                },
+              },
+            },
+          },
+        })) as CatalogProductScheduleRow[];
+
+        const resolvedProducts = rawProducts.map((row) =>
+          this.resolveCatalogProductForSchedule(row),
+        );
+
+        let selectedCandidates: Array<ScheduledSyncCandidate<ResolvedCatalogProduct>>;
+        if (bypassed) {
+          const tierCounts = createEmptyTierCounts();
+          const allCandidates = resolvedProducts.map((product) => {
+            const tier = classifySyncTier(product);
+            tierCounts[tier] += 1;
+            return { product, tier };
+          });
+          allCandidates.sort((a, b) => {
+            const tierDiff = SYNC_TIER_PRIORITY[a.tier] - SYNC_TIER_PRIORITY[b.tier];
+            if (tierDiff !== 0) {
+              return tierDiff;
+            }
+            const aMs = a.product.lastSyncedAt
+              ? a.product.lastSyncedAt.getTime()
+              : Number.NEGATIVE_INFINITY;
+            const bMs = b.product.lastSyncedAt
+              ? b.product.lastSyncedAt.getTime()
+              : Number.NEGATIVE_INFINITY;
+            if (aMs !== bMs) {
+              return aMs - bMs;
+            }
+            return a.product.id.localeCompare(b.product.id);
+          });
+          selectedCandidates = allCandidates;
+          scheduling = {
+            totalProducts: resolvedProducts.length,
+            tierCounts,
+            dueCount: resolvedProducts.length,
+            dueByTier: { ...tierCounts },
+            selectedCount: selectedCandidates.length,
+            selectedByTier: { ...tierCounts },
+            skippedNotDue: 0,
+            deferredByBudget: 0,
+            batchMaxProducts: policy.batchMaxProducts,
+            bypassed: true,
+            platformPolicy: {
+              pddTiers: [...policy.pddTiers],
+              pddCircuitOpen: pddCircuitOpenObserved,
+              pddSkippedByTier: 0,
+              pddSkippedByCircuitBreaker: 0,
+            },
+          };
+        } else {
+          const selection = selectProductsForScheduledSync(resolvedProducts, date, policy);
+          selectedCandidates = selection.selected;
+          scheduling = {
+            totalProducts: resolvedProducts.length,
+            tierCounts: selection.tierCounts,
+            dueCount: selection.dueCount,
+            dueByTier: selection.dueByTier,
+            selectedCount: selection.selectedCount,
+            selectedByTier: selection.selectedByTier,
+            skippedNotDue: selection.skippedNotDue,
+            deferredByBudget: selection.deferredByBudget,
+            batchMaxProducts: policy.batchMaxProducts,
+            bypassed: false,
+            platformPolicy: {
+              pddTiers: [...policy.pddTiers],
+              pddCircuitOpen: pddCircuitOpenObserved,
+              pddSkippedByTier: 0,
+              pddSkippedByCircuitBreaker: 0,
+            },
+          };
+        }
+
+        const productErrorsById = new Map<string, number>();
 
         if (this.isDiscoverEnabled && this.offerClassifyService) {
           discoverRan = true;
           currentStage = 'discover';
           const limitPerPlatform = this.discoverLimitPerPlatform;
           const seenKeywords = new Set<string>();
-          for (const product of products) {
+          for (const candidate of selectedCandidates) {
+            const { product, tier } = candidate;
             const keyword = buildDiscoverKeyword(product.name, product.modelCode);
             const dedupeKey = keyword.toLowerCase();
             if (!keyword || seenKeywords.has(dedupeKey)) {
@@ -835,6 +1421,20 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
             seenKeywords.add(dedupeKey);
             discoverAttempts += 1;
             const discoverStartedAtMs = Date.now();
+
+            let limitByPlatform: Partial<Record<PlatformCode, number>> | undefined;
+            if (pddConfigured) {
+              const pddAllowedByTier = bypassed || pddTierSet.has(tier);
+              if (!pddAllowedByTier) {
+                limitByPlatform = { [PlatformCode.PINDUODUO]: 0 };
+                pddSkippedByTier += 1;
+              } else if (this.isPddCircuitOpen()) {
+                limitByPlatform = { [PlatformCode.PINDUODUO]: 0 };
+                pddCircuitOpenObserved = true;
+                pddSkippedByCircuitBreaker += 1;
+              }
+            }
+
             try {
               const report = await this.offerClassifyService.discoverAndClassify(
                 keyword,
@@ -843,6 +1443,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
                   dryRun: false,
                   writeSnapshots: false,
                   now: date,
+                  ...(limitByPlatform ? { limitByPlatform } : {}),
                 },
               );
               discoveredMatched += report.matched.length;
@@ -850,7 +1451,17 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               if (report.byPlatform) {
                 const checkedAt = new Date().toISOString();
                 for (const stat of Object.values(report.byPlatform)) {
-                  if (!stat || stat.status === 'skipped') {
+                  if (!stat) {
+                    continue;
+                  }
+                  if (stat.status === 'skipped') {
+                    if (
+                      stat.platform === PlatformCode.PINDUODUO &&
+                      stat.errorCode === 'CIRCUIT_OPEN_DUO_LIMIT'
+                    ) {
+                      pddCircuitOpenObserved = true;
+                      pddSkippedByCircuitBreaker += 1;
+                    }
                     continue;
                   }
                   const pStats = this.getOrCreatePlatformStats(stat.platform);
@@ -871,9 +1482,13 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
                   }
                 }
               }
+              if (this.isPddCircuitOpen()) {
+                pddCircuitOpenObserved = true;
+              }
               this.recordStageSuccess('discover');
             } catch (error) {
               errors += 1;
+              productErrorsById.set(product.id, (productErrorsById.get(product.id) ?? 0) + 1);
               const durationMs = Date.now() - discoverStartedAtMs;
               const failedAt = new Date().toISOString();
               const sanitizedError = sanitizeErrorSummary(error);
@@ -891,15 +1506,33 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
         }
 
         currentStage = 'sync_listings';
-        for (const product of products) {
+        for (const candidate of selectedCandidates) {
+          const { product, tier } = candidate;
+          const pddAllowedByTier = bypassed || pddTierSet.has(tier);
           const productStartedAtMs = Date.now();
           try {
-            const result = await this.syncProductListingsInternal(product.id, runContext);
+            const result = await this.syncProductListingsInternal(product.id, runContext, {
+              now: date,
+              allowPdd: pddAllowedByTier,
+              respectPddCircuitBreaker: true,
+            });
             listingsChecked += result.checked;
             listingsUpdated += result.updated;
             errors += result.errors;
+            pddSkippedByTier += result.skippedByTier;
+            pddSkippedByCircuitBreaker += result.skippedByCircuitBreaker;
+            if (result.skippedByCircuitBreaker > 0 || this.isPddCircuitOpen()) {
+              pddCircuitOpenObserved = true;
+            }
+            if (result.errors > 0) {
+              productErrorsById.set(
+                product.id,
+                (productErrorsById.get(product.id) ?? 0) + result.errors,
+              );
+            }
           } catch (error) {
             errors += 1;
+            productErrorsById.set(product.id, (productErrorsById.get(product.id) ?? 0) + 1);
             const durationMs = Date.now() - productStartedAtMs;
             const failedAt = new Date().toISOString();
             const sanitizedError = sanitizeErrorSummary(error);
@@ -913,7 +1546,18 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               `同步商品报价列表失败 stage=sync_listings productId=${product.id} durationMs=${durationMs} consecutiveFailures=${stageStats.consecutiveFailures} error="${sanitizedError}"`,
             );
           }
+
+          if (product.dbLastSyncedAt === null && (productErrorsById.get(product.id) ?? 0) === 0) {
+            this.lastCleanAttemptByProduct.set(product.id, date.getTime());
+          }
         }
+
+        scheduling.platformPolicy = {
+          pddTiers: [...policy.pddTiers],
+          pddCircuitOpen: pddCircuitOpenObserved || this.isPddCircuitOpen(),
+          pddSkippedByTier,
+          pddSkippedByCircuitBreaker,
+        };
       }
 
       currentStage = 'capture_snapshots';
@@ -1002,6 +1646,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
           byPlatform: { ...runContext.byPlatform },
           byStage: { ...runContext.byStage },
         },
+        ...(scheduling ? { scheduling: this.cloneSchedulingSummary(scheduling) } : {}),
         skipped: false,
         reason: sanitizedError,
       };
@@ -1060,6 +1705,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
         byPlatform: { ...runContext.byPlatform },
         byStage: { ...runContext.byStage },
       },
+      ...(scheduling ? { scheduling: this.cloneSchedulingSummary(scheduling) } : {}),
       skipped: false,
       ...(alerts ? { alerts } : {}),
     };
@@ -1083,8 +1729,11 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    const schedulingLog = scheduling
+      ? ` tiers=H:${scheduling.tierCounts.HOT}/W:${scheduling.tierCounts.WARM}/C:${scheduling.tierCounts.COLD} due=${scheduling.dueCount} selected=${scheduling.selectedCount} skippedNotDue=${scheduling.skippedNotDue} deferred=${scheduling.deferredByBudget} pddTiers=${scheduling.platformPolicy.pddTiers.join(',') || 'NONE'} pddSkipTier=${scheduling.platformPolicy.pddSkippedByTier} pddSkipBreaker=${scheduling.platformPolicy.pddSkippedByCircuitBreaker} pddBreakerOpen=${scheduling.platformPolicy.pddCircuitOpen}`
+      : '';
     this.logger.log(
-      `价格快照任务完成 date=${dateStr} durationMs=${durationMs} checked=${listingsChecked} updated=${listingsUpdated} snapshots=${snapshotsUpserted}${discoverRan ? ` discoveredMatched=${discoveredMatched} discoveredPersisted=${discoveredPersisted}` : ''} errors=${errors} failureRate=${failureRate}`,
+      `价格快照任务完成 date=${dateStr} durationMs=${durationMs} checked=${listingsChecked} updated=${listingsUpdated} snapshots=${snapshotsUpserted}${discoverRan ? ` discoveredMatched=${discoveredMatched} discoveredPersisted=${discoveredPersisted}` : ''}${schedulingLog} errors=${errors} failureRate=${failureRate}`,
     );
     return summary;
   }

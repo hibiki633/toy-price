@@ -446,6 +446,13 @@ export class PddAdapter implements PlatformAdapter {
   }
 
   /**
+   * 查询账号级 duoId 熔断冷却剩余时长（毫秒；0 表示未处于熔断冷却）
+   */
+  getDuoLimitCooldownRemainingMs(): number {
+    return this.getActiveDuoLimitCooldownRemainingMs();
+  }
+
+  /**
    * 检查账号级 duoId 冷却窗口是否生效；若已到期（now >= cooldownUntil）自动重置
    */
   private getActiveDuoLimitCooldownRemainingMs(): number {

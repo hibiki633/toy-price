@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import {
   SnapshotsService,
   buildDiscoverKeyword,
+  classifySyncTier,
+  isProductSyncDue,
   normalizeSnapshotDate,
+  parseSyncPddTiers,
   sanitizeErrorSummary,
+  selectProductsForScheduledSync,
   shouldPreserveExistingTaobaoJump,
 } from '../dist/snapshots/snapshots.service.js';
 import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
@@ -805,7 +809,17 @@ describe('SnapshotsService', () => {
     const prisma = {
       toyProduct: {
         async findMany() {
-          return [{ id: 'p1', name: 'RG 牛高达', modelCode: 'RX-93' }];
+          return [
+            {
+              id: 'p1',
+              name: 'RG 牛高达',
+              modelCode: 'RX-93',
+              listings: [
+                { inStock: true, lastSyncedAt: null },
+                { inStock: true, lastSyncedAt: null },
+              ],
+            },
+          ];
         },
       },
       platformListing: {
@@ -1044,7 +1058,19 @@ describe('SnapshotsService', () => {
     const prisma = {
       toyProduct: {
         async findMany() {
-          return [{ id: 'p-alert', name: 'LABUBU 盲盒', modelCode: 'LB-01' }];
+          return [
+            {
+              id: 'p-alert',
+              name: 'LABUBU 盲盒',
+              modelCode: 'LB-01',
+              listings: [
+                { inStock: true, lastSyncedAt: null },
+                { inStock: true, lastSyncedAt: null },
+                { inStock: true, lastSyncedAt: null },
+                { inStock: true, lastSyncedAt: null },
+              ],
+            },
+          ];
         },
       },
       platformListing: {
@@ -1320,5 +1346,624 @@ describe('SnapshotsService', () => {
       status.failures.byPlatform.PINDUODUO.lastError?.includes('SHOULD_NOT_LEAK'),
       false,
     );
+  });
+
+  it('classifies HOT/WARM/COLD tiers from alerts, favorites, and in-stock offers and clamps scheduling env config', () => {
+    // HOT: active PriceAlert 或 Favorite 任一存在即视为高优先级（即使当前无报价）
+    assert.equal(
+      classifySyncTier({ activeAlertCount: 1, favoriteCount: 0, inStockListingCount: 0 }),
+      'HOT',
+    );
+    assert.equal(
+      classifySyncTier({ activeAlertCount: 0, favoriteCount: 2, inStockListingCount: 0 }),
+      'HOT',
+    );
+    assert.equal(
+      classifySyncTier({ activeAlertCount: 1, favoriteCount: 1, inStockListingCount: 3 }),
+      'HOT',
+    );
+    // WARM: 非 HOT 且存在 >= 1 条在售报价
+    assert.equal(
+      classifySyncTier({ activeAlertCount: 0, favoriteCount: 0, inStockListingCount: 1 }),
+      'WARM',
+    );
+    // COLD: 零在售报价且无活跃提醒/收藏
+    assert.equal(
+      classifySyncTier({ activeAlertCount: 0, favoriteCount: 0, inStockListingCount: 0 }),
+      'COLD',
+    );
+
+    // SYNC_PDD_TIERS 解析与安全回退
+    assert.deepEqual(parseSyncPddTiers(undefined), ['HOT', 'WARM']);
+    assert.deepEqual(parseSyncPddTiers(''), ['HOT', 'WARM']);
+    assert.deepEqual(parseSyncPddTiers('NONE'), []);
+    assert.deepEqual(parseSyncPddTiers('none'), []);
+    assert.deepEqual(parseSyncPddTiers('cold, hot, hot, invalid'), ['HOT', 'COLD']);
+    assert.deepEqual(parseSyncPddTiers('INVALID_ONLY'), ['HOT', 'WARM']);
+
+    const prisma = {};
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [],
+      hasConfiguredAdapter: () => false,
+    };
+
+    // 默认策略
+    const defaultService = new SnapshotsService(createConfig(), prisma, redis, adapters);
+    assert.deepEqual(defaultService.getSchedulingPolicy(), {
+      intervalsHours: { HOT: 6, WARM: 24, COLD: 72 },
+      batchMaxProducts: 50,
+      pddTiers: ['HOT', 'WARM'],
+    });
+
+    // 越界夹紧与非法值回退
+    const clampedService = new SnapshotsService(
+      createConfig({
+        SYNC_TIER_HOT_INTERVAL_HOURS: '0',
+        SYNC_TIER_WARM_INTERVAL_HOURS: '999',
+        SYNC_TIER_COLD_INTERVAL_HOURS: 'not-a-number',
+        SYNC_BATCH_MAX_PRODUCTS: '1000',
+        SYNC_PDD_TIERS: 'HOT',
+      }),
+      prisma,
+      redis,
+      adapters,
+    );
+    assert.deepEqual(clampedService.getSchedulingPolicy(), {
+      intervalsHours: { HOT: 1, WARM: 336, COLD: 72 },
+      batchMaxProducts: 500,
+      pddTiers: ['HOT'],
+    });
+  });
+
+  it('filters due/not-due products with injectable clock and enforces HOT > WARM > COLD oldest-first ordering with batch cap', async () => {
+    let clockMs = Date.parse('2026-12-24T12:00:00Z');
+    const hoursAgo = (hours) => new Date(clockMs - hours * 3_600_000);
+    const intervals = { HOT: 6, WARM: 24, COLD: 72 };
+
+    // 边界判定：未同步必到期；差 1ms 不到期；恰好等于周期到期
+    assert.equal(isProductSyncDue('HOT', null, new Date(clockMs), intervals), true);
+    assert.equal(
+      isProductSyncDue('HOT', new Date(clockMs - 6 * 3_600_000 + 1), new Date(clockMs), intervals),
+      false,
+    );
+    assert.equal(
+      isProductSyncDue('HOT', new Date(clockMs - 6 * 3_600_000), new Date(clockMs), intervals),
+      true,
+    );
+    assert.equal(isProductSyncDue('WARM', hoursAgo(23), new Date(clockMs), intervals), false);
+    assert.equal(isProductSyncDue('WARM', hoursAgo(24), new Date(clockMs), intervals), true);
+    assert.equal(isProductSyncDue('COLD', hoursAgo(71), new Date(clockMs), intervals), false);
+    assert.equal(isProductSyncDue('COLD', hoursAgo(72), new Date(clockMs), intervals), true);
+
+    // 纯函数排序与单轮预算截断校验
+    const pureSelection = selectProductsForScheduledSync(
+      [
+        {
+          id: 'cold-due',
+          activeAlertCount: 0,
+          favoriteCount: 0,
+          inStockListingCount: 0,
+          lastSyncedAt: null,
+        },
+        {
+          id: 'warm-not-due',
+          activeAlertCount: 0,
+          favoriteCount: 0,
+          inStockListingCount: 2,
+          lastSyncedAt: hoursAgo(12),
+        },
+        {
+          id: 'warm-due-newer',
+          activeAlertCount: 0,
+          favoriteCount: 0,
+          inStockListingCount: 1,
+          lastSyncedAt: hoursAgo(25),
+        },
+        {
+          id: 'warm-due-older',
+          activeAlertCount: 0,
+          favoriteCount: 0,
+          inStockListingCount: 1,
+          lastSyncedAt: hoursAgo(40),
+        },
+        {
+          id: 'hot-due-recent',
+          activeAlertCount: 1,
+          favoriteCount: 0,
+          inStockListingCount: 1,
+          lastSyncedAt: hoursAgo(7),
+        },
+        {
+          id: 'hot-due-oldest',
+          activeAlertCount: 0,
+          favoriteCount: 1,
+          inStockListingCount: 0,
+          lastSyncedAt: hoursAgo(15),
+        },
+        {
+          id: 'hot-due-never',
+          activeAlertCount: 1,
+          favoriteCount: 0,
+          inStockListingCount: 0,
+          lastSyncedAt: null,
+        },
+        {
+          id: 'hot-not-due',
+          activeAlertCount: 1,
+          favoriteCount: 0,
+          inStockListingCount: 1,
+          lastSyncedAt: hoursAgo(2),
+        },
+      ],
+      new Date(clockMs),
+      { intervalsHours: intervals, batchMaxProducts: 4, pddTiers: ['HOT', 'WARM'] },
+    );
+
+    assert.deepEqual(pureSelection.tierCounts, { HOT: 4, WARM: 3, COLD: 1 });
+    assert.equal(pureSelection.dueCount, 6);
+    assert.deepEqual(pureSelection.dueByTier, { HOT: 3, WARM: 2, COLD: 1 });
+    assert.equal(pureSelection.selectedCount, 4);
+    assert.deepEqual(pureSelection.selectedByTier, { HOT: 3, WARM: 1, COLD: 0 });
+    assert.equal(pureSelection.skippedNotDue, 2);
+    assert.equal(pureSelection.deferredByBudget, 2);
+    assert.deepEqual(
+      pureSelection.selected.map((entry) => entry.product.id),
+      ['hot-due-never', 'hot-due-oldest', 'hot-due-recent', 'warm-due-older'],
+    );
+
+    // 端到端多轮调度验证：首轮按预算处理前 2 个，同步后更新 lastSyncedAt，次轮顺延处理剩余到期商品且不再重复同步已刷新商品
+    const catalog = [
+      {
+        id: 'p-cold-zero',
+        name: '冷门零报价款',
+        modelCode: 'COLD-0',
+        listings: [],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+      {
+        id: 'p-warm-old',
+        name: '温层老报价款',
+        modelCode: 'WARM-1',
+        listings: [{ inStock: true, lastSyncedAt: hoursAgo(30) }],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+      {
+        id: 'p-hot-fresh',
+        name: '热层未到期款',
+        modelCode: 'HOT-FRESH',
+        listings: [{ inStock: true, lastSyncedAt: hoursAgo(2) }],
+        _count: { favorites: 1, priceAlerts: 0 },
+      },
+      {
+        id: 'p-hot-due',
+        name: '热层到期款',
+        modelCode: 'HOT-DUE',
+        listings: [{ inStock: true, lastSyncedAt: hoursAgo(8) }],
+        _count: { favorites: 0, priceAlerts: 1 },
+      },
+    ];
+    const listingsByProduct = new Map([
+      [
+        'p-warm-old',
+        [{ id: 'l-warm', productId: 'p-warm-old', platform: 'TAOBAO', externalItemId: 'tb-warm' }],
+      ],
+      [
+        'p-hot-fresh',
+        [
+          {
+            id: 'l-hot-fresh',
+            productId: 'p-hot-fresh',
+            platform: 'TAOBAO',
+            externalItemId: 'tb-hf',
+          },
+        ],
+      ],
+      [
+        'p-hot-due',
+        [{ id: 'l-hot-due', productId: 'p-hot-due', platform: 'TAOBAO', externalItemId: 'tb-hd' }],
+      ],
+    ]);
+    const syncedProductOrder = [];
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return catalog;
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId) {
+            syncedProductOrder.push(args.where.productId);
+            return listingsByProduct.get(args.where.productId) ?? [];
+          }
+          return [];
+        },
+        async update(args) {
+          for (const product of catalog) {
+            const target = listingsByProduct
+              .get(product.id)
+              ?.find((item) => item.id === args.where.id);
+            if (target) {
+              product.listings[0].lastSyncedAt = args.data.lastSyncedAt;
+            }
+          }
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [{ platform: 'TAOBAO', configured: true }],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(platform, externalItemId) {
+        return {
+          platform,
+          externalItemId,
+          title: `刷新-${externalItemId}`,
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 19900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: `https://s.click.taobao.com/${externalItemId}`,
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({
+        SYNC_TIER_HOT_INTERVAL_HOURS: '6',
+        SYNC_TIER_WARM_INTERVAL_HOURS: '24',
+        SYNC_TIER_COLD_INTERVAL_HOURS: '72',
+        SYNC_BATCH_MAX_PRODUCTS: '2',
+      }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { now: () => new Date(clockMs) },
+    );
+
+    // 第 1 轮：HOT-DUE 与 WARM-OLD 优先选中，COLD-ZERO 因预算顺延，HOT-FRESH 未到期跳过
+    const run1 = await service.runScheduledSync();
+    assert.deepEqual(syncedProductOrder, ['p-hot-due', 'p-warm-old']);
+    assert.deepEqual(run1.scheduling?.tierCounts, { HOT: 2, WARM: 1, COLD: 1 });
+    assert.equal(run1.scheduling?.dueCount, 3);
+    assert.equal(run1.scheduling?.selectedCount, 2);
+    assert.equal(run1.scheduling?.skippedNotDue, 1);
+    assert.equal(run1.scheduling?.deferredByBudget, 1);
+
+    // 第 2 轮（推进 1 小时）：HOT-DUE / WARM-OLD / HOT-FRESH 均未到期，仅顺延的 COLD-ZERO 被处理
+    syncedProductOrder.length = 0;
+    clockMs += 1 * 3_600_000;
+    const run2 = await service.runScheduledSync();
+    assert.deepEqual(syncedProductOrder, ['p-cold-zero']);
+    assert.equal(run2.scheduling?.dueCount, 1);
+    assert.equal(run2.scheduling?.selectedCount, 1);
+    assert.equal(run2.scheduling?.skippedNotDue, 3);
+
+    // 第 3 轮（再推进 2 小时）：零报价 COLD-ZERO 在 72h 冷却内不再反复触发，全量跳过
+    syncedProductOrder.length = 0;
+    clockMs += 2 * 3_600_000;
+    const run3 = await service.runScheduledSync();
+    assert.deepEqual(syncedProductOrder, []);
+    assert.equal(run3.scheduling?.dueCount, 0);
+    assert.equal(run3.scheduling?.selectedCount, 0);
+    assert.equal(run3.scheduling?.skippedNotDue, 4);
+
+    // getStatus 暴露 schedulingPolicy 与防御性拷贝的 lastRun.scheduling
+    const status = service.getStatus();
+    assert.deepEqual(status.schedulingPolicy.intervalsHours, { HOT: 6, WARM: 24, COLD: 72 });
+    assert.equal(status.schedulingPolicy.batchMaxProducts, 2);
+    status.lastRun.scheduling.tierCounts.HOT = 999;
+    assert.equal(service.getStatus().lastRun.scheduling.tierCounts.HOT, 2);
+  });
+
+  it('skips Pinduoduo for COLD tier by default in both sync_listings and discover while respecting PDD circuit breaker cooldown', async () => {
+    const fetchCalls = [];
+    const discoverCalls = [];
+    let pddCooldownRemainingMs = 0;
+
+    const catalog = [
+      {
+        id: 'p-hot',
+        name: '热层高达',
+        modelCode: 'HOT-1',
+        listings: [{ inStock: true, lastSyncedAt: null }],
+        _count: { favorites: 0, priceAlerts: 1 },
+      },
+      {
+        id: 'p-warm',
+        name: '温层高达',
+        modelCode: 'WARM-1',
+        listings: [{ inStock: true, lastSyncedAt: null }],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+      {
+        id: 'p-cold',
+        name: '冷层缺货款',
+        modelCode: 'COLD-1',
+        listings: [{ inStock: false, lastSyncedAt: null }],
+        _count: { favorites: 0, priceAlerts: 0 },
+      },
+    ];
+    const listingsByProduct = new Map([
+      [
+        'p-hot',
+        [
+          { id: 'l-hot-tb', productId: 'p-hot', platform: 'TAOBAO', externalItemId: 'tb-hot' },
+          { id: 'l-hot-pdd', productId: 'p-hot', platform: 'PINDUODUO', externalItemId: 'pdd-hot' },
+        ],
+      ],
+      [
+        'p-warm',
+        [
+          { id: 'l-warm-tb', productId: 'p-warm', platform: 'TAOBAO', externalItemId: 'tb-warm' },
+          {
+            id: 'l-warm-pdd',
+            productId: 'p-warm',
+            platform: 'PINDUODUO',
+            externalItemId: 'pdd-warm',
+          },
+        ],
+      ],
+      [
+        'p-cold',
+        [
+          { id: 'l-cold-tb', productId: 'p-cold', platform: 'TAOBAO', externalItemId: 'tb-cold' },
+          {
+            id: 'l-cold-pdd',
+            productId: 'p-cold',
+            platform: 'PINDUODUO',
+            externalItemId: 'pdd-cold',
+          },
+        ],
+      ],
+    ]);
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return catalog;
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId) {
+            return listingsByProduct.get(args.where.productId) ?? [];
+          }
+          return [];
+        },
+        async update() {},
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter(platform) {
+        if (platform === 'PINDUODUO') {
+          return {
+            isConfigured: true,
+            getDuoLimitCooldownRemainingMs: () => pddCooldownRemainingMs,
+          };
+        }
+        return { isConfigured: true };
+      },
+      async fetchByExternalId(platform, externalItemId) {
+        fetchCalls.push(`${platform}:${externalItemId}`);
+        return {
+          platform,
+          externalItemId,
+          title: `报价-${externalItemId}`,
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 15000,
+          inStock: true,
+          jumpType: platform === 'TAOBAO' ? 'H5_LINK' : 'MINI_PROGRAM',
+          jumpPayload:
+            platform === 'TAOBAO'
+              ? `https://s.click.taobao.com/${externalItemId}`
+              : `pages/goods/detail?goods_sign=${externalItemId}`,
+        };
+      },
+    };
+    const offerClassifyService = {
+      async discoverAndClassify(keyword, limitPerPlatform, options) {
+        discoverCalls.push({ keyword, limitPerPlatform, options });
+        return { matched: [], persistedCount: 0 };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ SNAPSHOT_DISCOVER_ENABLED: 'true' }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      offerClassifyService,
+    );
+
+    // 默认 SYNC_PDD_TIERS=HOT,WARM：HOT/WARM 同步淘宝+拼多多；COLD 仅同步淘宝（discover 与 sync_listings 均跳过拼多多）
+    const summary = await service.runScheduledSync(new Date('2026-12-24T12:00:00Z'));
+    assert.equal(summary.errors, 0);
+    assert.deepEqual(fetchCalls, [
+      'TAOBAO:tb-hot',
+      'PINDUODUO:pdd-hot',
+      'TAOBAO:tb-warm',
+      'PINDUODUO:pdd-warm',
+      'TAOBAO:tb-cold',
+    ]);
+    assert.equal(discoverCalls.length, 3);
+    assert.equal(discoverCalls[0].options.limitByPlatform, undefined);
+    assert.equal(discoverCalls[1].options.limitByPlatform, undefined);
+    assert.deepEqual(discoverCalls[2].options.limitByPlatform, { PINDUODUO: 0 });
+    assert.deepEqual(summary.scheduling?.platformPolicy, {
+      pddTiers: ['HOT', 'WARM'],
+      pddCircuitOpen: false,
+      pddSkippedByTier: 2, // 1 discover + 1 listing
+      pddSkippedByCircuitBreaker: 0,
+    });
+
+    // 当拼多多 duoId 熔断冷却开启时：HOT/WARM 也干净跳过拼多多，完全不阻塞淘宝，也不产生误报错误
+    fetchCalls.length = 0;
+    discoverCalls.length = 0;
+    pddCooldownRemainingMs = 600_000;
+    const breakerSummary = await service.runScheduledSync(new Date('2026-12-28T12:00:00Z'));
+    assert.equal(breakerSummary.errors, 0);
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-hot', 'TAOBAO:tb-warm', 'TAOBAO:tb-cold']);
+    assert.deepEqual(discoverCalls[0].options.limitByPlatform, { PINDUODUO: 0 });
+    assert.deepEqual(discoverCalls[1].options.limitByPlatform, { PINDUODUO: 0 });
+    assert.deepEqual(discoverCalls[2].options.limitByPlatform, { PINDUODUO: 0 });
+    assert.equal(breakerSummary.scheduling?.platformPolicy.pddCircuitOpen, true);
+    assert.equal(breakerSummary.scheduling?.platformPolicy.pddSkippedByTier, 2);
+    assert.equal(breakerSummary.scheduling?.platformPolicy.pddSkippedByCircuitBreaker, 4);
+  });
+
+  it('keeps manual single-SKU syncProductListings and explicit ignoreTierSchedule override backwards-compatible', async () => {
+    const fetchCalls = [];
+    const now = new Date('2026-12-24T12:00:00Z');
+    const recentlySynced = new Date('2026-12-24T11:30:00Z');
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'p-cold-recent',
+              name: '冷层刚同步款',
+              modelCode: 'COLD-R',
+              listings: [{ inStock: false, lastSyncedAt: recentlySynced }],
+              _count: { favorites: 0, priceAlerts: 0 },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId === 'p-cold-recent') {
+            return [
+              {
+                id: 'l-tb',
+                productId: 'p-cold-recent',
+                platform: 'TAOBAO',
+                externalItemId: 'tb-manual-1',
+              },
+              {
+                id: 'l-pdd',
+                productId: 'p-cold-recent',
+                platform: 'PINDUODUO',
+                externalItemId: 'pdd-manual-1',
+              },
+            ];
+          }
+          return [];
+        },
+        async update() {},
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 1;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(platform, externalItemId) {
+        fetchCalls.push(`${platform}:${externalItemId}`);
+        return {
+          platform,
+          externalItemId,
+          title: `手动刷新-${externalItemId}`,
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 12000,
+          inStock: true,
+          jumpType: platform === 'TAOBAO' ? 'H5_LINK' : 'MINI_PROGRAM',
+          jumpPayload:
+            platform === 'TAOBAO'
+              ? `https://s.click.taobao.com/${externalItemId}`
+              : `pages/goods/detail?goods_sign=${externalItemId}`,
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ SYNC_PDD_TIERS: 'NONE', SYNC_BATCH_MAX_PRODUCTS: '1' }),
+      prisma,
+      redis,
+      adapters,
+    );
+
+    // 1. 手动单品 syncProductListings 不受分层周期与 SYNC_PDD_TIERS=NONE 限制，仍同步全部已配置平台
+    const manualResult = await service.syncProductListings('p-cold-recent');
+    assert.deepEqual(manualResult, { checked: 2, updated: 2, errors: 0 });
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-manual-1', 'PINDUODUO:pdd-manual-1']);
+
+    // 2. 定时调度显式传 ignoreTierSchedule=true 可覆盖周期/预算/PDD 分层门控
+    fetchCalls.length = 0;
+    const overrideSummary = await service.runScheduledSync(now, { ignoreTierSchedule: true });
+    assert.equal(overrideSummary.listingsChecked, 2);
+    assert.equal(overrideSummary.listingsUpdated, 2);
+    assert.equal(overrideSummary.scheduling?.bypassed, true);
+    assert.equal(overrideSummary.scheduling?.selectedCount, 1);
+    assert.deepEqual(fetchCalls, ['TAOBAO:tb-manual-1', 'PINDUODUO:pdd-manual-1']);
   });
 });
