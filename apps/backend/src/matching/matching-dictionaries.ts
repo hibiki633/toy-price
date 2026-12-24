@@ -142,6 +142,169 @@ export interface AliasCanonicalEntry {
   readonly fallbackExcludePrefix?: string;
 }
 
+/** 高达/成品装备、修复、衍生形态变体词典（长词优先，支持两阶段匹配与严格边界保护） */
+export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
+  {
+    key: 'REPAIR_4',
+    patterns: [
+      /(?<![A-Z0-9])R4(?![A-Z0-9]|\.\d|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+      /(?<![A-Z0-9])REPAIR\s*(?:IV|4)(?![A-Z0-9/／])/gi,
+      /(?:修复|战损)型?\s*(?:IV|4|四)(?![A-Z0-9/／盒只个元])/gi,
+    ],
+  },
+  {
+    key: 'REPAIR_3',
+    patterns: [
+      /(?<![A-Z0-9])R3(?![A-Z0-9]|\.\d|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+      /(?<![A-Z0-9])REPAIR\s*(?:III|3)(?![A-Z0-9/／])/gi,
+      /(?:修复|战损)型?\s*(?:III|3|三)(?![A-Z0-9/／盒只个元])/gi,
+    ],
+  },
+  {
+    key: 'REPAIR_2',
+    patterns: [
+      /(?<![A-Z0-9])R2(?!-D2)(?![A-Z0-9]|\.\d|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+      /(?<![A-Z0-9])REPAIR\s*(?:II|2)(?![A-Z0-9/／])/gi,
+      /(?:修复|战损)型?\s*(?:II|2|二)(?![A-Z0-9/／盒只个元])/gi,
+    ],
+  },
+  {
+    key: 'REPAIR_1',
+    patterns: [
+      /(?<![A-Z0-9])R1(?![A-Z0-9]|\.\d|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+      /(?<![A-Z0-9])REPAIR\s*(?:I|1)(?![A-Z0-9/／])/gi,
+      /(?:修复|战损)型?\s*(?:I|1|一)(?![A-Z0-9/／盒只个元])/gi,
+    ],
+  },
+  {
+    key: 'REPAIR',
+    patterns: [],
+    fallbackPatterns: [
+      /(?<![A-Z0-9])REPAIR(?![A-Z0-9])/gi,
+      /修复[型版]/g,
+      /(?<![非无不])战损[型版]/g,
+      /(?<![非无不])战损(?!盒)/g,
+    ],
+    fallbackExcludePrefix: 'REPAIR_',
+  },
+  {
+    key: 'DEVISE',
+    patterns: [/概念型/g, /概念设计/g, /(?<![A-Z0-9])DEVISE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'AVALANCHE',
+    patterns: [/雪崩/g, /(?<![A-Z0-9])AVALANCHE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DARK_MATTER',
+    patterns: [/暗物质/g, /(?<![A-Z0-9])DARK\s*MATTER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'AMAZING',
+    patterns: [/惊异/g, /(?<![A-Z0-9])AMAZING(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'FULL_ARMOR',
+    patterns: [/全装甲/g, /全武装/g, /(?<![A-Z0-9])FULL\s*ARMOR(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'HIGH_MOBILITY',
+    patterns: [/高机动/g, /(?<![A-Z0-9])HIGH\s*MOBILITY(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'HEAVY_ARMOR',
+    patterns: [/重装(?:型|版|甲|备)?/g, /(?<![A-Z0-9])HEAVY\s*ARMS(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DOUBLE_FIN_FUNNEL',
+    patterns: [/双浮游炮/g, /双翅片漏斗/g, /(?<![A-Z0-9])DOUBLE\s*FIN\s*FUNNEL(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'EXPANSION_PACK',
+    patterns: [
+      /浮游炮扩展/g,
+      /扩展包/g,
+      /扩展单元/g,
+      /膨胀单元/g,
+      /扩展组件/g,
+      /扩展配件/g,
+      /配件包/g,
+      /武装包/g,
+      /武器包/g,
+      /(?<![A-Z0-9])EXPANSION\s*(?:PACK|SET|UNIT|PARTS?)(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'WINGS_OF_LIGHT',
+    patterns: [/光之翼/g, /光翼/g, /(?<![A-Z0-9])WINGS?\s*OF\s*LIGHT(?![A-Z0-9])/gi],
+  },
+];
+
+/** 高达/成品联名、特殊涂装与展限/纪念版词典（对称 Hard Veto，与既有 PB/基地限定标志互不冲突） */
+export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
+  {
+    key: 'COLLAB',
+    patterns: [
+      /(?<![非无不])联名(?:款|版)?/g,
+      /(?<![非无不])合作[款版]/g,
+      /(?<![A-Z0-9])CROSSOVER(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])COLLAB(?:ORATION)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'PLATED',
+    patterns: [
+      /(?<![非无不])电镀(?:版|色|金|银)?/g,
+      /(?<![非无不])镀[金银]/g,
+      /(?<![A-Z0-9])(?:GOLD|SILVER|CHROME|SPECIAL)\s*COATING(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])PLATED(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'CLEAR_COLOR',
+    patterns: [
+      /(?<![非无不])彩透(?:版|色)?/g,
+      /(?<![非无不])透明[版色]/g,
+      /(?<![非无不])机械透明/g,
+      /(?<![A-Z0-9])(?:MECHANICAL\s*)?CLEAR\s*COLOR(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MECHANICAL\s*CLEAR(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])CLEAR(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'TITANIUM',
+    patterns: [
+      /(?<![非无不])钛合金(?:版|涂装|色)?/g,
+      /(?<![A-Z0-9])TITANIUM(?:\s*FINISH)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ORIGINAL_COLOR',
+    patterns: [/(?<![非无不还])原色(?:版|款)?/g, /(?<![A-Z0-9])ORIGINAL\s*COLOR(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ANNIVERSARY',
+    patterns: [
+      /(?<![非无不])周年(?:限定|纪念[版款]?|[版款])/g,
+      /(?<![非无不])纪念[版款]/g,
+      /(?<![A-Z0-9])ANNIVERSARY(?:\s*(?:EDITION|VER\.?|COLOR))?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MEMORIAL(?:\s*(?:EDITION|VER\.?))?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EVENT_EXCLUSIVE',
+    patterns: [
+      /(?<![非无不])展限/g,
+      /(?<![非无不])展会限定/g,
+      /(?<![非无不])会场限定/g,
+      /(?<![非无不])魂展限定?/g,
+      /(?<![A-Z0-9])EVENT\s*(?:EXCLUSIVE|LIMITED)(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EXPO\s*LIMITED(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])TAMASHII\s*NATIONS?\s*(?:20\d{2}|LIMITED|EXCLUSIVE)(?![A-Z0-9])/gi,
+    ],
+  },
+];
+
 /** 高达机体 canonical 别名表（长词优先，避免“强袭自由”误命中“自由”，“海牛”误命中“牛”） */
 export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {

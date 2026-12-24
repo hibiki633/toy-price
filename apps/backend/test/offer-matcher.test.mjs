@@ -8,7 +8,9 @@ import {
   evaluateCandidate,
   extractAliasKeys,
   extractBarcodes,
+  extractCollabKey,
   extractProductSignals,
+  extractVariantKey,
   isValidEan13,
   parseOfferSignals,
 } from '../dist/matching/index.js';
@@ -1473,5 +1475,289 @@ describe('offer-matcher pure functions', () => {
     );
     assert.equal(sklVeto.confidence, 'UNMATCHED');
     assert.equal(sklVeto.reason, 'all_vetoed');
+  });
+
+  it('enforces symmetric variantKey and collabKey Hard Veto rules with boundary guards (056)', () => {
+    const mbExiaBase = extractProductSignals({
+      id: 'prod-mb-exia-base',
+      name: 'METAL BUILD 能天使高达',
+      aliases: ['MB能天使', 'METAL BUILD Exia'],
+      category: 'GUNDAM',
+      series: 'METAL BUILD',
+      modelCode: 'GN-001',
+      barcode: null,
+      officialPriceCents: 110000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    assert.equal(mbExiaBase.gundam.variantKey, null);
+    assert.equal(mbExiaBase.gundam.collabKey, null);
+
+    // 1. METAL BUILD 能天使高达（基础版 GN-001）拒绝 R1/R2/R3/R4/Repair IV/修复型/战损型/概念型/Devise/雪崩等变体报价
+    const exiaVariantRejectCases = [
+      ['万代 METAL BUILD 能天使高达 GN-001 R1 现货', 'REPAIR_1'],
+      ['万代 METAL BUILD 能天使高达 GN-001 R2 现货', 'REPAIR_2'],
+      ['万代 METAL BUILD 能天使高达 GN-001 R3 现货', 'REPAIR_3'],
+      ['万代 METAL BUILD 能天使高达 GN-001 R4 现货', 'REPAIR_4'],
+      ['BANDAI METAL BUILD Gundam Exia Repair IV GN-001', 'REPAIR_4'],
+      ['万代 METAL BUILD 能天使高达 修复型 现货', 'REPAIR'],
+      ['万代 METAL BUILD 能天使高达 战损型 现货', 'REPAIR'],
+      ['万代 METAL BUILD 概念型能天使高达 GN-001 现货', 'DEVISE'],
+      ['BANDAI METAL BUILD Gundam Devise Exia GN-001', 'DEVISE'],
+      ['万代 METAL BUILD 能天使高达 概念设计 现货', 'DEVISE'],
+      ['万代 METAL BUILD 雪崩能天使高达 GN-001 现货', 'AVALANCHE'],
+      ['BANDAI METAL BUILD Avalanche Exia GN-001', 'AVALANCHE'],
+      ['万代 METAL BUILD 暗物质能天使高达 GN-001', 'DARK_MATTER'],
+      ['万代 METAL BUILD 惊异能天使高达 GN-001', 'AMAZING'],
+    ];
+    for (const [title, expectedVariantKey] of exiaVariantRejectCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.equal(sig.gundam.variantKey, expectedVariantKey, `variantKey mismatch for ${title}`);
+
+      const evalRes = evaluateCandidate(sig, mbExiaBase, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('variant_mismatch'),
+        `expected variant_mismatch for ${title}, got ${JSON.stringify(evalRes.hardVetoes)}`,
+      );
+
+      const classifyRes = classifyOffer(makeOffer({ title }), [mbExiaBase], 'ok', policy);
+      assert.equal(classifyRes.confidence, 'UNMATCHED', `expected UNMATCHED for ${title}`);
+      assert.equal(classifyRes.reason, 'all_vetoed', `expected all_vetoed for ${title}`);
+    }
+
+    // 2. 基础版 METAL BUILD 能天使高达接收干净的基础版报价
+    const cleanBaseExia = classifyOffer(
+      makeOffer({ title: '万代 METAL BUILD 能天使高达 GN-001 现货' }),
+      [mbExiaBase],
+      'ok',
+      policy,
+    );
+    assert.equal(cleanBaseExia.confidence, 'MATCHED');
+    assert.equal(cleanBaseExia.productId, 'prod-mb-exia-base');
+
+    // 3. 对称隔离：R3 目标商品接受 R3 / Repair III，拒绝基础版和 R4 / Repair IV
+    const mbExiaR3 = extractProductSignals({
+      id: 'prod-mb-exia-r3',
+      name: 'METAL BUILD 能天使高达 R3',
+      aliases: ['MB能天使R3', 'METAL BUILD Exia Repair III'],
+      category: 'GUNDAM',
+      series: 'METAL BUILD',
+      modelCode: 'GN-001',
+      barcode: null,
+      officialPriceCents: 130000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    assert.equal(mbExiaR3.gundam.variantKey, 'REPAIR_3');
+
+    const r3Match = classifyOffer(
+      makeOffer({ title: '万代 METAL BUILD 能天使高达 GN-001 R3 现货' }),
+      [mbExiaR3],
+      'ok',
+      policy,
+    );
+    assert.equal(r3Match.confidence, 'MATCHED');
+    assert.equal(r3Match.productId, 'prod-mb-exia-r3');
+
+    const r3RepairMatch = classifyOffer(
+      makeOffer({ title: 'BANDAI METAL BUILD Exia Repair III GN-001' }),
+      [mbExiaR3],
+      'ok',
+      policy,
+    );
+    assert.equal(r3RepairMatch.confidence, 'MATCHED');
+    assert.equal(r3RepairMatch.productId, 'prod-mb-exia-r3');
+
+    for (const badForR3 of [
+      '万代 METAL BUILD 能天使高达 GN-001 现货',
+      '万代 METAL BUILD 能天使高达 GN-001 R4 现货',
+      'BANDAI METAL BUILD Gundam Exia Repair IV GN-001',
+    ]) {
+      const evalRes = evaluateCandidate(parseOfferSignals(badForR3), mbExiaR3, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('variant_mismatch'),
+        `expected variant_mismatch against R3 for ${badForR3}`,
+      );
+      const clsRes = classifyOffer(makeOffer({ title: badForR3 }), [mbExiaR3], 'ok', policy);
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+      assert.equal(clsRes.reason, 'all_vetoed');
+    }
+
+    // 4. RG 1/144 ν高达 拒绝双浮游炮扩展包 / 膨胀单元 / 扩展包报价，同时保留本体报价
+    const rgNuBase = extractProductSignals({
+      id: 'prod-rg-nu',
+      name: 'RG 1/144 ν高达（牛高达）',
+      aliases: ['RG牛', '牛高达', 'Nu Gundam', 'RX-93'],
+      category: 'GUNDAM',
+      series: 'RG 1/144',
+      modelCode: 'RX-93',
+      barcode: '4573102578426',
+      officialPriceCents: 21000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+
+    const nuExpansionTitles = [
+      '万代 RG 1/144 ν高达 双浮游炮扩展包 现货',
+      '万代 RG 1/144 ν高达 浮游炮扩展套装',
+      '万代 RG 1/144 牛高达 扩展包',
+      '日本直邮RG 1/144 ν高达 双翅片漏斗膨胀单元塑料模型万代',
+      'BANDAI RG 1/144 Nu Gundam Double Fin Funnel Expansion Set',
+    ];
+    for (const title of nuExpansionTitles) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.ok(sig.gundam.variantKey !== null, `expected non-null variantKey for ${title}`);
+
+      const evalRes = evaluateCandidate(sig, rgNuBase, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('variant_mismatch'),
+        `expected variant_mismatch for ${title}`,
+      );
+
+      const clsRes = classifyOffer(makeOffer({ title }), [rgNuBase], 'ok', policy);
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+      assert.equal(clsRes.reason, 'all_vetoed');
+    }
+
+    const cleanRgNu = classifyOffer(
+      makeOffer({ title: '包邮现货 万代模型 RG 32 1/144 RX-93 Nu GUNDAM 牛高达 ν敢达' }),
+      [rgNuBase],
+      'ok',
+      policy,
+    );
+    assert.equal(cleanRgNu.confidence, 'MATCHED');
+    assert.equal(cleanRgNu.productId, 'prod-rg-nu');
+
+    // 其他常见形态变体覆盖（全装甲 / 高机动 / 重装 / 光翼）
+    assert.equal(extractVariantKey('万代 MG 1/100 全装甲独角兽高达'), 'FULL_ARMOR');
+    assert.equal(extractVariantKey('BANDAI MG Full Armor Unicorn'), 'FULL_ARMOR');
+    assert.equal(extractVariantKey('万代 MG 1/100 高机动型扎古'), 'HIGH_MOBILITY');
+    assert.equal(extractVariantKey('万代 MG 1/100 重装高达'), 'HEAVY_ARMOR');
+    assert.equal(extractVariantKey('万代 METAL BUILD 命运高达 光之翼'), 'WINGS_OF_LIGHT');
+    assert.equal(extractVariantKey('万代 METAL BUILD 强袭自由 光翼套装'), 'WINGS_OF_LIGHT');
+
+    // 5. collabKey 对称 Hard Veto：基础商品拒绝联名 / 电镀 / 彩透 / 透明版 / 钛合金 / 原色 / 纪念版 / 展限 / 周年限定
+    const collabRejectCases = [
+      ['万代 METAL BUILD 能天使高达 GN-001 联名款', 'COLLAB'],
+      ['万代 METAL BUILD 能天使高达 GN-001 合作款', 'COLLAB'],
+      ['BANDAI METAL BUILD Exia GN-001 Crossover', 'COLLAB'],
+      ['万代 METAL BUILD 能天使高达 GN-001 电镀版', 'PLATED'],
+      ['万代 METAL BUILD 能天使高达 GN-001 彩透版', 'CLEAR_COLOR'],
+      ['万代 METAL BUILD 能天使高达 GN-001 透明版', 'CLEAR_COLOR'],
+      ['万代 METAL BUILD 能天使高达 GN-001 钛合金版', 'TITANIUM'],
+      ['万代 METAL BUILD 能天使高达 GN-001 原色版', 'ORIGINAL_COLOR'],
+      ['万代 METAL BUILD 能天使高达 GN-001 10周年纪念版', 'ANNIVERSARY'],
+      ['万代 METAL BUILD 能天使高达 GN-001 周年限定', 'ANNIVERSARY'],
+      ['万代 METAL BUILD 能天使高达 GN-001 展限', 'EVENT_EXCLUSIVE'],
+    ];
+    for (const [title, expectedCollabKey] of collabRejectCases) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'GUNDAM', `expected GUNDAM for ${title}`);
+      assert.equal(sig.gundam.collabKey, expectedCollabKey, `collabKey mismatch for ${title}`);
+
+      const evalRes = evaluateCandidate(sig, mbExiaBase, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('collab_mismatch'),
+        `expected collab_mismatch for ${title}, got ${JSON.stringify(evalRes.hardVetoes)}`,
+      );
+
+      const clsRes = classifyOffer(makeOffer({ title }), [mbExiaBase], 'ok', policy);
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+      assert.equal(clsRes.reason, 'all_vetoed');
+    }
+
+    // 同款特殊涂装 / 联名目标商品接受匹配报价，并拒绝基础版或不同特殊涂装报价
+    const platedTarget = extractProductSignals({
+      id: 'prod-mb-exia-plated',
+      name: 'METAL BUILD 能天使高达 电镀版',
+      aliases: ['MB能天使电镀'],
+      category: 'GUNDAM',
+      series: 'METAL BUILD',
+      modelCode: 'GN-001',
+      barcode: null,
+      officialPriceCents: 180000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    assert.equal(platedTarget.gundam.collabKey, 'PLATED');
+
+    const platedMatch = classifyOffer(
+      makeOffer({ title: '万代 METAL BUILD 能天使高达 GN-001 电镀版 现货' }),
+      [platedTarget],
+      'ok',
+      policy,
+    );
+    assert.equal(platedMatch.confidence, 'MATCHED');
+    assert.equal(platedMatch.productId, 'prod-mb-exia-plated');
+
+    for (const badForPlated of [
+      '万代 METAL BUILD 能天使高达 GN-001 现货',
+      '万代 METAL BUILD 能天使高达 GN-001 彩透版 现货',
+      '万代 METAL BUILD 能天使高达 GN-001 联名款 现货',
+    ]) {
+      const evalRes = evaluateCandidate(parseOfferSignals(badForPlated), platedTarget, policy);
+      assert.ok(
+        evalRes.hardVetoes.includes('collab_mismatch'),
+        `expected collab_mismatch against plated target for ${badForPlated}`,
+      );
+      const clsRes = classifyOffer(
+        makeOffer({ title: badForPlated }),
+        [platedTarget],
+        'ok',
+        policy,
+      );
+      assert.equal(clsRes.confidence, 'UNMATCHED');
+      assert.equal(clsRes.reason, 'all_vetoed');
+    }
+
+    const collabTarget = extractProductSignals({
+      id: 'prod-mb-exia-collab',
+      name: 'METAL BUILD 能天使高达 联名款',
+      aliases: ['MB能天使联名'],
+      category: 'GUNDAM',
+      series: 'METAL BUILD',
+      modelCode: 'GN-001',
+      barcode: null,
+      officialPriceCents: 160000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    assert.equal(collabTarget.gundam.collabKey, 'COLLAB');
+
+    const collabMatch = classifyOffer(
+      makeOffer({ title: '万代 METAL BUILD 能天使高达 GN-001 联名款 现货' }),
+      [collabTarget],
+      'ok',
+      policy,
+    );
+    assert.equal(collabMatch.confidence, 'MATCHED');
+    assert.equal(collabMatch.productId, 'prod-mb-exia-collab');
+
+    // 6. 边界防误伤检查：无关数字、字母、英文近形词及常见描述不得误触发 variantKey / collabKey
+    const cleanBoundaryTitles = [
+      '万代 METAL BUILD 能天使高达 GN-001 现货',
+      '万代 MG 1/100 RX-78-2 元祖高达 Ver.3.0',
+      '万代 RG 1/144 Hi-Nu 海牛高达 RX-93-v2',
+      '万代 RG 1/144 脉冲高达 Spec II',
+      '万代 HG 1/144 夏亚专用扎古II',
+      '万代 METAL ROBOT魂 强袭自由高达',
+      '万代 ROBOT魂 R魂 沙扎比',
+      '万代 MG 1/100 独角兽 R200 R144 R18 MR4 DDR4 R2-D2',
+      '万代 MG 1/100 独角兽 R2mm R3.5 R4 cm',
+      'BANDAI TAMASHII NATIONS METAL BUILD Exia Device',
+      '万代 MG 1/100 自由高达 高还原色彩 店铺10周年庆 现货',
+      '万代 METAL BUILD 能天使高达 非电镀 非彩透 非联名 非展限 现货',
+    ];
+    for (const title of cleanBoundaryTitles) {
+      assert.equal(
+        extractVariantKey(title),
+        null,
+        `unexpected variantKey for clean title: ${title}`,
+      );
+      assert.equal(extractCollabKey(title), null, `unexpected collabKey for clean title: ${title}`);
+    }
+
+    // 比例 "1/100" 不被误吞为 "战损型 1" -> 保持泛化 REPAIR 而非 REPAIR_1
+    assert.equal(extractVariantKey('万代 MG 战损型 1/100 能天使高达'), 'REPAIR');
+    // 同义组合不产生重复键
+    assert.equal(extractVariantKey('万代 METAL BUILD 能天使高达 R4 Repair IV 修复型'), 'REPAIR_4');
+    assert.equal(extractVariantKey('万代 METAL BUILD 概念型能天使 Devise'), 'DEVISE');
   });
 });

@@ -60,6 +60,8 @@ export interface GundamSignals {
   readonly grades: readonly Grade[];
   readonly modelFamilies: readonly string[];
   readonly modelVariants: readonly string[];
+  readonly variantKey: string | null;
+  readonly collabKey: string | null;
   readonly version: string | null;
   readonly flags: readonly GundamFlag[];
   readonly workSeries: string | null;
@@ -131,6 +133,8 @@ export type DimensionName =
   | 'barcode'
   | 'modelFamily'
   | 'modelVariant'
+  | 'variantKey'
+  | 'collabKey'
   | 'grade'
   | 'scale'
   | 'version'

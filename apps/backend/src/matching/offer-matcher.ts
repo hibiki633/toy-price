@@ -1,6 +1,7 @@
 import { normalizeOfferTitle } from '../adapters/offer-filter';
 import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
 import {
+  type AliasCanonicalEntry,
   BLINDBOX_BRAND_PATTERNS,
   BLINDBOX_IP_PATTERNS,
   BLINDBOX_NON_TOY_REGEX,
@@ -10,7 +11,9 @@ import {
   GUNDAM_ALIAS_CANONICAL,
   GUNDAM_ASYMMETRIC_FLAGS,
   GUNDAM_BRAND_PATTERNS,
+  GUNDAM_COLLAB_PATTERNS,
   GUNDAM_FLAG_PATTERNS,
+  GUNDAM_VARIANT_PATTERNS,
   GUNDAM_VERSION_PATTERNS,
   GUNDAM_WORK_SERIES,
   MODEL_CODE_FALSE_POSITIVES,
@@ -144,46 +147,44 @@ function matchBrandKey(
 const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
 
 /**
- * 提取机体/角色 canonical 别名键：
- * 1. 第一阶段按词典顺序执行主正则并对命中区间等长遮罩，保证长词优先不二次触发短词；
- * 2. 第二阶段对未命中排除前提（如具体奥特曼、黑崎一护、孔巴特拉V）的条目执行兜底正则。
+ * 通用两阶段 canonical 词典提取（长词优先全量遮罩 + 条件兜底）
  */
-export function extractAliasKeys(title: string): string[] {
-  let aliasWork = normalizeOfferTitle(title);
-  const aliasKeys: string[] = [];
+function extractCanonicalKeys(title: string, entries: readonly AliasCanonicalEntry[]): string[] {
+  let work = normalizeOfferTitle(title);
+  const keys: string[] = [];
 
-  for (const entry of GUNDAM_ALIAS_CANONICAL) {
+  for (const entry of entries) {
     let matchedEntry = false;
     for (const pat of entry.patterns) {
       pat.lastIndex = 0;
       let match: RegExpExecArray | null;
-      while ((match = pat.exec(aliasWork)) !== null) {
+      while ((match = pat.exec(work)) !== null) {
         if (match[0].length === 0) {
           pat.lastIndex += 1;
           continue;
         }
         matchedEntry = true;
-        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
+        work = maskSpan(work, match.index, match[0].length);
         pat.lastIndex = match.index + match[0].length;
       }
     }
     if (matchedEntry) {
-      aliasKeys.push(entry.key);
+      keys.push(entry.key);
     }
   }
 
-  for (const entry of GUNDAM_ALIAS_CANONICAL) {
+  for (const entry of entries) {
     if (!entry.fallbackPatterns || entry.fallbackPatterns.length === 0) continue;
-    if (aliasKeys.includes(entry.key)) continue;
+    if (keys.includes(entry.key)) continue;
     if (
       entry.fallbackExcludeKeys &&
-      entry.fallbackExcludeKeys.some((excluded) => aliasKeys.includes(excluded))
+      entry.fallbackExcludeKeys.some((excluded) => keys.includes(excluded))
     ) {
       continue;
     }
     if (
       entry.fallbackExcludePrefix &&
-      aliasKeys.some((matched) => matched.startsWith(entry.fallbackExcludePrefix!))
+      keys.some((matched) => matched.startsWith(entry.fallbackExcludePrefix!))
     ) {
       continue;
     }
@@ -192,22 +193,43 @@ export function extractAliasKeys(title: string): string[] {
     for (const pat of entry.fallbackPatterns) {
       pat.lastIndex = 0;
       let match: RegExpExecArray | null;
-      while ((match = pat.exec(aliasWork)) !== null) {
+      while ((match = pat.exec(work)) !== null) {
         if (match[0].length === 0) {
           pat.lastIndex += 1;
           continue;
         }
         matchedFallback = true;
-        aliasWork = maskSpan(aliasWork, match.index, match[0].length);
+        work = maskSpan(work, match.index, match[0].length);
         pat.lastIndex = match.index + match[0].length;
       }
     }
     if (matchedFallback) {
-      aliasKeys.push(entry.key);
+      keys.push(entry.key);
     }
   }
 
-  return uniqueOrdered(aliasKeys);
+  return uniqueOrdered(keys);
+}
+
+/**
+ * 提取机体/角色 canonical 别名键：
+ * 1. 第一阶段按词典顺序执行主正则并对命中区间等长遮罩，保证长词优先不二次触发短词；
+ * 2. 第二阶段对未命中排除前提（如具体奥特曼、黑崎一护、孔巴特拉V）的条目执行兜底正则。
+ */
+export function extractAliasKeys(title: string): string[] {
+  return extractCanonicalKeys(title, GUNDAM_ALIAS_CANONICAL);
+}
+
+/** 提取装备/修复/衍生形态变体键（多变体按字典序稳定拼接，无变体返回 null） */
+export function extractVariantKey(title: string): string | null {
+  const keys = extractCanonicalKeys(title, GUNDAM_VARIANT_PATTERNS).sort();
+  return keys.length > 0 ? keys.join('+') : null;
+}
+
+/** 提取联名/特殊涂装/展限纪念版键（多标签按字典序稳定拼接，无标记返回 null） */
+export function extractCollabKey(title: string): string | null {
+  const keys = extractCanonicalKeys(title, GUNDAM_COLLAB_PATTERNS).sort();
+  return keys.length > 0 ? keys.join('+') : null;
 }
 
 /** 解析高达拼装模型/成品标题特征 */
@@ -324,10 +346,14 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
-  // 7. 提取机体/角色别名 canonical 键（两阶段：主匹配长词优先全量遮罩 + 条件兜底）
+  // 7. 提取装备/修复/衍生变体键与联名/特殊涂装键
+  const variantKey = extractVariantKey(normalized);
+  const collabKey = extractCollabKey(normalized);
+
+  // 8. 提取机体/角色别名 canonical 键（两阶段：主匹配长词优先全量遮罩 + 条件兜底）
   const uniqueAliases = extractAliasKeys(normalized);
 
-  // 8. 标题自检
+  // 9. 标题自检
   const internalConflicts: string[] = [];
   if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
   if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
@@ -347,6 +373,8 @@ export function parseGundamSignals(title: string): GundamSignals {
     grades: uniqueGrades,
     modelFamilies: uniqueFamilies,
     modelVariants: uniqueVariants,
+    variantKey,
+    collabKey,
     version,
     flags: uniqueOrdered(flags),
     workSeries,
@@ -508,6 +536,8 @@ interface StructuredAliasesV2 {
   gundam?: Partial<{
     modelFamily: string | null;
     modelVariant: string | null;
+    variantKey: string | null;
+    collabKey: string | null;
     grade: Grade | null;
     scale: Scale | null;
     version: string | null;
@@ -583,6 +613,8 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       grades: s?.grade ? [s.grade] : parsed.grades,
       modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
       modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
+      variantKey: s?.variantKey !== undefined ? s.variantKey : parsed.variantKey,
+      collabKey: s?.collabKey !== undefined ? s.collabKey : parsed.collabKey,
       version: s?.version ?? parsed.version,
       flags: s?.flags ? s.flags : parsed.flags,
       workSeries: s?.workSeries ?? parsed.workSeries,
@@ -733,6 +765,12 @@ export function evaluateCandidate(
     if (!sameStringSet(og.modelVariants, pg.modelVariants)) {
       hardVetoes.push('model_variant_mismatch');
     }
+    if (og.variantKey !== pg.variantKey) {
+      hardVetoes.push('variant_mismatch');
+    }
+    if (og.collabKey !== pg.collabKey) {
+      hardVetoes.push('collab_mismatch');
+    }
     if (og.version && pg.version && og.version !== pg.version) {
       hardVetoes.push('version_mismatch');
     }
@@ -807,6 +845,12 @@ export function evaluateCandidate(
     // 5. 变体（0.10）：仅双方非空一致时加分（双方均空不白拿分）
     if (og.modelVariants.length > 0 && pg.modelVariants.length > 0) {
       addDim('modelVariant', 'match', 0.1, 0.1, true);
+    }
+    if (og.variantKey && pg.variantKey) {
+      addDim('variantKey', 'match', 0.1, 0.1, true);
+    }
+    if (og.collabKey && pg.collabKey) {
+      addDim('collabKey', 'match', 0.1, 0.1, true);
     }
 
     // 6. 版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；双方均空不计入
@@ -1080,7 +1124,10 @@ export function applyPriceGuard(
 export function isSpecialProductSignals(product?: ProductSignals): boolean {
   if (!product) return false;
   if (product.category === 'GUNDAM' && product.gundam) {
-    return product.gundam.flags.some((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
+    return (
+      product.gundam.collabKey !== null ||
+      product.gundam.flags.some((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f))
+    );
   }
   if (product.category === 'BLIND_BOX' && product.blindBox) {
     return (
