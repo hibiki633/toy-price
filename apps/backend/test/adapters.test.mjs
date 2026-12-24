@@ -18,6 +18,7 @@ import {
   DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS,
   PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE,
   PDD_DUO_ID_RESTRICTED_ERROR_CODE,
+  PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY,
   PddAdapter,
   classifyPddErrorResponse,
   classifyPddHttpStatus,
@@ -2445,5 +2446,184 @@ describe('platform adapters', () => {
     const pddSkipped = await service.fetchByExternalIdWithMeta('PINDUODUO', 'Y9pdd1');
     assert.equal(pddSkipped.status, 'skipped');
     assert.equal(pddSkipped.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
+  });
+
+  it('trims PDD_CLIENT_ID and PDD_CLIENT_SECRET in isConfigured and request signing', async (t) => {
+    const blankCreds = new PddAdapter(
+      createConfig({ PDD_CLIENT_ID: '   ', PDD_CLIENT_SECRET: '  \t ' }),
+    );
+    assert.equal(blankCreds.isConfigured, false);
+
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    const sentForms = [];
+    globalThis.fetch = async (_url, init) => {
+      const form = Object.fromEntries(new URLSearchParams(String(init?.body ?? '')).entries());
+      sentForms.push(form);
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: 'pdd-trimmed-1',
+              goods_name: '万代 RG 自由高达',
+              min_group_price: 16800,
+            },
+          ],
+        },
+      });
+    };
+
+    const trimmedPdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: '  trimmed-id  ',
+        PDD_CLIENT_SECRET: '  trimmed-secret\n',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+      }),
+      { now: () => 1_700_000_000_000, sleep: async () => {}, random: () => 0 },
+    );
+    assert.equal(trimmedPdd.isConfigured, true);
+
+    const res = await trimmedPdd.searchByKeywordWithMeta('自由高达', 10);
+    assert.equal(res.stat.status, 'ok');
+    assert.equal(sentForms.length, 1);
+    assert.equal(sentForms[0].client_id, 'trimmed-id');
+    const { sign, ...unsignedParams } = sentForms[0];
+    assert.equal(sign, signPddParams(unsignedParams, 'trimmed-secret'));
+  });
+
+  it('persists and restores PDD duoId cooldown in Redis across restarts and falls back gracefully when Redis throws', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let nowMs = Date.parse('2026-12-24T12:00:00.000Z');
+    const store = new Map();
+    const setCalls = [];
+    const delCalls = [];
+    const redisMock = {
+      async getJson(key) {
+        const entry = store.get(key);
+        if (!entry) return null;
+        if (nowMs >= entry.expiresAtMs) {
+          store.delete(key);
+          return null;
+        }
+        return entry.value;
+      },
+      async setJson(key, value, ttlSeconds) {
+        setCalls.push({ key, value, ttlSeconds });
+        store.set(key, { value, expiresAtMs: nowMs + ttlSeconds * 1000 });
+      },
+      async del(key) {
+        delCalls.push(key);
+        store.delete(key);
+      },
+    };
+
+    let fetchMode = 'restricted';
+    let fetchCount = 0;
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      if (fetchMode === 'restricted') {
+        return createJsonResponse({
+          error_response: {
+            error_code: 50001,
+            sub_code: '40009',
+            sub_msg: '当前duoId因大量调取商品接口但出单较少被限制使用',
+          },
+        });
+      }
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: 'pdd-after-redis-cooldown',
+              goods_name: '恢复后的拼多多商品',
+              min_group_price: 9900,
+            },
+          ],
+        },
+      });
+    };
+
+    const config = createConfig({
+      PDD_CLIENT_ID: 'pdd-id',
+      PDD_CLIENT_SECRET: 'pdd-secret',
+      PDD_API_URL: 'https://mock.pdd.test/router',
+      PDD_MIN_INTERVAL_MS: '0',
+      PDD_MAX_RETRIES: '0',
+      PDD_DUO_LIMIT_COOLDOWN_MS: '1800000',
+    });
+
+    // 1. 实例 A 触发 50001/40009 -> 写入 Redis 冷却键及对应 TTL（1800s）
+    const instanceA = new PddAdapter(
+      config,
+      { now: () => nowMs, sleep: async () => {} },
+      redisMock,
+    );
+    const first = await instanceA.searchByKeywordWithMeta('自由高达', 10);
+    assert.equal(first.stat.status, 'error');
+    assert.equal(first.stat.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(setCalls.length, 1);
+    assert.equal(setCalls[0].key, PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY);
+    assert.equal(setCalls[0].value, nowMs + 1_800_000);
+    assert.equal(setCalls[0].ttlSeconds, 1800);
+
+    // 2. 模拟容器重启：新实例 B 通过 onModuleInit 从 Redis 恢复剩余冷却时间，直接短路不打网关
+    nowMs += 300_000;
+    const instanceB = new PddAdapter(
+      config,
+      { now: () => nowMs, sleep: async () => {} },
+      redisMock,
+    );
+    await instanceB.onModuleInit();
+    assert.equal(instanceB.getDuoLimitCooldownRemainingMs(), 1_500_000);
+    assert.equal(instanceB.getDuoLimitCooldownUntilMs(), nowMs + 1_500_000);
+
+    const skippedAfterRestart = await instanceB.searchByKeywordWithMeta('沙扎比', 10);
+    assert.equal(skippedAfterRestart.stat.status, 'skipped');
+    assert.equal(skippedAfterRestart.stat.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
+    assert.equal(fetchCount, 1);
+
+    // 3. 冷却到期后恢复探测成功并清理 Redis 冷却键
+    nowMs += 1_500_000;
+    fetchMode = 'ok';
+    const recovered = await instanceB.searchByKeywordWithMeta('牛高达', 10);
+    assert.equal(recovered.stat.status, 'ok');
+    assert.equal(fetchCount, 2);
+    assert.deepEqual(delCalls, [PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY]);
+
+    // 4. Redis 抛出异常时优雅降级为进程内冷却，不中断业务流程
+    const brokenRedis = {
+      async getJson() {
+        throw new Error('redis read ECONNREFUSED');
+      },
+      async setJson() {
+        throw new Error('redis write ECONNREFUSED');
+      },
+      async del() {
+        throw new Error('redis del ECONNREFUSED');
+      },
+    };
+    fetchMode = 'restricted';
+    const fallbackPdd = new PddAdapter(
+      config,
+      { now: () => nowMs, sleep: async () => {} },
+      brokenRedis,
+    );
+    await fallbackPdd.onModuleInit();
+    const tripped = await fallbackPdd.searchByKeywordWithMeta('独角兽', 10);
+    assert.equal(tripped.stat.status, 'error');
+    assert.equal(tripped.stat.errorCode, PDD_DUO_ID_RESTRICTED_ERROR_CODE);
+    assert.equal(fallbackPdd.getDuoLimitCooldownRemainingMs(), 1_800_000);
+
+    const inMemSkipped = await fallbackPdd.searchByKeywordWithMeta('风灵', 10);
+    assert.equal(inMemSkipped.stat.status, 'skipped');
+    assert.equal(inMemSkipped.stat.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
   });
 });

@@ -20,15 +20,28 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            apps/miniprogram/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build workspaces
-        run: npm run build
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Build shared packages & backend
+        run: |
+          npm run build
+          npm --workspace=@toy-price/backend run build
 
       - name: Typecheck workspaces
         run: npm run typecheck
+
+      - name: Install & typecheck miniprogram
+        run: |
+          npm --prefix apps/miniprogram ci
+          npm --prefix apps/miniprogram run typecheck
 
       - name: Lint codebase
         run: npm run lint

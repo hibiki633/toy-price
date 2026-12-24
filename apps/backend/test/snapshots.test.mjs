@@ -2141,7 +2141,9 @@ describe('SnapshotsService', () => {
     assert.equal(service.getStatus().failures.byPlatform.TAOBAO.totalFailures, 1);
     assert.equal(service.getStatus().failures.byPlatform.TAOBAO.consecutiveFailures, 1);
     assert.equal(
-      errorLogs.some((line) => line.includes('[SNAPSHOT_ALERT] type=platform_consecutive_failures')),
+      errorLogs.some((line) =>
+        line.includes('[SNAPSHOT_ALERT] type=platform_consecutive_failures'),
+      ),
       true,
     );
 
@@ -2174,7 +2176,9 @@ describe('SnapshotsService', () => {
     assert.equal(delistedRun1.listingsUpdated, 0);
     assert.equal(delistedRun1.errors, 0);
     assert.equal(
-      warnLogs.some((line) => line.includes('报价未返回或可能已下架') && line.includes('tb-delisted')),
+      warnLogs.some(
+        (line) => line.includes('报价未返回或可能已下架') && line.includes('tb-delisted'),
+      ),
       true,
     );
 
@@ -2292,7 +2296,10 @@ describe('SnapshotsService', () => {
     const summary = await service.runScheduledSync(new Date('2026-12-24T12:00:00Z'));
     assert.equal(summary.skipped, false);
     const renewCountAfterRun = events.filter((e) => e === 'renew').length;
-    assert.ok(renewCountAfterRun >= 1, `expected at least 1 lock renewal, got ${renewCountAfterRun}`);
+    assert.ok(
+      renewCountAfterRun >= 1,
+      `expected at least 1 lock renewal, got ${renewCountAfterRun}`,
+    );
     assert.equal(events[events.length - 1], 'release');
 
     // 等待超过 2 个续期间隔，确认定时器已被清理，不再触发 renewLock
@@ -2315,5 +2322,113 @@ describe('SnapshotsService', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(events.filter((e) => e === 'renew').length, renewCountAfterError);
+  });
+
+  it('counts discover report.byPlatform errors in lastRun.errors, failureRate, consecutiveFailures, and trims boolean env flags', async () => {
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'p-disc-err',
+              name: 'MG 1/100 自由高达 Ver.2.0',
+              modelCode: 'ZGMF-X10A',
+              listings: [],
+              _count: { favorites: 1, priceAlerts: 0 },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+    };
+    const offerClassifyService = {
+      async discoverAndClassify() {
+        return {
+          totalInput: 3,
+          matched: [],
+          ambiguous: [],
+          unmatched: [],
+          rejected: [],
+          persistedCount: 0,
+          snapshotsUpserted: 0,
+          warnings: [],
+          byPlatform: {
+            TAOBAO: {
+              platform: 'TAOBAO',
+              status: 'ok',
+              rawCount: 3,
+              durationMs: 60,
+              retryCount: 0,
+            },
+            PINDUODUO: {
+              platform: 'PINDUODUO',
+              status: 'error',
+              rawCount: 0,
+              durationMs: 120,
+              retryCount: 0,
+              errorCode: 'DUO_ID_RESTRICTED',
+              errorMessage: 'duoId restricted client_secret=TOP_SECRET_999',
+            },
+          },
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({
+        SNAPSHOT_SYNC_ENABLED: '  true  ',
+        SNAPSHOT_DISCOVER_ENABLED: '  TRUE\t',
+      }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      offerClassifyService,
+    );
+
+    assert.equal(service.isEnabled, true);
+    assert.equal(service.isDiscoverEnabled, true);
+
+    const summary = await service.runScheduledSync(new Date('2026-12-24T12:00:00Z'));
+    assert.equal(summary.errors, 1);
+    assert.equal(summary.failureRate, 1);
+    assert.equal(summary.failureBreakdown?.byPlatform?.PINDUODUO, 1);
+    assert.equal(summary.failureBreakdown?.byStage?.discover, 1);
+
+    const status = service.getStatus();
+    assert.equal(status.lastRun?.errors, 1);
+    assert.equal(status.consecutiveFailures, 1);
+    assert.equal(status.health.totalFailedRuns, 1);
+    assert.ok(status.health.lastError);
+    assert.equal(status.health.lastError.includes('TOP_SECRET_999'), false);
+    assert.equal(status.failures.byStage.discover.totalFailures, 1);
+    assert.equal(status.failures.byStage.discover.consecutiveFailures, 1);
   });
 });

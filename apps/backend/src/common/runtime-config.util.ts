@@ -1,4 +1,22 @@
 /**
+ * 解析 TCP 端口环境变量（1-65535 整数）；空字符串、空白或非法值回退 fallback，避免 Number('') 误解析为 0
+ */
+export function parsePortEnv(raw: string | number | undefined | null, fallback: number): number {
+  if (raw === undefined || raw === null) {
+    return fallback;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return fallback;
+    }
+    const parsed = Number(trimmed);
+    return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : fallback;
+  }
+  return Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : fallback;
+}
+
+/**
  * 解析布尔型环境变量；未设置或无法识别时返回 fallback
  */
 export function parseBooleanEnv(raw: string | undefined, fallback: boolean): boolean {

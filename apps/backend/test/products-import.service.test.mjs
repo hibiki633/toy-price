@@ -626,4 +626,60 @@ describe('ProductsImportService', () => {
       assert.equal(scriptResolveCoverUrlForUpdate(existing, incoming), expected);
     }
   });
+
+  it('sanitizes per-item error messages and cross-key deduplicates barcode row followed by same brand+name without barcode', async () => {
+    const prisma = createPrismaMock({
+      brands: [{ id: 'b-bandai', name: 'BANDAI SPIRITS', nameZh: '万代' }],
+      products: [],
+    });
+    const originalCreate = prisma.toyProduct.create;
+    prisma.toyProduct.create = async (args) => {
+      if (args.data.name === '触发脱敏错误商品') {
+        throw new Error(
+          'DB error mysql://toyprice:superSecretPass@127.0.0.1:3306/toy_price token=abc12345',
+        );
+      }
+      return originalCreate(args);
+    };
+
+    const service = new ProductsImportService(prisma, createRedisMock(), createFxMock(0.05));
+    const result = await service.importProducts({
+      dryRun: false,
+      items: [
+        {
+          name: 'RG 1/144 神高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          barcode: '4573102633583',
+          coverUrl: 'https://placehold.co/400x400?text=God',
+        },
+        // 同批次随后出现同品牌同名的无条码重复行，应直接跳过而非二次写入
+        {
+          name: 'RG 1/144 神高达',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: 'https://placehold.co/400x400?text=GodDup',
+        },
+        // 触发异常时返回的错误摘要应脱敏
+        {
+          name: '触发脱敏错误商品',
+          category: ToyCategory.GUNDAM,
+          brandName: 'BANDAI SPIRITS',
+          brandNameZh: '万代',
+          coverUrl: 'https://placehold.co/400x400?text=Err',
+        },
+      ],
+    });
+
+    assert.equal(result.created, 1);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.errors[0].name, '触发脱敏错误商品');
+    assert.equal(result.errors[0].message.includes('superSecretPass'), false);
+    assert.equal(result.errors[0].message.includes('abc12345'), false);
+    assert.equal(result.errors[0].message.includes('[REDACTED]'), true);
+    assert.equal(prisma.calls.productCreate.length, 1);
+  });
 });

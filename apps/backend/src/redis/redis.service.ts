@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
+import { parsePortEnv } from '../common/runtime-config.util';
 
 /** Redis 缓存服务（支持异常时优雅降级） */
 @Injectable()
@@ -10,13 +11,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly client: Redis;
 
   constructor(private readonly configService: ConfigService) {
-    const host = this.configService.get<string>('REDIS_HOST', '127.0.0.1');
-    const port = this.configService.get<number>('REDIS_PORT', 6379);
+    const host = this.configService.get<string>('REDIS_HOST')?.trim() || '127.0.0.1';
+    const port = parsePortEnv(this.configService.get<string | number>('REDIS_PORT'), 6379);
     const password = this.configService.get<string>('REDIS_PASSWORD', '');
 
     this.client = new Redis({
       host,
-      port: Number(port),
+      port,
       ...(password ? { password } : {}),
       lazyConnect: true,
       maxRetriesPerRequest: 1,

@@ -361,8 +361,11 @@ export function parseGundamSignals(title: string): GundamSignals {
   const flags: GundamFlag[] = [];
   let flagWork = normalized;
   for (const entry of GUNDAM_FLAG_PATTERNS) {
-    if (entry.negateRegex && entry.negateRegex.test(flagWork)) {
-      continue;
+    if (entry.negateRegex) {
+      entry.negateRegex.lastIndex = 0;
+      if (entry.negateRegex.test(flagWork)) {
+        continue;
+      }
     }
     entry.regex.lastIndex = 0;
     const match = entry.regex.exec(flagWork);
@@ -708,9 +711,9 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       kaijuKeys: parsed.kaijuKeys,
       bundleTerms: parsed.bundleTerms,
       isPrizeFigure: parsed.isPrizeFigure,
-      version: s?.version ?? parsed.version,
+      version: s?.version !== undefined ? s.version : parsed.version,
       flags: s?.flags ? s.flags : parsed.flags,
-      workSeries: s?.workSeries ?? parsed.workSeries,
+      workSeries: s?.workSeries !== undefined ? s.workSeries : parsed.workSeries,
       aliasKeys: s?.aliasKeys ? s.aliasKeys : parsed.aliasKeys,
       internalConflicts: [],
     };

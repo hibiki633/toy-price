@@ -306,8 +306,14 @@ function isSafeOccurrence(
     return false;
   }
 
-  const lookback = normalized.slice(Math.max(0, idx - 4), idx).trimEnd();
-  const matchedPrefix = rule.safePrefixes.find((prefix) => lookback.endsWith(prefix));
+  const lookback = normalized.slice(Math.max(0, idx - 6), idx).trimEnd();
+  // 按前缀长度降序匹配，确保“附带”/“附赠”优先于“带”/“赠”，防止“另附带支架”/“单附赠水贴”绕过否定前缀检查
+  let matchedPrefix: string | undefined;
+  for (const prefix of rule.safePrefixes) {
+    if (lookback.endsWith(prefix) && (!matchedPrefix || prefix.length > matchedPrefix.length)) {
+      matchedPrefix = prefix;
+    }
+  }
   if (!matchedPrefix) {
     return false;
   }

@@ -262,4 +262,16 @@ describe('offer-filter', () => {
     assert.equal(result.rejected.length, 1);
     assert.equal(result.rejected[0].reason, 'duplicate_higher_price');
   });
+
+  it('matches safePrefixes longest-first so negated compound prefixes like 另附带/单附赠 are rejected', () => {
+    assert.equal(checkOfferTitle('万代 RG 自由高达 另附带支架'), 'accessory:stand');
+    assert.equal(checkOfferTitle('万代 RG 自由高达 单附赠水贴'), 'accessory:decal');
+    assert.equal(checkOfferTitle('万代 MG 自由高达 不附带地台'), 'accessory:base');
+    assert.equal(checkOfferTitle('万代 PG 独角兽 无附赠灯组'), 'accessory:led');
+    assert.equal(checkOfferTitle('万代 RG 自由高达 另 附带 支架'), 'accessory:stand');
+
+    // 正向随本体附带/附赠仍正常放行
+    assert.equal(checkOfferTitle('万代 RG 自由高达 现货 附带支架'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 现货 附赠水贴'), null);
+  });
 });

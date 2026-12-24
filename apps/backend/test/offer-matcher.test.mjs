@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { filterAndDedupeOffers } from '../dist/adapters/offer-filter.js';
+import { GUNDAM_FLAG_PATTERNS } from '../dist/matching/matching-dictionaries.js';
 import {
   applyPriceGuard,
   classifyOffer,
@@ -12,6 +13,7 @@ import {
   extractProductSignals,
   extractVariantKey,
   isValidEan13,
+  parseGundamSignals,
   parseOfferSignals,
 } from '../dist/matching/index.js';
 
@@ -2534,5 +2536,57 @@ describe('offer-matcher pure functions', () => {
       assert.equal(res.reason, 'title_internal_conflict');
       assert.ok(res.warnings.includes('bundle_conflict'));
     }
+  });
+
+  it('resets negateRegex.lastIndex in GUNDAM_FLAG_PATTERNS and honors explicit null for v2 version & workSeries', () => {
+    const limitedEntry = GUNDAM_FLAG_PATTERNS.find((entry) => entry.flag === 'LIMITED');
+    assert.ok(limitedEntry?.negateRegex);
+    limitedEntry.negateRegex.lastIndex = 999;
+
+    const gundamSignals = parseGundamSignals('万代 MG 1/100 自由高达 非限定 普通版');
+    assert.equal(limitedEntry.negateRegex.lastIndex, 0);
+    assert.equal(gundamSignals.flags.includes('LIMITED'), false);
+
+    // 结构化 v2 中显式传入 version: null / workSeries: null 应覆盖标题解析值
+    const productSignals = extractProductSignals({
+      id: 'prod-v2-null-override',
+      name: 'MG 1/100 自由高达 Ver.2.0 SEED',
+      aliases: {
+        v: 2,
+        gundam: {
+          version: null,
+          workSeries: null,
+        },
+      },
+      category: 'GUNDAM',
+      series: 'MG 1/100 SEED',
+      modelCode: 'ZGMF-X10A',
+      barcode: null,
+      officialPriceCents: 23800,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+
+    assert.equal(productSignals.category, 'GUNDAM');
+    assert.equal(productSignals.gundam.version, null);
+    assert.equal(productSignals.gundam.workSeries, null);
+
+    // 未提供（undefined）时仍正常回退标题解析结果
+    const fallbackSignals = extractProductSignals({
+      id: 'prod-v2-undefined-fallback',
+      name: 'MG 1/100 自由高达 Ver.2.0 SEED',
+      aliases: {
+        v: 2,
+        gundam: {},
+      },
+      category: 'GUNDAM',
+      series: 'MG 1/100 SEED',
+      modelCode: 'ZGMF-X10A',
+      barcode: null,
+      officialPriceCents: 23800,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+
+    assert.equal(fallbackSignals.gundam.version, 'Ver.2.0');
+    assert.equal(fallbackSignals.gundam.workSeries, 'SEED');
   });
 });

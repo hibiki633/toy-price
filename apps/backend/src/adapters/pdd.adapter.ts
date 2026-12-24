@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/api-types';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
+import { RedisService } from '../redis/redis.service';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
   AdapterFetchResult,
@@ -26,6 +27,7 @@ const DEFAULT_PDD_RETRY_BASE_DELAY_MS = 800;
 const DEFAULT_PDD_RETRY_MAX_DELAY_MS = 5000;
 export const DEFAULT_PDD_DUO_LIMIT_COOLDOWN_MS = 1_800_000;
 const MAX_ALLOWED_PDD_DUO_LIMIT_COOLDOWN_MS = 86_400_000;
+export const PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY = 'pdd:circuit:duo_limit_until_ms';
 export const PDD_DUO_ID_RESTRICTED_ERROR_CODE = 'DUO_ID_RESTRICTED';
 export const PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE = 'CIRCUIT_OPEN_DUO_LIMIT';
 
@@ -382,7 +384,7 @@ export function mapPddItemToOffer(item: PddGoodsItem): NormalizedOffer | null {
  * 配置 PDD_CLIENT_ID 与 PDD_CLIENT_SECRET 后启用真实调用
  */
 @Injectable()
-export class PddAdapter implements PlatformAdapter {
+export class PddAdapter implements PlatformAdapter, OnModuleInit {
   readonly platform = PlatformCode.PINDUODUO;
   private readonly logger = new Logger(PddAdapter.name);
   private readonly nowFn: () => number;
@@ -391,19 +393,25 @@ export class PddAdapter implements PlatformAdapter {
   private throttleChain: Promise<void> = Promise.resolve();
   private lastRequestStartedAtMs = 0;
   private duoLimitCooldownUntilMs = 0;
+  private duoLimitCooldownPersisted = false;
 
   constructor(
     private readonly configService: ConfigService,
     @Optional() @Inject(PDD_ADAPTER_RUNTIME_OPTIONS) runtimeOptions?: PddAdapterRuntimeOptions,
+    @Optional() private readonly redisService?: RedisService,
   ) {
     this.nowFn = runtimeOptions?.now ?? (() => Date.now());
     this.sleepFn = runtimeOptions?.sleep ?? defaultSleep;
     this.randomFn = runtimeOptions?.random ?? (() => Math.random());
   }
 
+  async onModuleInit(): Promise<void> {
+    await this.syncDuoLimitCooldownFromRedis(true);
+  }
+
   get isConfigured(): boolean {
-    const clientId = this.configService.get<string>('PDD_CLIENT_ID');
-    const secret = this.configService.get<string>('PDD_CLIENT_SECRET');
+    const clientId = this.configService.get<string>('PDD_CLIENT_ID')?.trim();
+    const secret = this.configService.get<string>('PDD_CLIENT_SECRET')?.trim();
     return Boolean(clientId && secret);
   }
 
@@ -490,7 +498,45 @@ export class PddAdapter implements PlatformAdapter {
     return this.duoLimitCooldownUntilMs - nowMs;
   }
 
-  private openDuoLimitCooldown(type: string, sanitizedReason: string): number {
+  private async syncDuoLimitCooldownFromRedis(logOnRestore = false): Promise<void> {
+    if (!this.redisService || this.duoLimitCooldownMs <= 0) {
+      return;
+    }
+    if (this.getActiveDuoLimitCooldownRemainingMs() > 0) {
+      return;
+    }
+    try {
+      const stored = await this.redisService.getJson<number | { untilMs?: number }>(
+        PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY,
+      );
+      const parsedUntilMs =
+        typeof stored === 'number'
+          ? stored
+          : stored && typeof stored === 'object' && typeof stored.untilMs === 'number'
+            ? stored.untilMs
+            : 0;
+      const nowMs = this.nowFn();
+      if (Number.isFinite(parsedUntilMs) && parsedUntilMs > nowMs) {
+        const clampedUntilMs = Math.min(
+          Math.trunc(parsedUntilMs),
+          nowMs + MAX_ALLOWED_PDD_DUO_LIMIT_COOLDOWN_MS,
+        );
+        this.duoLimitCooldownUntilMs = clampedUntilMs;
+        this.duoLimitCooldownPersisted = true;
+        if (logOnRestore) {
+          this.logger.warn(
+            `已从 Redis 恢复 PDD duoId 熔断冷却状态 remainingMs=${clampedUntilMs - nowMs} cooldownUntil=${new Date(clampedUntilMs).toISOString()}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取 PDD duoId 熔断冷却状态失败，降级使用进程内状态: ${sanitizeErrorSummary(error)}`,
+      );
+    }
+  }
+
+  private async openDuoLimitCooldown(type: string, sanitizedReason: string): Promise<number> {
     const cooldownMs = this.duoLimitCooldownMs;
     if (cooldownMs <= 0) {
       return 0;
@@ -499,6 +545,17 @@ export class PddAdapter implements PlatformAdapter {
     const wasAlreadyOpen = this.duoLimitCooldownUntilMs > nowMs;
     const nextUntilMs = nowMs + cooldownMs;
     this.duoLimitCooldownUntilMs = nextUntilMs;
+    if (this.redisService) {
+      const ttlSeconds = Math.max(1, Math.ceil(cooldownMs / 1000));
+      try {
+        await this.redisService.setJson(PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY, nextUntilMs, ttlSeconds);
+        this.duoLimitCooldownPersisted = true;
+      } catch (error) {
+        this.logger.warn(
+          `持久化 PDD duoId 熔断冷却状态到 Redis 失败，保持进程内冷却: ${sanitizeErrorSummary(error)}`,
+        );
+      }
+    }
     if (!wasAlreadyOpen) {
       this.logger.warn(
         `PDD duoId 熔断冷却已开启 (${type}) code=${PDD_DUO_ID_RESTRICTED_ERROR_CODE} cooldownMs=${cooldownMs} cooldownUntil=${new Date(nextUntilMs).toISOString()} reason="${sanitizedReason}"`,
@@ -511,8 +568,17 @@ export class PddAdapter implements PlatformAdapter {
     return cooldownMs;
   }
 
-  private clearDuoLimitCooldown(): void {
+  private async clearDuoLimitCooldown(): Promise<void> {
+    const shouldClearRedis = this.duoLimitCooldownUntilMs > 0 || this.duoLimitCooldownPersisted;
     this.duoLimitCooldownUntilMs = 0;
+    this.duoLimitCooldownPersisted = false;
+    if (shouldClearRedis && this.redisService) {
+      try {
+        await this.redisService.del(PDD_DUO_LIMIT_COOLDOWN_REDIS_KEY);
+      } catch (error) {
+        this.logger.warn(`清理 Redis 中 PDD duoId 熔断冷却键失败: ${sanitizeErrorSummary(error)}`);
+      }
+    }
   }
 
   private buildDuoLimitCircuitOpenOutcome(remainingMs: number): PddRequestOutcome {
@@ -576,6 +642,9 @@ export class PddAdapter implements PlatformAdapter {
       };
     }
 
+    if (this.getActiveDuoLimitCooldownRemainingMs() === 0) {
+      await this.syncDuoLimitCooldownFromRedis();
+    }
     const remainingCooldownMs = this.getActiveDuoLimitCooldownRemainingMs();
     if (remainingCooldownMs > 0) {
       const skipped = this.buildDuoLimitCircuitOpenOutcome(remainingCooldownMs);
@@ -656,6 +725,9 @@ export class PddAdapter implements PlatformAdapter {
     if (!this.isConfigured) {
       this.logger.debug(`PddAdapter 未配置凭据，跳过商品查询: ${normalizedId}`);
       return { status: 'skipped', offer: null, errorCode: 'NOT_CONFIGURED' };
+    }
+    if (this.getActiveDuoLimitCooldownRemainingMs() === 0) {
+      await this.syncDuoLimitCooldownFromRedis();
     }
     const remainingCooldownMs = this.getActiveDuoLimitCooldownRemainingMs();
     if (remainingCooldownMs > 0) {
@@ -825,14 +897,17 @@ export class PddAdapter implements PlatformAdapter {
     const manageCooldown = options.manageDuoLimitCooldown ?? false;
 
     if (respectCooldown) {
+      if (this.getActiveDuoLimitCooldownRemainingMs() === 0) {
+        await this.syncDuoLimitCooldownFromRedis();
+      }
       const remainingMs = this.getActiveDuoLimitCooldownRemainingMs();
       if (remainingMs > 0) {
         return this.buildDuoLimitCircuitOpenOutcome(remainingMs);
       }
     }
 
-    const clientId = this.configService.get<string>('PDD_CLIENT_ID') ?? '';
-    const clientSecret = this.configService.get<string>('PDD_CLIENT_SECRET') ?? '';
+    const clientId = this.configService.get<string>('PDD_CLIENT_ID')?.trim() ?? '';
+    const clientSecret = this.configService.get<string>('PDD_CLIENT_SECRET')?.trim() ?? '';
     const apiUrl = this.configService.get<string>('PDD_API_URL')?.trim() || DEFAULT_PDD_API_URL;
     const timeoutMs = Number(
       this.configService.get<string | number>('PDD_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
@@ -902,7 +977,7 @@ export class PddAdapter implements PlatformAdapter {
             failure = classifyPddErrorResponse(payload.error_response);
           } else {
             if (manageCooldown) {
-              this.clearDuoLimitCooldown();
+              await this.clearDuoLimitCooldown();
             }
             return { ok: true, data: payload, retryCount };
           }
@@ -930,7 +1005,7 @@ export class PddAdapter implements PlatformAdapter {
       }
 
       if (manageCooldown && failure.errorCode === PDD_DUO_ID_RESTRICTED_ERROR_CODE) {
-        const openedMs = this.openDuoLimitCooldown(type, failure.errorMessage);
+        const openedMs = await this.openDuoLimitCooldown(type, failure.errorMessage);
         if (openedMs === 0) {
           this.logger.warn(
             `PDD API 请求失败 (${type}) attempts=${attempt} retries=${retryCount} code=${failure.errorCode} reason="${failure.errorMessage}"`,

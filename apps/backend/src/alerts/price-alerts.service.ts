@@ -132,16 +132,21 @@ export class PriceAlertsService {
 
   private getConfig(): PriceAlertDecisionConfig & { perUserPerRunMax: number } {
     const readPositiveNumber = (key: string, fallback: number): number => {
-      const val = Number(this.configService.get<string | number>(key, fallback));
+      const raw = this.configService.get<string | number>(key);
+      if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+        return fallback;
+      }
+      const val = Number(raw);
       return Number.isFinite(val) && val >= 0 ? val : fallback;
     };
 
-    const dropRatioRaw = Number(
-      this.configService.get<string | number>(
-        'PRICE_ALERT_DROP_BYPASS_RATIO',
-        DEFAULT_DROP_BYPASS_RATIO,
-      ),
-    );
+    const rawDropRatio = this.configService.get<string | number>('PRICE_ALERT_DROP_BYPASS_RATIO');
+    const dropRatioRaw =
+      rawDropRatio === undefined ||
+      rawDropRatio === null ||
+      (typeof rawDropRatio === 'string' && rawDropRatio.trim() === '')
+        ? DEFAULT_DROP_BYPASS_RATIO
+        : Number(rawDropRatio);
 
     return {
       cooldownMs: readPositiveNumber('PRICE_ALERT_COOLDOWN_MS', DEFAULT_COOLDOWN_MS),

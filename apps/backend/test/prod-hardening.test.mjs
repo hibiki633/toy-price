@@ -7,20 +7,26 @@ import { resolve } from 'node:path';
 import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants.js';
 import { Reflector } from '@nestjs/core';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { normalizeHttpImageUrl } from '../dist/adapters/image-url.util.js';
 import { PddAdapter } from '../dist/adapters/pdd.adapter.js';
 import { AdminTokenGuard } from '../dist/common/admin-token.guard.js';
 import { GlobalExceptionFilter } from '../dist/common/http-exception.filter.js';
 import { RATE_LIMIT_METADATA_KEY, RateLimitGuard } from '../dist/common/rate-limit.guard.js';
 import {
+  parsePortEnv,
   parseTrustProxy,
   resolveCorsOrigin,
   shouldEnableSwagger,
 } from '../dist/common/runtime-config.util.js';
 import { HealthController } from '../dist/health/health.controller.js';
+import { SearchProductsDto } from '../dist/products/dto/search-products.dto.js';
 import { ProductsController } from '../dist/products/products.controller.js';
+import { RedisService } from '../dist/redis/redis.service.js';
 import { SnapshotsController } from '../dist/snapshots/snapshots.controller.js';
 import { SnapshotsService } from '../dist/snapshots/snapshots.service.js';
+import { CreatePriceAlertDto } from '../dist/users/dto/price-alert.dto.js';
 
 function createConfig(values = {}) {
   return {
@@ -386,5 +392,92 @@ describe('Backend Dockerfile Alpine OpenSSL support', () => {
 
     assert.match(builderStage, /apk add --no-cache openssl/);
     assert.match(runnerStage, /apk add --no-cache openssl/);
+  });
+});
+
+describe('Empty-string numeric guards & DTO validation bounds', () => {
+  it('guards PORT and REDIS_PORT via parsePortEnv so empty/invalid strings fall back instead of 0', () => {
+    assert.equal(parsePortEnv(undefined, 3000), 3000);
+    assert.equal(parsePortEnv('', 3000), 3000);
+    assert.equal(parsePortEnv('   ', 3000), 3000);
+    assert.equal(parsePortEnv('0', 3000), 3000);
+    assert.equal(parsePortEnv('-1', 3000), 3000);
+    assert.equal(parsePortEnv('70000', 3000), 3000);
+    assert.equal(parsePortEnv('abc', 3000), 3000);
+    assert.equal(parsePortEnv('3000.5', 3000), 3000);
+    assert.equal(parsePortEnv(' 8080 ', 3000), 8080);
+    assert.equal(parsePortEnv(6380, 6379), 6380);
+
+    const redisService = new RedisService(
+      createConfig({ REDIS_HOST: '   ', REDIS_PORT: '   ', REDIS_PASSWORD: '' }),
+    );
+    assert.equal(redisService.client.options.host, '127.0.0.1');
+    assert.equal(redisService.client.options.port, 6379);
+    redisService.client.disconnect();
+  });
+
+  it('treats empty/whitespace minPriceCents & maxPriceCents as undefined and enforces keyword @MaxLength(100)', async () => {
+    const emptyPriceDto = plainToInstance(SearchProductsDto, {
+      keyword: '自由高达',
+      minPriceCents: '',
+      maxPriceCents: '   ',
+    });
+    assert.equal(emptyPriceDto.minPriceCents, undefined);
+    assert.equal(emptyPriceDto.maxPriceCents, undefined);
+    assert.deepEqual(await validate(emptyPriceDto), []);
+
+    const validPriceDto = plainToInstance(SearchProductsDto, {
+      minPriceCents: '0',
+      maxPriceCents: ' 25000 ',
+    });
+    assert.equal(validPriceDto.minPriceCents, 0);
+    assert.equal(validPriceDto.maxPriceCents, 25000);
+    assert.deepEqual(await validate(validPriceDto), []);
+
+    const invalidPriceDto = plainToInstance(SearchProductsDto, {
+      minPriceCents: 'not-a-number',
+    });
+    const invalidPriceErrors = await validate(invalidPriceDto);
+    assert.equal(
+      invalidPriceErrors.some((err) => err.property === 'minPriceCents'),
+      true,
+    );
+
+    const tooLongKeywordDto = plainToInstance(SearchProductsDto, {
+      keyword: 'a'.repeat(101),
+    });
+    const keywordErrors = await validate(tooLongKeywordDto);
+    assert.equal(
+      keywordErrors.some((err) => err.property === 'keyword'),
+      true,
+    );
+  });
+
+  it('enforces @IsNotEmpty() on productId and @Max(2_147_483_647) on targetCnyPriceCents in CreatePriceAlertDto', async () => {
+    const validDto = plainToInstance(CreatePriceAlertDto, {
+      productId: 'prod-1',
+      targetCnyPriceCents: 2_147_483_647,
+    });
+    assert.deepEqual(await validate(validDto), []);
+
+    const emptyProductDto = plainToInstance(CreatePriceAlertDto, {
+      productId: '',
+      targetCnyPriceCents: 10000,
+    });
+    const emptyProductErrors = await validate(emptyProductDto);
+    assert.equal(
+      emptyProductErrors.some((err) => err.property === 'productId'),
+      true,
+    );
+
+    const overflowPriceDto = plainToInstance(CreatePriceAlertDto, {
+      productId: 'prod-1',
+      targetCnyPriceCents: 2_147_483_648,
+    });
+    const overflowErrors = await validate(overflowPriceDto);
+    assert.equal(
+      overflowErrors.some((err) => err.property === 'targetCnyPriceCents'),
+      true,
+    );
   });
 });

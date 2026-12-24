@@ -300,4 +300,74 @@ describe('price-alerts', () => {
     assert.equal(summary.permanentFailed, 1);
     assert.equal(summary.skippedByUserCap, 0);
   });
+
+  it('falls back to defaults instead of 0 when PRICE_ALERT_* env values are empty or whitespace', async () => {
+    const sent = [];
+    const prisma = {
+      priceAlert: {
+        async findMany() {
+          return [
+            {
+              id: 'a-cooldown',
+              userId: 'u1',
+              productId: 'p1',
+              targetCnyPriceCents: 10000,
+              enabled: true,
+              lastNotifiedAt: new Date(now.getTime() - 2 * HOUR),
+              lastNotifiedPriceCents: 9000,
+              product: { id: 'p1', name: '冷却中商品', listings: [{ cnyPriceCents: 8900 }] },
+            },
+            {
+              id: 'a-first-1',
+              userId: 'u2',
+              productId: 'p2',
+              targetCnyPriceCents: 10000,
+              enabled: true,
+              lastNotifiedAt: null,
+              lastNotifiedPriceCents: null,
+              product: { id: 'p2', name: '首命中商品1', listings: [{ cnyPriceCents: 8000 }] },
+            },
+            {
+              id: 'a-first-2',
+              userId: 'u2',
+              productId: 'p3',
+              targetCnyPriceCents: 10000,
+              enabled: true,
+              lastNotifiedAt: null,
+              lastNotifiedPriceCents: null,
+              product: { id: 'p3', name: '首命中商品2', listings: [{ cnyPriceCents: 8500 }] },
+            },
+          ];
+        },
+        async updateMany() {
+          return { count: 1 };
+        },
+      },
+    };
+    const notifier = {
+      channel: 'mock',
+      async send(payload) {
+        sent.push(payload.alertId);
+        return { ok: true, messageId: payload.dedupeKey };
+      },
+    };
+
+    const service = new PriceAlertsService(
+      createConfig({
+        PRICE_ALERT_COOLDOWN_MS: '',
+        PRICE_ALERT_HARD_MIN_INTERVAL_MS: '   ',
+        PRICE_ALERT_DROP_BYPASS_RATIO: ' ',
+        PRICE_ALERT_PER_USER_MAX: '',
+      }),
+      prisma,
+      notifier,
+    );
+
+    const summary = await service.evaluateAndNotify('run-empty-env', now);
+    // 若空字符串被误解析为 0，a-cooldown 会被误触发且 u2 配额会变成 0 导致一条都发不出
+    assert.equal(summary.skippedByCooldown, 1);
+    assert.equal(summary.notified, 1);
+    assert.equal(summary.skippedByUserCap, 1);
+    assert.deepEqual(sent, ['a-first-1']);
+  });
 });

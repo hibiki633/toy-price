@@ -14,6 +14,7 @@ import { AdaptersService } from '../adapters/adapters.service';
 import type { PlatformAdapter } from '../adapters/platform-adapter.interface';
 import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
+import { parseBooleanEnv } from '../common/runtime-config.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
 import { OfferClassifyService } from '../matching/offer-classify.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -391,13 +392,7 @@ export function selectProductsForScheduledSync<T extends SyncProductScheduleInpu
     const tier = classifySyncTier(product);
     tierCounts[tier] += 1;
     if (
-      isProductSyncDue(
-        tier,
-        product.lastSyncedAt,
-        now,
-        policy.intervalsHours,
-        product.retryAfterAt,
-      )
+      isProductSyncDue(tier, product.lastSyncedAt, now, policy.intervalsHours, product.retryAfterAt)
     ) {
       dueByTier[tier] += 1;
       dueCandidates.push({ product, tier });
@@ -650,13 +645,13 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
   }
 
   get isEnabled(): boolean {
-    const raw = this.configService.get<string>('SNAPSHOT_SYNC_ENABLED', 'false');
-    return String(raw).toLowerCase() === 'true';
+    const raw = this.configService.get<string | boolean>('SNAPSHOT_SYNC_ENABLED');
+    return parseBooleanEnv(raw !== undefined && raw !== null ? String(raw) : undefined, false);
   }
 
   get isDiscoverEnabled(): boolean {
-    const raw = this.configService.get<string>('SNAPSHOT_DISCOVER_ENABLED', 'false');
-    return String(raw).toLowerCase() === 'true';
+    const raw = this.configService.get<string | boolean>('SNAPSHOT_DISCOVER_ENABLED');
+    return parseBooleanEnv(raw !== undefined && raw !== null ? String(raw) : undefined, false);
   }
 
   get discoverLimitPerPlatform(): number {
@@ -1421,9 +1416,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
           )
           .then((renewed) => {
             if (!renewed && lockRenewTimer) {
-              this.logger.warn(
-                `分布式锁续期未生效 stage=scheduled_sync snapshotDate=${dateStr}`,
-              );
+              this.logger.warn(`分布式锁续期未生效 stage=scheduled_sync snapshotDate=${dateStr}`);
             }
           })
           .catch((renewError: unknown) => {
@@ -1606,6 +1599,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               );
               discoveredMatched += report.matched.length;
               discoveredPersisted += report.persistedCount;
+              let discoverPlatformErrors = 0;
               if (report.byPlatform) {
                 const checkedAt = new Date().toISOString();
                 for (const stat of Object.values(report.byPlatform)) {
@@ -1635,6 +1629,10 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
                     pStats.consecutiveFailures += 1;
                     pStats.lastFailureAt = checkedAt;
                     pStats.lastError = sanitizedErr;
+                    errors += 1;
+                    discoverPlatformErrors += 1;
+                    productErrorsById.set(product.id, (productErrorsById.get(product.id) ?? 0) + 1);
+                    this.recordStageFailure('discover', sanitizedErr, checkedAt, runContext);
                     runContext.byPlatform[stat.platform] =
                       (runContext.byPlatform[stat.platform] ?? 0) + 1;
                   }
@@ -1643,7 +1641,9 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               if (this.isPddCircuitOpen()) {
                 pddCircuitOpenObserved = true;
               }
-              this.recordStageSuccess('discover');
+              if (discoverPlatformErrors === 0) {
+                this.recordStageSuccess('discover');
+              }
             } catch (error) {
               errors += 1;
               productErrorsById.set(product.id, (productErrorsById.get(product.id) ?? 0) + 1);

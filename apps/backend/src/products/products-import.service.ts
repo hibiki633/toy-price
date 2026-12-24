@@ -224,12 +224,11 @@ export class ProductsImportService {
           throw new Error('封面图 URL 不能为空');
         }
 
-        // 校验通过后再登记同批次去重集合，避免失败项污染后续同键项
+        // 校验通过后再登记同批次去重集合，避免失败项污染后续同键项；有条码项也同步登记品牌+商品名，防止后续同批次无条码重复行误写
         if (parsed.barcode) {
           seenBarcodes.add(parsed.barcode);
-        } else {
-          seenBrandNames.add(dedupeBrandNameKey);
         }
+        seenBrandNames.add(dedupeBrandNameKey);
 
         if (dryRun) {
           if (existingProduct) {
@@ -313,7 +312,7 @@ export class ProductsImportService {
           created += 1;
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = sanitizeErrorSummary(error);
         errors.push({ index, name: itemLabel, message });
       }
     }

@@ -7,6 +7,7 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
 import {
+  parsePortEnv,
   parseTrustProxy,
   resolveCorsOrigin,
   shouldEnableSwagger,
@@ -55,7 +56,7 @@ async function bootstrap(): Promise<void> {
     SwaggerModule.setup('docs', app, document);
   }
 
-  const port = Number(process.env['PORT'] ?? 3000);
+  const port = parsePortEnv(process.env['PORT'], 3000);
   const host = process.env['HOST']?.trim() || '0.0.0.0';
   await app.listen(port, host);
   const previewHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
