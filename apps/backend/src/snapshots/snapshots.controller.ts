@@ -13,7 +13,13 @@ export class SnapshotsController {
   constructor(private readonly snapshotsService: SnapshotsService) {}
 
   @Get('status')
+  @UseGuards(AdminTokenGuard)
   @ApiOperation({ summary: '查询平台适配器配置与价格快照任务状态' })
+  @ApiHeader({
+    name: 'x-admin-token',
+    required: false,
+    description: '配置 SNAPSHOT_ADMIN_TOKEN 后必填',
+  })
   getStatus(): SnapshotsStatusDto {
     return this.snapshotsService.getStatus();
   }

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { RedisService } from '../redis/redis.service';
 import {
   LogPriceAlertNotifier,
@@ -133,23 +134,31 @@ export class WechatSubscribeNotifier implements PriceAlertNotifier {
     const timeoutMs =
       Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_WECHAT_TIMEOUT_MS;
     const pageTemplate = (
-      this.configService.get<string>('WECHAT_SUBSCRIBE_PAGE_TEMPLATE', DEFAULT_PAGE_TEMPLATE).trim() ||
-      DEFAULT_PAGE_TEMPLATE
+      this.configService
+        .get<string>('WECHAT_SUBSCRIBE_PAGE_TEMPLATE', DEFAULT_PAGE_TEMPLATE)
+        .trim() || DEFAULT_PAGE_TEMPLATE
     ).replace(/^\/+/, '');
     const nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
     const configuredState = this.configService
       .get<string>('WECHAT_MINIPROGRAM_STATE', '')
       .trim() as 'developer' | 'trial' | 'formal' | '';
     const miniprogramState: 'developer' | 'trial' | 'formal' =
-      configuredState === 'developer' ||
-      configuredState === 'trial' ||
-      configuredState === 'formal'
+      configuredState === 'developer' || configuredState === 'trial' || configuredState === 'formal'
         ? configuredState
         : nodeEnv === 'production'
           ? 'formal'
           : 'trial';
 
-    return { appId, appSecret, templateId, apiUrl, timeoutMs, pageTemplate, miniprogramState, nodeEnv };
+    return {
+      appId,
+      appSecret,
+      templateId,
+      apiUrl,
+      timeoutMs,
+      pageTemplate,
+      miniprogramState,
+      nodeEnv,
+    };
   }
 
   private getTokenCacheKey(appId: string): string {
@@ -296,7 +305,7 @@ export class WechatSubscribeNotifier implements PriceAlertNotifier {
         await this.redisService.setJson(cacheKey, cachedValue, ttlSeconds);
         return cachedValue.accessToken;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = sanitizeErrorSummary(error);
         this.logger.warn(`微信 stable_token 异常: ${message}`);
         return null;
       } finally {
@@ -321,7 +330,10 @@ export class WechatSubscribeNotifier implements PriceAlertNotifier {
     payload: PriceAlertNotification,
   ): Promise<NotifyResult> {
     const fieldProduct = this.configService.get<string>('WECHAT_SUBSCRIBE_FIELD_PRODUCT', 'thing1');
-    const fieldCurrent = this.configService.get<string>('WECHAT_SUBSCRIBE_FIELD_CURRENT', 'amount2');
+    const fieldCurrent = this.configService.get<string>(
+      'WECHAT_SUBSCRIBE_FIELD_CURRENT',
+      'amount2',
+    );
     const fieldTarget = this.configService.get<string>('WECHAT_SUBSCRIBE_FIELD_TARGET', 'amount3');
     const fieldReason = this.configService.get<string>('WECHAT_SUBSCRIBE_FIELD_REASON', 'thing4');
     const fieldTime = this.configService.get<string>('WECHAT_SUBSCRIBE_FIELD_TIME', 'time5');
@@ -370,7 +382,7 @@ export class WechatSubscribeNotifier implements PriceAlertNotifier {
         messageId: data.msgid !== undefined ? String(data.msgid) : `wx:${payload.dedupeKey}`,
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeErrorSummary(error);
       this.logger.warn(
         `微信订阅消息请求异常 dedupeKey=${payload.dedupeKey} openId=${maskOpenId(openId)}: ${message}`,
       );

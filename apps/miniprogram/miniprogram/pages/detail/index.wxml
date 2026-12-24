@@ -12,11 +12,12 @@
         <t-tag wx:if="{{detail.modelCode}}" size="small" variant="light">{{detail.modelCode}}</t-tag>
       </view>
       <view class="price-summary row-between">
-        <view>
+        <view wx:if="{{detail.offerViews.length > 0}}">
           <text class="summary-label">全网最低</text>
           <text class="summary-symbol">¥</text>
           <text class="summary-price">{{detail.lowestPriceText}}</text>
         </view>
+        <view wx:else class="summary-empty">暂无在售报价</view>
         <t-tag
           wx:if="{{detail.premiumText}}"
           size="small"
@@ -54,6 +55,10 @@
           </t-tag>
         </view>
       </view>
+      <t-empty
+        wx:if="{{filteredOfferViews.length === 0}}"
+        description="暂无在售报价，稍后将自动同步"
+      />
       <view wx:for="{{filteredOfferViews}}" wx:key="id" class="offer-row">
         <view class="offer-main">
           <view class="offer-tags">
@@ -83,6 +88,7 @@
           </t-button>
         </view>
       </view>
+      <view class="price-disclaimer">价格仅供参考，以电商平台实际结算价为准</view>
     </view>
 
     <view class="bottom-bar">
@@ -108,7 +114,9 @@
       bind:close="onCloseAlertDialog"
     >
       <view slot="content" class="alert-dialog-body">
-        <view class="alert-dialog-tip">当前全网最低 ¥{{detail.lowestPriceText}}</view>
+        <view class="alert-dialog-tip">
+          {{detail.offerViews.length > 0 ? '当前全网最低 ¥' + detail.lowestPriceText : '当前暂无在售报价'}}
+        </view>
         <t-input
           class="alert-price-input"
           type="digit"

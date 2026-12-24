@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 
 /** Redis 缓存服务（支持异常时优雅降级） */
 @Injectable()
@@ -23,13 +24,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.client.on('error', (err: Error) => {
-      this.logger.warn(`Redis connection error: ${err.message}`);
+      this.logger.warn(`Redis connection error: ${sanitizeErrorSummary(err)}`);
     });
   }
 
   async onModuleInit(): Promise<void> {
     await this.client.connect().catch((err: Error) => {
-      this.logger.warn(`Redis initial connect failed, falling back to DB: ${err.message}`);
+      this.logger.warn(
+        `Redis initial connect failed, falling back to DB: ${sanitizeErrorSummary(err)}`,
+      );
     });
   }
 

@@ -9,6 +9,17 @@ import {
 import { CurrencyCode as ApiCurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 
+if (
+  String(process.env['NODE_ENV'] ?? '')
+    .trim()
+    .toLowerCase() === 'production'
+) {
+  console.error(
+    'Refusing to execute development seed script when NODE_ENV=production. Use "npm run db:import" for production catalog setup.',
+  );
+  process.exit(1);
+}
+
 const prisma = new PrismaClient();
 
 async function main(): Promise<void> {

@@ -1,0 +1,333 @@
+import 'reflect-metadata';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants.js';
+import { Reflector } from '@nestjs/core';
+import { normalizeHttpImageUrl } from '../dist/adapters/image-url.util.js';
+import { PddAdapter } from '../dist/adapters/pdd.adapter.js';
+import { AdminTokenGuard } from '../dist/common/admin-token.guard.js';
+import { GlobalExceptionFilter } from '../dist/common/http-exception.filter.js';
+import { RATE_LIMIT_METADATA_KEY, RateLimitGuard } from '../dist/common/rate-limit.guard.js';
+import {
+  parseTrustProxy,
+  resolveCorsOrigin,
+  shouldEnableSwagger,
+} from '../dist/common/runtime-config.util.js';
+import { HealthController } from '../dist/health/health.controller.js';
+import { ProductsController } from '../dist/products/products.controller.js';
+import { SnapshotsController } from '../dist/snapshots/snapshots.controller.js';
+import { SnapshotsService } from '../dist/snapshots/snapshots.service.js';
+
+function createConfig(values = {}) {
+  return {
+    get(key, defaultValue) {
+      return key in values ? values[key] : defaultValue;
+    },
+  };
+}
+
+describe('Production runtime configuration helpers', () => {
+  it('disables Swagger in production by default and honors explicit ENABLE_SWAGGER flag', () => {
+    assert.equal(shouldEnableSwagger({ NODE_ENV: 'development' }), true);
+    assert.equal(shouldEnableSwagger({ NODE_ENV: 'production' }), false);
+    assert.equal(shouldEnableSwagger({ NODE_ENV: 'production', ENABLE_SWAGGER: 'true' }), true);
+    assert.equal(shouldEnableSwagger({ NODE_ENV: 'development', ENABLE_SWAGGER: 'false' }), false);
+  });
+
+  it('parses TRUST_PROXY across boolean, hop count, and subnet names', () => {
+    assert.equal(parseTrustProxy(undefined), false);
+    assert.equal(parseTrustProxy('false'), false);
+    assert.equal(parseTrustProxy('0'), false);
+    assert.equal(parseTrustProxy('true'), true);
+    assert.equal(parseTrustProxy('1'), 1);
+    assert.equal(parseTrustProxy('2'), 2);
+    assert.equal(parseTrustProxy('loopback'), 'loopback');
+  });
+
+  it('resolves CORS origins safely for production and development', () => {
+    assert.equal(resolveCorsOrigin({ NODE_ENV: 'production' }), false);
+    assert.equal(resolveCorsOrigin({ NODE_ENV: 'development' }), true);
+    assert.equal(resolveCorsOrigin({ NODE_ENV: 'production', CORS_ORIGINS: '*' }), true);
+    assert.deepEqual(
+      resolveCorsOrigin({
+        NODE_ENV: 'production',
+        CORS_ORIGINS: ' https://a.example.com , https://b.example.com ',
+      }),
+      ['https://a.example.com', 'https://b.example.com'],
+    );
+  });
+});
+
+describe('SnapshotsController & ProductsController security guards', () => {
+  it('attaches AdminTokenGuard to both GET /snapshots/status and POST /snapshots/run', () => {
+    const statusGuards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      SnapshotsController.prototype.getStatus,
+    );
+    const runGuards = Reflect.getMetadata(GUARDS_METADATA, SnapshotsController.prototype.runNow);
+
+    assert.equal(Array.isArray(statusGuards), true);
+    assert.equal(statusGuards.includes(AdminTokenGuard), true);
+    assert.equal(Array.isArray(runGuards), true);
+    assert.equal(runGuards.includes(AdminTokenGuard), true);
+  });
+
+  it('attaches RateLimitGuard and metadata to POST /products/offers/:offerId/jump', () => {
+    const jumpGuards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      ProductsController.prototype.resolveOfferJump,
+    );
+    const rateLimitMeta = Reflect.getMetadata(
+      RATE_LIMIT_METADATA_KEY,
+      ProductsController.prototype.resolveOfferJump,
+    );
+
+    assert.equal(Array.isArray(jumpGuards), true);
+    assert.equal(jumpGuards.includes(RateLimitGuard), true);
+    assert.equal(rateLimitMeta?.keyPrefix, 'products:offer-jump');
+  });
+});
+
+describe('RateLimitGuard', () => {
+  it('enforces per-IP window limit, sets Retry-After on 429, and resets after window expires', () => {
+    let nowMs = 1_000_000;
+    const reflector = new Reflector();
+    const guard = new RateLimitGuard(
+      reflector,
+      createConfig({
+        RATE_LIMIT_JUMP_WINDOW_MS: 60_000,
+        RATE_LIMIT_JUMP_MAX: 2,
+      }),
+      () => nowMs,
+    );
+
+    const headersSet = [];
+    const makeCtx = (ip) => ({
+      getHandler: () => ProductsController.prototype.resolveOfferJump,
+      getClass: () => ProductsController,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip }),
+        getResponse: () => ({
+          setHeader: (name, value) => headersSet.push([name, value]),
+        }),
+      }),
+    });
+
+    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
+    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
+    assert.throws(
+      () => guard.canActivate(makeCtx('10.0.0.1')),
+      (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+    assert.equal(headersSet.length, 1);
+    assert.equal(headersSet[0][0], 'Retry-After');
+    assert.equal(Number(headersSet[0][1]) >= 1, true);
+
+    // 另一 IP 不受影响
+    assert.equal(guard.canActivate(makeCtx('10.0.0.2')), true);
+
+    // 窗口过期后恢复放行
+    nowMs += 60_001;
+    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
+  });
+
+  it('bypasses rate limiting when max is explicitly configured as 0', () => {
+    const guard = new RateLimitGuard(
+      new Reflector(),
+      createConfig({ RATE_LIMIT_JUMP_MAX: 0 }),
+      () => 1_000_000,
+    );
+    const ctx = {
+      getHandler: () => ProductsController.prototype.resolveOfferJump,
+      getClass: () => ProductsController,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal(guard.canActivate(ctx), true);
+    }
+  });
+});
+
+describe('HealthController', () => {
+  it('returns ok when both MySQL and Redis succeed', async () => {
+    const controller = new HealthController(
+      { $queryRaw: async () => [{ 1: 1 }] },
+      { ping: async () => true },
+    );
+
+    const res = await controller.check();
+    assert.deepEqual(res, { status: 'ok', database: true, redis: true });
+  });
+
+  it('returns degraded when MySQL succeeds and Redis fails', async () => {
+    const controller = new HealthController(
+      { $queryRaw: async () => [{ 1: 1 }] },
+      { ping: async () => false },
+    );
+
+    const res = await controller.check();
+    assert.deepEqual(res, { status: 'degraded', database: true, redis: false });
+  });
+
+  it('throws 503 ServiceUnavailableException when MySQL probe fails', async () => {
+    const controller = new HealthController(
+      {
+        $queryRaw: async () => {
+          throw new Error('mysql://toyprice:secret123@db:3306/toy_price connection refused');
+        },
+      },
+      { ping: async () => true },
+    );
+
+    await assert.rejects(
+      () => controller.check(),
+      (err) => err instanceof ServiceUnavailableException,
+    );
+  });
+});
+
+describe('SnapshotsService PDD circuit breaker status & log sanitization', () => {
+  it('exposes real-time PDD circuit breaker cooldown remaining ms and until timestamp in getStatus()', async (t) => {
+    let nowMs = Date.parse('2026-12-24T10:00:00.000Z');
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          error_response: {
+            error_code: 50001,
+            sub_code: '40009',
+            sub_msg: '当前duoId因出单较少被限制使用',
+          },
+        };
+      },
+    });
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'cid',
+        PDD_CLIENT_SECRET: 'csec',
+        PDD_PID: 'pid',
+        PDD_DUO_LIMIT_COOLDOWN_MS: 600_000,
+      }),
+      { now: () => nowMs, sleep: async () => {} },
+    );
+    const adapters = {
+      getStatus: () => [{ platform: 'PINDUODUO', configured: true }],
+      getAdapter: (platform) => (platform === 'PINDUODUO' ? pdd : undefined),
+    };
+    const service = new SnapshotsService(createConfig(), {}, {}, adapters, undefined, undefined, {
+      now: () => nowMs,
+    });
+
+    assert.deepEqual(service.getStatus().pddCircuitBreaker, {
+      open: false,
+      cooldownRemainingMs: 0,
+      cooldownUntil: null,
+    });
+
+    await pdd.searchByKeywordWithMeta('高达', 5);
+    nowMs += 120_000;
+
+    const afterTrip = service.getStatus().pddCircuitBreaker;
+    assert.equal(afterTrip.open, true);
+    assert.equal(afterTrip.cooldownRemainingMs, 480_000);
+    assert.equal(afterTrip.cooldownUntil, '2026-12-24T10:10:00.000Z');
+
+    nowMs += 480_000;
+    assert.deepEqual(service.getStatus().pddCircuitBreaker, {
+      open: false,
+      cooldownRemainingMs: 0,
+      cooldownUntil: null,
+    });
+  });
+
+  it('sanitizes secret query params in GlobalExceptionFilter logs', () => {
+    const filter = new GlobalExceptionFilter();
+    const logged = [];
+    filter.logger.error = (msg) => logged.push(String(msg));
+
+    let responseStatus = 0;
+    let responseBody = null;
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({
+          status(code) {
+            responseStatus = code;
+            return {
+              json(body) {
+                responseBody = body;
+              },
+            };
+          },
+        }),
+      }),
+    };
+
+    filter.catch(
+      new Error(
+        'fetch failed: https://api.weixin.qq.com/sns/jscode2session?secret=topsecret123&access_token=tok999',
+      ),
+      host,
+    );
+
+    assert.equal(responseStatus, 500);
+    assert.equal(responseBody.code, 500);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].includes('topsecret123'), false);
+    assert.equal(logged[0].includes('tok999'), false);
+    assert.equal(logged[0].includes('[REDACTED]'), true);
+  });
+});
+
+describe('Image URL HTTPS hygiene', () => {
+  it('upgrades public http:// URLs to https:// while preserving localhost and rejecting invalid URLs', () => {
+    assert.equal(
+      normalizeHttpImageUrl('http://img.alicdn.com/bao/uploaded/item.jpg'),
+      'https://img.alicdn.com/bao/uploaded/item.jpg',
+    );
+    assert.equal(
+      normalizeHttpImageUrl('http://img.pddpic.com/goods/demo.png?imageView2/2/w/400'),
+      'https://img.pddpic.com/goods/demo.png?imageView2/2/w/400',
+    );
+    assert.equal(
+      normalizeHttpImageUrl('//img.alicdn.com/test.jpg'),
+      'https://img.alicdn.com/test.jpg',
+    );
+    assert.equal(
+      normalizeHttpImageUrl('https://img.pddpic.com/ok.jpg'),
+      'https://img.pddpic.com/ok.jpg',
+    );
+    assert.equal(
+      normalizeHttpImageUrl('http://127.0.0.1:3000/mock.png'),
+      'http://127.0.0.1:3000/mock.png',
+    );
+    assert.equal(normalizeHttpImageUrl('javascript:alert(1)'), undefined);
+    assert.equal(normalizeHttpImageUrl(`http://img.alicdn.com/${'a'.repeat(500)}.jpg`), undefined);
+  });
+});
+
+describe('Seed script production guard', () => {
+  it('exits non-zero immediately when NODE_ENV=production without touching DB', () => {
+    const seedPath = resolve(process.cwd(), '../../database/seed/seed.mts');
+    const result = spawnSync(process.execPath, [seedPath], {
+      env: { ...process.env, NODE_ENV: 'production' },
+      encoding: 'utf8',
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /NODE_ENV=production/i);
+  });
+});

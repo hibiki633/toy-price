@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { convertToCnyCents } from '@toy-price/shared';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { FxService } from '../fx/fx.service';
 import { isPlaceholderCoverUrl, OfferClassifyService } from '../matching/offer-classify.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -326,7 +327,7 @@ export class ProductsImportService {
       try {
         await this.redisService.delByPrefix(SEARCH_CACHE_PREFIX);
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
+        const reason = sanitizeErrorSummary(error);
         this.logger.warn(`清理商品搜索缓存失败: ${reason}`);
       }
     }

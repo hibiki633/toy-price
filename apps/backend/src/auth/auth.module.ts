@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
+import { RateLimitGuard } from '../common/rate-limit.guard';
 import { AuthController } from './auth.controller';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
@@ -26,7 +27,7 @@ import { AuthService } from './auth.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, OptionalJwtAuthGuard],
+  providers: [AuthService, JwtAuthGuard, OptionalJwtAuthGuard, RateLimitGuard],
   exports: [JwtModule, JwtAuthGuard, OptionalJwtAuthGuard],
 })
 export class AuthModule {}

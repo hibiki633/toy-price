@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   PRICE_ALERT_NOTIFIER,
@@ -338,7 +339,7 @@ export class PriceAlertsService {
       } catch (error) {
         summary.notifyFailed += 1;
         userSentCount.set(candidate.userId, sentForUser + 1);
-        const message = error instanceof Error ? error.message : String(error);
+        const message = sanitizeErrorSummary(error);
         this.logger.warn(`降价提醒发送异常 dedupeKey=${payload.dedupeKey}: ${message}`);
       }
     }

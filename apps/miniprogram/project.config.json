@@ -5,7 +5,7 @@
     "include": []
   },
   "setting": {
-    "urlCheck": false,
+    "urlCheck": true,
     "es6": true,
     "enhance": true,
     "postcss": true,
@@ -17,9 +17,7 @@
         "miniprogramNpmDistDir": "./miniprogram/"
       }
     ],
-    "useCompilerPlugins": [
-      "typescript"
-    ],
+    "useCompilerPlugins": ["typescript"],
     "compileWorklet": false,
     "uglifyFileName": false,
     "uploadWithSourceMap": true,

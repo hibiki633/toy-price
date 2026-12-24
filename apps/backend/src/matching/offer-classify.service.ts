@@ -16,6 +16,7 @@ import {
 } from '../adapters/taobao.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
 import {
   type ClassificationResult,
@@ -763,7 +764,7 @@ export class OfferClassifyService {
           });
           coversUpdated += 1;
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = sanitizeErrorSummary(error);
           this.logger.warn(`更新商品封面图失败 productId=${row.id}: ${message}`);
         }
       }

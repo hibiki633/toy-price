@@ -531,12 +531,19 @@ export interface SnapshotsFailureMetrics {
   byStage: Record<string, StageFailureStats>;
 }
 
+export interface PddCircuitBreakerStatusDto {
+  open: boolean;
+  cooldownRemainingMs: number;
+  cooldownUntil: string | null;
+}
+
 export interface SnapshotsStatusDto {
   enabled: boolean;
   discoverEnabled: boolean;
   intervalMs: number;
   isRunning: boolean;
   adapters: Array<{ platform: PlatformCode; configured: boolean }>;
+  pddCircuitBreaker: PddCircuitBreakerStatusDto;
   schedulingPolicy: SyncSchedulingPolicyDto;
   lastRun: SnapshotRunSummary | null;
   lastSuccessAt: string | null;
@@ -743,13 +750,50 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     return Boolean(this.adaptersService.getAdapter?.(platform)?.isConfigured);
   }
 
-  private isPddCircuitOpen(): boolean {
+  private getPddCircuitBreakerStatus(): PddCircuitBreakerStatusDto {
     const pddAdapter = this.adaptersService.getAdapter?.(PlatformCode.PINDUODUO) as
-      (PlatformAdapter & { getDuoLimitCooldownRemainingMs?: () => number }) | undefined;
+      | (PlatformAdapter & {
+          getDuoLimitCooldownRemainingMs?: () => number;
+          getDuoLimitCooldownUntilMs?: () => number;
+        })
+      | undefined;
     if (!pddAdapter || typeof pddAdapter.getDuoLimitCooldownRemainingMs !== 'function') {
-      return false;
+      return {
+        open: false,
+        cooldownRemainingMs: 0,
+        cooldownUntil: null,
+      };
     }
-    return pddAdapter.getDuoLimitCooldownRemainingMs() > 0;
+
+    const rawRemaining = pddAdapter.getDuoLimitCooldownRemainingMs();
+    const cooldownRemainingMs =
+      Number.isFinite(rawRemaining) && rawRemaining > 0 ? Math.trunc(rawRemaining) : 0;
+    if (cooldownRemainingMs <= 0) {
+      return {
+        open: false,
+        cooldownRemainingMs: 0,
+        cooldownUntil: null,
+      };
+    }
+
+    const explicitUntilMs =
+      typeof pddAdapter.getDuoLimitCooldownUntilMs === 'function'
+        ? pddAdapter.getDuoLimitCooldownUntilMs()
+        : 0;
+    const untilMs =
+      Number.isFinite(explicitUntilMs) && explicitUntilMs > 0
+        ? explicitUntilMs
+        : this.nowFn().getTime() + cooldownRemainingMs;
+
+    return {
+      open: true,
+      cooldownRemainingMs,
+      cooldownUntil: new Date(untilMs).toISOString(),
+    };
+  }
+
+  private isPddCircuitOpen(): boolean {
+    return this.getPddCircuitBreakerStatus().open;
   }
 
   private cloneSchedulingSummary(scheduling: SnapshotSchedulingSummary): SnapshotSchedulingSummary {
@@ -998,6 +1042,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
       intervalMs: this.intervalMs,
       isRunning: this.isRunning,
       adapters,
+      pddCircuitBreaker: this.getPddCircuitBreakerStatus(),
       schedulingPolicy: this.getSchedulingPolicy(),
       lastRun: lastRunCopy,
       lastSuccessAt: this.lastSuccessAt,

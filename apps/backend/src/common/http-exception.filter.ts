@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { ApiResponse } from '@toy-price/api-types';
 import type { Response } from 'express';
+import { sanitizeErrorSummary } from './error-sanitize.util';
 
 /** 全局异常过滤器：统一返回 ApiResponse 错误结构 */
 @Catch()
@@ -34,8 +35,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           message = msg;
         }
       }
-    } else if (exception instanceof Error) {
-      this.logger.error(exception.message, exception.stack);
+    } else {
+      const sanitized = sanitizeErrorSummary(exception, 400);
+      this.logger.error(`Unhandled exception: ${sanitized}`);
     }
 
     const body: ApiResponse<null> = {

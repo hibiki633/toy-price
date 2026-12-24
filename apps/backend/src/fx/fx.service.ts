@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DEFAULT_JPY_TO_CNY_RATE } from '@toy-price/shared';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { RedisService } from '../redis/redis.service';
 
 export const FX_JPY_CNY_CACHE_KEY = 'fx:rate:JPY:CNY';
@@ -210,7 +211,7 @@ export class FxService {
         updatedAt,
       };
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = sanitizeErrorSummary(error);
       this.logger.warn(`实时日元汇率拉取失败，尝试降级: ${reason}`);
     }
 
@@ -253,7 +254,7 @@ export class FxService {
     try {
       return await this.redisService.getJson<unknown>(key);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = sanitizeErrorSummary(error);
       this.logger.warn(`读取 Redis 汇率缓存失败 key=${key}: ${reason}`);
       return null;
     }

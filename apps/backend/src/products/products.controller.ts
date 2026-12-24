@@ -7,6 +7,7 @@ import type {
   ProductSummaryDto,
 } from '@toy-price/api-types';
 import { type AuthenticatedRequest, OptionalJwtAuthGuard } from '../auth/auth.guard';
+import { RateLimit, RateLimitGuard } from '../common/rate-limit.guard';
 import { SearchProductsDto } from './dto/search-products.dto';
 import { ProductsService } from './products.service';
 
@@ -29,6 +30,14 @@ export class ProductsController {
   }
 
   @Post('offers/:offerId/jump')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({
+    keyPrefix: 'products:offer-jump',
+    windowMsEnvKey: 'RATE_LIMIT_JUMP_WINDOW_MS',
+    defaultWindowMs: 60_000,
+    maxEnvKey: 'RATE_LIMIT_JUMP_MAX',
+    defaultMax: 20,
+  })
   @ApiOperation({ summary: '按需生成报价跳转参数（拼多多小程序转链 / 淘宝淘口令生成与降级兜底）' })
   resolveOfferJump(@Param('offerId') offerId: string): Promise<OfferJumpDto> {
     return this.productsService.resolveOfferJump(offerId);

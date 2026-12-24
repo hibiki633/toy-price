@@ -1,20 +1,47 @@
-/** 默认后端 API 地址（开发者工具本机调试） */
+/**
+ * 默认后端 API 地址。
+ * - 当前保留本地开发默认值（供微信开发者工具本机调试）
+ * - 提审/发布生产版前，请将此处替换为已备案的 HTTPS 生产域名（例如 https://<your-prod-domain>/api/v1），
+ *   并同步在微信小程序后台「开发管理 → 开发设置 → 服务器域名」中配置 request 合法域名。
+ */
 export const DEFAULT_API_BASE_URL = 'http://127.0.0.1:3000/api/v1';
 
-/** 本地存储中覆盖后端 API 地址的 key（供真机局域网联调动态切换） */
+/** 本地存储中覆盖后端 API 地址的 key（仅在 develop / trial 环境生效，供真机局域网联调动态切换） */
 export const API_BASE_URL_STORAGE_KEY = 'toy_price_api_base_url';
 
 /**
  * 微信降价提醒订阅消息模板 ID。
- * 需在微信小程序后台配置，并与后端环境变量 WECHAT_SUBSCRIBE_TEMPLATE_ID 保持一致。
+ * - 需在微信小程序管理后台「功能 → 订阅消息」配置真实模板 ID，
+ *   并与后端环境变量 WECHAT_SUBSCRIBE_TEMPLATE_ID 保持一致。
+ * - 留空时前端会自动跳过订阅授权弹窗，不阻塞降价提醒保存。
  */
 export const PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID = '';
 
+function getMiniProgramEnvVersion(): 'develop' | 'trial' | 'release' | 'unknown' {
+  try {
+    if (typeof wx !== 'undefined' && typeof wx.getAccountInfoSync === 'function') {
+      const envVersion = wx.getAccountInfoSync()?.miniProgram?.envVersion;
+      if (envVersion === 'develop' || envVersion === 'trial' || envVersion === 'release') {
+        return envVersion;
+      }
+    }
+  } catch {
+    // 忽略运行环境探测异常
+  }
+  return 'unknown';
+}
+
 /**
  * 获取当前生效的后端 API 基础地址。
- * 优先读取本地 storage 中的 http(s) 地址并去除末尾斜杠，无效或未设置时回退默认值。
+ * - release（正式版）：强制忽略本地 storage 覆盖，始终返回 DEFAULT_API_BASE_URL
+ * - develop / trial（开发版 / 体验版）：允许读取本地 storage 中的 http(s) 地址覆盖，便于真机局域网联调
  */
 export function getApiBaseUrl(): string {
+  const defaultUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
+  if (getMiniProgramEnvVersion() === 'release') {
+    return defaultUrl;
+  }
+
   try {
     const stored: unknown = wx.getStorageSync(API_BASE_URL_STORAGE_KEY);
     if (typeof stored === 'string') {
@@ -26,5 +53,5 @@ export function getApiBaseUrl(): string {
   } catch {
     // 忽略 storage 读取异常，回退默认地址
   }
-  return DEFAULT_API_BASE_URL;
+  return defaultUrl;
 }

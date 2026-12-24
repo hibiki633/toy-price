@@ -1,19 +1,39 @@
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { type NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
+import {
+  parseTrustProxy,
+  resolveCorsOrigin,
+  shouldEnableSwagger,
+} from './common/runtime-config.util';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  app.enableShutdownHooks();
+
+  const trustProxy = parseTrustProxy(process.env['TRUST_PROXY']);
+  if (trustProxy !== false) {
+    app.set('trust proxy', trustProxy);
+  }
 
   const apiPrefix = process.env['API_PREFIX'] ?? 'api';
   const apiVersion = process.env['API_VERSION'] ?? 'v1';
   app.setGlobalPrefix(`${apiPrefix}/${apiVersion}`);
 
-  app.enableCors();
+  const corsOrigin = resolveCorsOrigin(process.env);
+  if (corsOrigin !== false) {
+    app.enableCors({
+      origin: corsOrigin,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    });
+  }
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -24,13 +44,16 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(new ResponseInterceptor());
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Toy Price API')
-    .setDescription('玩具商品搜索与跨平台比价微信小程序后端接口文档')
-    .setVersion('0.1.0')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+  const swaggerEnabled = shouldEnableSwagger(process.env);
+  if (swaggerEnabled) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Toy Price API')
+      .setDescription('玩具商品搜索与跨平台比价微信小程序后端接口文档')
+      .setVersion('0.1.0')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document);
+  }
 
   const port = Number(process.env['PORT'] ?? 3000);
   const host = process.env['HOST']?.trim() || '0.0.0.0';
@@ -40,7 +63,9 @@ async function bootstrap(): Promise<void> {
   console.log(
     `Local preview available at http://${previewHost}:${port}/${apiPrefix}/${apiVersion}`,
   );
-  console.log(`Swagger docs available at http://${previewHost}:${port}/docs`);
+  if (swaggerEnabled) {
+    console.log(`Swagger docs available at http://${previewHost}:${port}/docs`);
+  }
 }
 
 void bootstrap();
