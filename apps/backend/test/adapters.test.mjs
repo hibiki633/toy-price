@@ -116,15 +116,23 @@ describe('platform adapters', () => {
       calls.push({ url: String(url), body: String(init?.body ?? '') });
       if (String(url).includes('taobao')) {
         return createJsonResponse({
-          tbk_dg_material_optional_response: {
+          tbk_dg_material_optional_upgrade_response: {
             result_list: {
               map_data: [
                 {
                   item_id: 'tb-100',
-                  title: '淘宝测试高达',
-                  zk_final_price: '200.00',
-                  coupon_amount: '20',
-                  item_url: 'https://item.taobao.com/item.htm?id=100',
+                  item_basic_info: {
+                    title: '淘宝测试高达',
+                    shop_title: '模玩官方店',
+                    pict_url: '//img.alicdn.com/tb-100.jpg',
+                  },
+                  price_promotion_info: {
+                    final_promotion_price: '180.00',
+                    zk_final_price: '200.00',
+                  },
+                  publish_info: {
+                    click_url: '//s.click.taobao.com/tb-100',
+                  },
                 },
               ],
             },
@@ -169,7 +177,8 @@ describe('platform adapters', () => {
     assert.equal(offers[0].originalPriceAmount, 18000);
     assert.equal(offers[1].originalPriceAmount, 5500);
     assert.equal(calls.length, 2);
-    assert.equal(calls[0].body.includes('method=taobao.tbk.dg.material.optional'), true);
+    assert.equal(calls[0].body.includes('method=taobao.tbk.dg.material.optional.upgrade'), true);
+    assert.equal(calls[0].body.includes('platform=2'), true);
     assert.equal(calls[0].body.includes('sign='), true);
     assert.equal(calls[1].body.includes('type=pdd.ddk.goods.search'), true);
     assert.equal(calls[1].body.includes('sign='), true);
@@ -323,26 +332,26 @@ describe('platform adapters', () => {
       const form = new URLSearchParams(String(init?.body ?? ''));
       requests.push(Object.fromEntries(form.entries()));
       return createJsonResponse({
-        tbk_dg_material_optional_response: {
+        tbk_dg_material_optional_upgrade_response: {
           result_list: {
             map_data: [
               {
                 item_id: '10001',
-                title: '高达 A',
-                zk_final_price: '120.00',
-                click_url: 'https://s.click.taobao.com/a',
+                item_basic_info: { title: '高达 A' },
+                price_promotion_info: { final_promotion_price: '120.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/a' },
               },
               {
                 item_id: '10002',
-                title: '高达 B',
-                zk_final_price: '130.00',
-                click_url: 'https://s.click.taobao.com/b',
+                item_basic_info: { title: '高达 B' },
+                price_promotion_info: { final_promotion_price: '130.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/b' },
               },
               {
                 item_id: '10003',
-                title: '高达 C',
-                zk_final_price: '140.00',
-                click_url: 'https://s.click.taobao.com/c',
+                item_basic_info: { title: '高达 C' },
+                price_promotion_info: { final_promotion_price: '140.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/c' },
               },
             ],
           },
@@ -375,10 +384,11 @@ describe('platform adapters', () => {
     const offers = await configured.searchByKeyword(' 自由高达 ', 2.9);
     assert.equal(offers.length, 2);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].method, 'taobao.tbk.dg.material.optional');
+    assert.equal(requests[0].method, 'taobao.tbk.dg.material.optional.upgrade');
     assert.equal(requests[0].app_key, 'tb-key');
     assert.equal(requests[0].q, '自由高达');
     assert.equal(requests[0].adzone_id, '987654321');
+    assert.equal(requests[0].platform, '2');
     assert.equal(requests[0].page_size, '2');
     assert.equal(requests[0].page_no, '1');
     assert.ok(requests[0].sign);
@@ -1145,5 +1155,325 @@ describe('platform adapters', () => {
     });
     assert.ok(blankPresaleText);
     assert.equal(blankPresaleText.originalPriceAmount, 18800);
+  });
+
+  it('maps normal in-stock items from material.optional.upgrade nested fields with fallbacks', () => {
+    const standardOffer = mapTaobaoItemToOffer({
+      item_id: 712345678901,
+      item_basic_info: {
+        title: '  万代 RG 1/144 自由高达 现货  ',
+        short_title: 'RG 自由高达',
+        pict_url: '//img.alicdn.com/bao/uploaded/rg-freedom.jpg',
+        white_image: 'https://img.alicdn.com/bao/uploaded/rg-freedom-white.jpg',
+        shop_title: '  万代官方模玩旗舰店  ',
+      },
+      price_promotion_info: {
+        final_promotion_price: '158.50',
+        zk_final_price: '168.50',
+        reserve_price: '198.00',
+      },
+      publish_info: {
+        click_url: '//s.click.taobao.com/t?e=upgrade-click',
+        coupon_share_url: '//uland.taobao.com/coupon/edetail?e=upgrade-coupon',
+      },
+    });
+
+    assert.ok(standardOffer);
+    assert.equal(standardOffer.platform, 'TAOBAO');
+    assert.equal(standardOffer.externalItemId, '712345678901');
+    assert.equal(standardOffer.title, '万代 RG 1/144 自由高达 现货');
+    assert.equal(standardOffer.shopName, '万代官方模玩旗舰店');
+    assert.equal(standardOffer.imageUrl, 'https://img.alicdn.com/bao/uploaded/rg-freedom.jpg');
+    assert.equal(standardOffer.originalPriceAmount, 15850);
+    assert.equal(standardOffer.jumpType, 'H5_LINK');
+    assert.equal(standardOffer.jumpPayload, 'https://s.click.taobao.com/t?e=upgrade-click');
+    assert.equal(standardOffer.inStock, true);
+
+    // short_title、white_image、nullable shop_title 与 coupon_share_url 回退
+    const fallbackOffer = mapTaobaoItemToOffer({
+      item_id: 'open_item_999',
+      item_basic_info: {
+        title: '   ',
+        short_title: 'MG 强袭自由 现货',
+        pict_url: 'javascript:alert(1)',
+        white_image: '//img.alicdn.com/bao/uploaded/mg-sf-white.jpg',
+        shop_title: null,
+      },
+      price_promotion_info: {
+        final_promotion_price: '269.00',
+      },
+      publish_info: {
+        click_url: '   ',
+        coupon_share_url: '//uland.taobao.com/coupon/edetail?e=fallback-coupon',
+      },
+    });
+
+    assert.ok(fallbackOffer);
+    assert.equal(fallbackOffer.externalItemId, 'open_item_999');
+    assert.equal(fallbackOffer.title, 'MG 强袭自由 现货');
+    assert.equal('shopName' in fallbackOffer, false);
+    assert.equal(fallbackOffer.imageUrl, 'https://img.alicdn.com/bao/uploaded/mg-sf-white.jpg');
+    assert.equal(fallbackOffer.originalPriceAmount, 26900);
+    assert.equal(
+      fallbackOffer.jumpPayload,
+      'https://uland.taobao.com/coupon/edetail?e=fallback-coupon',
+    );
+  });
+
+  it('maps upgrade coupon/promotion prices without double-deducting coupons and rejects invalid prices', () => {
+    // 1. final_promotion_price 已是券后/促销到手价，不得再次扣减 coupon_amount
+    const promoWithCoupon = mapTaobaoItemToOffer({
+      item_id: '90001',
+      item_basic_info: { title: '万代 RG 牛高达 现货' },
+      price_promotion_info: {
+        final_promotion_price: '208.00',
+        zk_final_price: '228.00',
+        reserve_price: '258.00',
+        coupon_amount: '20',
+        coupon_start_fee: '200',
+      },
+      publish_info: { click_url: 'https://s.click.taobao.com/90001' },
+    });
+    assert.ok(promoWithCoupon);
+    assert.equal(promoWithCoupon.originalPriceAmount, 20800);
+
+    // 2. final_promotion_price 缺失或非法时回退 zk_final_price，并按门槛扣减券额
+    const fallbackZkWithCoupon = mapTaobaoItemToOffer({
+      item_id: '90002',
+      item_basic_info: { title: '万代 RG 海牛高达 现货' },
+      price_promotion_info: {
+        final_promotion_price: 'NaN',
+        zk_final_price: '248.00',
+        reserve_price: '280.00',
+        coupon_amount: '15',
+        coupon_start_fee: '200',
+      },
+      publish_info: { click_url: 'https://s.click.taobao.com/90002' },
+    });
+    assert.ok(fallbackZkWithCoupon);
+    assert.equal(fallbackZkWithCoupon.originalPriceAmount, 23300);
+
+    // 3. final_promotion_price 与 zk_final_price 均非法时回退 reserve_price
+    const fallbackReserve = mapTaobaoItemToOffer({
+      item_id: '90003',
+      item_basic_info: { title: '万代 HG 风灵高达 现货' },
+      price_promotion_info: {
+        final_promotion_price: '0',
+        zk_final_price: '-50',
+        reserve_price: '88.00',
+      },
+      publish_info: { click_url: 'https://s.click.taobao.com/90003' },
+    });
+    assert.ok(fallbackReserve);
+    assert.equal(fallbackReserve.originalPriceAmount, 8800);
+
+    // 4. 全部价格为非正数 / NaN / 空字符串时拒绝
+    for (const badPrice of ['0', '-12.5', 'NaN', 'abc', '', null, undefined, '0.001']) {
+      assert.equal(
+        mapTaobaoItemToOffer({
+          item_id: '90004',
+          item_basic_info: { title: '异常价格商品' },
+          price_promotion_info: {
+            final_promotion_price: badPrice,
+            zk_final_price: badPrice,
+            reserve_price: badPrice,
+          },
+        }),
+        null,
+      );
+    }
+  });
+
+  it('filters upgrade presale deposit, presale_tail_start_time, bootleg, and abnormal low-price items out of ranking', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () =>
+      createJsonResponse({
+        tbk_dg_material_optional_upgrade_response: {
+          result_list: {
+            map_data: [
+              // 1. 嵌套 presale_info.presale_deposit > 0 -> 适配器层直接拦截
+              {
+                item_id: 'pre-1',
+                item_basic_info: { title: '万代 RG 自由高达 现货' },
+                price_promotion_info: { final_promotion_price: '30.00' },
+                presale_info: { presale_deposit: '30.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/pre-1' },
+              },
+              // 2. 嵌套 presale_info.presale_tail_start_time（毫秒时间戳）-> 适配器层直接拦截
+              {
+                item_id: 'pre-2',
+                item_basic_info: { title: '万代 RG 自由高达 官店' },
+                price_promotion_info: { final_promotion_price: '50.00' },
+                presale_info: { presale_tail_start_time: 1761926400000 },
+                publish_info: { click_url: 'https://s.click.taobao.com/pre-2' },
+              },
+              // 3. price_promotion_info.presale_tail_start_time（日期字符串）-> 适配器层直接拦截
+              {
+                item_id: 'pre-3',
+                item_basic_info: { title: '万代 RG 自由高达 官方' },
+                price_promotion_info: {
+                  final_promotion_price: '40.00',
+                  presale_tail_start_time: '2026-11-11 00:00:00',
+                },
+                publish_info: { click_url: 'https://s.click.taobao.com/pre-3' },
+              },
+              // 4. 标题含 定金 / 订金 / 补款 / 尾款 / 预售 -> L0 过滤拦截
+              {
+                item_id: 'title-deposit',
+                item_basic_info: { title: '万代 RG 自由高达 定金链接' },
+                price_promotion_info: { final_promotion_price: '50.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/title-deposit' },
+              },
+              {
+                item_id: 'title-order-deposit',
+                item_basic_info: { title: '万代 RG 自由高达 订金专拍' },
+                price_promotion_info: { final_promotion_price: '50.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/title-order-deposit' },
+              },
+              {
+                item_id: 'title-balance',
+                item_basic_info: { title: '万代 RG 自由高达 补款尾款链接' },
+                price_promotion_info: { final_promotion_price: '99.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/title-balance' },
+              },
+              {
+                item_id: 'title-presale',
+                item_basic_info: { title: '万代 RG 自由高达 预售 明年发货' },
+                price_promotion_info: { final_promotion_price: '80.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/title-presale' },
+              },
+              // 5. 盗版/非本体与极低引流价 -> L0 过滤拦截
+              {
+                item_id: 'bootleg-1',
+                item_basic_info: { title: '国产 祖国版 RG 自由高达 拼装' },
+                price_promotion_info: { final_promotion_price: '58.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/bootleg-1' },
+              },
+              {
+                item_id: 'lure-1',
+                item_basic_info: { title: '万代 RG 自由高达 正品' },
+                price_promotion_info: { final_promotion_price: '1.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/lure-1' },
+              },
+              // 6. 唯一正常现货（携带无害零值 presale 字段）-> 保留进入比价
+              {
+                item_id: 'valid-in-stock',
+                item_basic_info: {
+                  title: '万代 RG 1/144 自由高达 现货全款',
+                  shop_title: '正版模玩店',
+                  pict_url: '//img.alicdn.com/valid.jpg',
+                },
+                price_promotion_info: {
+                  final_promotion_price: '168.00',
+                  presale_deposit: '0',
+                  presale_tail_start_time: 0,
+                },
+                publish_info: {
+                  click_url: '//s.click.taobao.com/valid-in-stock',
+                },
+              },
+            ],
+          },
+        },
+      });
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const service = new AdaptersService(taobao, new PddAdapter(createConfig()), new MockAdapter());
+
+    const offers = await service.searchAll('自由高达', 20, { officialPriceCents: 20000 });
+    assert.equal(offers.length, 1);
+    assert.equal(offers[0].externalItemId, 'valid-in-stock');
+    assert.equal(offers[0].originalPriceAmount, 16800);
+    assert.equal(offers[0].jumpPayload, 'https://s.click.taobao.com/valid-in-stock');
+    assert.equal(offers[0].imageUrl, 'https://img.alicdn.com/valid.jpg');
+  });
+
+  it('handles missing fields, empty responses, and malformed payloads defensively in material.optional.upgrade', async (t) => {
+    // 1. 直接调用 mapper 传入畸形/缺失节点
+    assert.equal(mapTaobaoItemToOffer(null), null);
+    assert.equal(mapTaobaoItemToOffer(undefined), null);
+    assert.equal(mapTaobaoItemToOffer({}), null);
+    assert.equal(
+      mapTaobaoItemToOffer({
+        item_id: 'bad-subobjects',
+        item_basic_info: 'not-an-object',
+        price_promotion_info: null,
+        publish_info: 123,
+      }),
+      null,
+    );
+
+    const minimalOffer = mapTaobaoItemToOffer({
+      item_id: '555666777',
+      item_basic_info: {},
+      price_promotion_info: { reserve_price: '99.00' },
+      publish_info: {},
+    });
+    assert.ok(minimalOffer);
+    assert.equal(minimalOffer.title, '淘宝商品 555666777');
+    assert.equal(minimalOffer.originalPriceAmount, 9900);
+    assert.equal('shopName' in minimalOffer, false);
+    assert.equal('imageUrl' in minimalOffer, false);
+    assert.equal(minimalOffer.jumpPayload, 'https://item.taobao.com/item.htm?id=555666777');
+
+    // 2. 上游接口返回空对象、空数组、非数组 map_data、null JSON 或畸形响应均安全降级为 []
+    const malformedResponses = [
+      {},
+      { tbk_dg_material_optional_upgrade_response: {} },
+      { tbk_dg_material_optional_upgrade_response: { result_list: {} } },
+      { tbk_dg_material_optional_upgrade_response: { result_list: { map_data: [] } } },
+      { tbk_dg_material_optional_upgrade_response: { result_list: { map_data: null } } },
+      { tbk_dg_material_optional_upgrade_response: { result_list: { map_data: 'corrupted' } } },
+      null,
+      'unexpected-string',
+      [1, 2, 3],
+      {
+        tbk_dg_material_optional_upgrade_response: {
+          result_list: {
+            map_data: [
+              null,
+              { item_id: '' },
+              { item_id: 'no-price', item_basic_info: { title: '缺价' } },
+            ],
+          },
+        },
+      },
+    ];
+
+    let callIndex = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => {
+      const payload = malformedResponses[callIndex++];
+      return createJsonResponse(payload);
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    for (let i = 0; i < malformedResponses.length; i += 1) {
+      const result = await taobao.searchByKeyword('自由高达', 5);
+      assert.deepEqual(result, []);
+    }
   });
 });

@@ -24,12 +24,18 @@ const TAOBAO_PROMOTION_HOSTS = new Set([
   'market.m.taobao.com',
 ]);
 
-interface TaobaoMaterialItem {
-  item_id?: string | number;
-  num_iid?: string | number;
+interface TaobaoItemBasicInfo {
   title?: string;
+  short_title?: string;
+  pict_url?: string;
+  white_image?: string;
   shop_title?: string;
   nick?: string;
+  volume?: number;
+}
+
+interface TaobaoPricePromotionInfo {
+  final_promotion_price?: string | number;
   sale_price?: string | number;
   zk_final_price?: string | number;
   reserve_price?: string | number;
@@ -37,6 +43,38 @@ interface TaobaoMaterialItem {
   coupon_start_fee?: string | number;
   presale_deposit?: string | number;
   presale_discount_fee_text?: string;
+  presale_tail_start_time?: string | number;
+}
+
+interface TaobaoPublishInfo {
+  click_url?: string;
+  coupon_share_url?: string;
+  item_url?: string;
+  url?: string;
+}
+
+interface TaobaoPresaleInfo {
+  presale_deposit?: string | number;
+  presale_discount_fee_text?: string;
+  presale_tail_start_time?: string | number;
+}
+
+interface TaobaoMaterialItem {
+  item_id?: string | number;
+  num_iid?: string | number;
+  title?: string;
+  short_title?: string;
+  shop_title?: string;
+  nick?: string;
+  final_promotion_price?: string | number;
+  sale_price?: string | number;
+  zk_final_price?: string | number;
+  reserve_price?: string | number;
+  coupon_amount?: string | number;
+  coupon_start_fee?: string | number;
+  presale_deposit?: string | number;
+  presale_discount_fee_text?: string;
+  presale_tail_start_time?: string | number;
   coupon_share_url?: string;
   click_url?: string;
   item_url?: string;
@@ -44,6 +82,14 @@ interface TaobaoMaterialItem {
   pict_url?: string;
   white_image?: string;
   volume?: number;
+  /** taobao.tbk.dg.material.optional.upgrade 嵌套商品基础信息 */
+  item_basic_info?: TaobaoItemBasicInfo;
+  /** taobao.tbk.dg.material.optional.upgrade 嵌套价格促销信息 */
+  price_promotion_info?: TaobaoPricePromotionInfo;
+  /** taobao.tbk.dg.material.optional.upgrade 嵌套推广链接信息 */
+  publish_info?: TaobaoPublishInfo;
+  /** taobao.tbk.dg.material.optional.upgrade 嵌套预售信息 */
+  presale_info?: TaobaoPresaleInfo;
 }
 
 interface TaobaoErrorResponse {
@@ -55,7 +101,7 @@ interface TaobaoErrorResponse {
 
 interface TaobaoApiResponse {
   error_response?: TaobaoErrorResponse;
-  tbk_dg_material_optional_response?: {
+  tbk_dg_material_optional_upgrade_response?: {
     result_list?: {
       map_data?: TaobaoMaterialItem[];
     };
@@ -71,6 +117,80 @@ interface TaobaoApiResponse {
       password_simple?: string;
     };
   };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeScalarId(value: unknown): string {
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return '';
+}
+
+function normalizeOptionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function parsePositivePriceCents(raw: unknown): number | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    return null;
+  }
+  const normalized = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (!normalized) {
+    return null;
+  }
+  const priceYuan = Number(normalized);
+  if (!Number.isFinite(priceYuan) || priceYuan <= 0) {
+    return null;
+  }
+  const cents = yuanToCents(priceYuan);
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+function hasPositivePresaleDeposit(raw: unknown): boolean {
+  if (raw === undefined || raw === null) {
+    return false;
+  }
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    return false;
+  }
+  const normalized = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (!normalized) {
+    return false;
+  }
+  const deposit = Number(normalized);
+  return Number.isFinite(deposit) && deposit > 0;
+}
+
+function hasActivePresaleTailStartTime(raw: unknown): boolean {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return false;
+    }
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric)) {
+      return numeric > 0;
+    }
+    return !Number.isNaN(Date.parse(trimmed));
+  }
+  return false;
 }
 
 /**
@@ -161,89 +281,136 @@ export function isTaobaoPromotionUrl(raw?: string | null): boolean {
 
 /**
  * 将淘宝/淘宝客 API 返回的商品节点归一化为标准报价
+ * 兼容 27939（taobao.tbk.dg.material.optional.upgrade 嵌套结构）与 16189（taobao.tbk.item.info.get 扁平结构）
  */
 export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer | null {
-  const rawId = item.item_id ?? item.num_iid;
-  const externalItemId = rawId === undefined || rawId === null ? '' : String(rawId).trim();
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+    return null;
+  }
+
+  const basicInfo = isPlainRecord(item.item_basic_info)
+    ? (item.item_basic_info as TaobaoItemBasicInfo)
+    : undefined;
+  const priceInfo = isPlainRecord(item.price_promotion_info)
+    ? (item.price_promotion_info as TaobaoPricePromotionInfo)
+    : undefined;
+  const publishInfo = isPlainRecord(item.publish_info)
+    ? (item.publish_info as TaobaoPublishInfo)
+    : undefined;
+  const presaleInfo = isPlainRecord(item.presale_info)
+    ? (item.presale_info as TaobaoPresaleInfo)
+    : undefined;
+
+  const externalItemId = normalizeScalarId(item.item_id) || normalizeScalarId(item.num_iid);
   if (!externalItemId) {
     return null;
   }
 
-  // 过滤预售定金商品，避免定金价格污染比价；presale_deposit > 0 或存在预售立减文案时统一拦截
-  if (item.presale_deposit !== undefined && item.presale_deposit !== null) {
-    const rawDeposit = String(item.presale_deposit).trim();
-    if (rawDeposit !== '') {
-      const deposit = Number(rawDeposit);
-      if (Number.isFinite(deposit) && deposit > 0) {
-        return null;
-      }
-    }
-  }
-  if (
-    typeof item.presale_discount_fee_text === 'string' &&
-    item.presale_discount_fee_text.trim() !== ''
-  ) {
+  // 过滤预售定金商品，避免定金价格污染比价；presale_deposit > 0、存在预售立减文案或尾款开始时间时统一拦截
+  const presaleDepositCandidates = [
+    presaleInfo?.presale_deposit,
+    priceInfo?.presale_deposit,
+    item.presale_deposit,
+  ];
+  if (presaleDepositCandidates.some(hasPositivePresaleDeposit)) {
     return null;
   }
 
-  // 价格优先取活动价 sale_price，缺失或非法时依次回退 zk_final_price / reserve_price
-  let basePriceCents = 0;
-  for (const candidate of [item.sale_price, item.zk_final_price, item.reserve_price]) {
-    if (candidate === undefined || candidate === null) {
-      continue;
-    }
-    const rawPrice = String(candidate).trim();
-    if (!rawPrice) {
-      continue;
-    }
-    const priceYuan = Number(rawPrice);
-    if (!Number.isFinite(priceYuan) || priceYuan <= 0) {
-      continue;
-    }
-    const cents = yuanToCents(priceYuan);
-    if (cents > 0) {
-      basePriceCents = cents;
-      break;
-    }
-  }
-  if (basePriceCents <= 0) {
+  const presaleDiscountTextCandidates = [
+    presaleInfo?.presale_discount_fee_text,
+    priceInfo?.presale_discount_fee_text,
+    item.presale_discount_fee_text,
+  ];
+  if (presaleDiscountTextCandidates.some((text) => normalizeOptionalText(text) !== undefined)) {
     return null;
   }
 
-  let couponCents = 0;
-  if (item.coupon_amount !== undefined && item.coupon_amount !== null) {
-    const rawCoupon = String(item.coupon_amount).trim();
-    if (rawCoupon !== '') {
-      const couponYuan = Number(rawCoupon);
-      if (Number.isFinite(couponYuan) && couponYuan > 0) {
-        couponCents = yuanToCents(couponYuan);
-      }
-    }
+  const presaleTailStartTimeCandidates = [
+    presaleInfo?.presale_tail_start_time,
+    priceInfo?.presale_tail_start_time,
+    item.presale_tail_start_time,
+  ];
+  if (presaleTailStartTimeCandidates.some(hasActivePresaleTailStartTime)) {
+    return null;
   }
 
-  let canApplyCoupon = couponCents > 0;
-  if (canApplyCoupon && item.coupon_start_fee !== undefined && item.coupon_start_fee !== null) {
-    const rawStartFee = String(item.coupon_start_fee).trim();
-    if (rawStartFee !== '') {
-      const startFeeYuan = Number(rawStartFee);
-      if (!Number.isFinite(startFeeYuan) || startFeeYuan < 0) {
-        // 满减门槛非空但为非法/负数脏值时保守不扣减，避免低估到手价
-        canApplyCoupon = false;
-      } else if (startFeeYuan > 0) {
-        const startFeeCents = yuanToCents(startFeeYuan);
-        if (basePriceCents < startFeeCents) {
-          canApplyCoupon = false;
+  // 1. 优先取 .upgrade 预估到手价 final_promotion_price（已扣减券/满减，不重复扣券）
+  const directFinalPriceCents =
+    parsePositivePriceCents(priceInfo?.final_promotion_price) ??
+    parsePositivePriceCents(item.final_promotion_price);
+
+  let finalPriceCents = directFinalPriceCents ?? 0;
+  if (finalPriceCents <= 0) {
+    // 2. 回退 16189 / 基础价优先级：sale_price > zk_final_price > reserve_price
+    let basePriceCents = 0;
+    for (const candidate of [
+      priceInfo?.sale_price,
+      item.sale_price,
+      priceInfo?.zk_final_price,
+      item.zk_final_price,
+      priceInfo?.reserve_price,
+      item.reserve_price,
+    ]) {
+      const cents = parsePositivePriceCents(candidate);
+      if (cents !== null) {
+        basePriceCents = cents;
+        break;
+      }
+    }
+    if (basePriceCents <= 0) {
+      return null;
+    }
+
+    const rawCouponSource = priceInfo?.coupon_amount ?? item.coupon_amount;
+    let couponCents = 0;
+    if (typeof rawCouponSource === 'string' || typeof rawCouponSource === 'number') {
+      const rawCoupon = String(rawCouponSource).trim();
+      if (rawCoupon !== '') {
+        const couponYuan = Number(rawCoupon);
+        if (Number.isFinite(couponYuan) && couponYuan > 0) {
+          couponCents = yuanToCents(couponYuan);
         }
       }
     }
+
+    let canApplyCoupon = couponCents > 0;
+    const rawStartFeeSource = priceInfo?.coupon_start_fee ?? item.coupon_start_fee;
+    if (
+      canApplyCoupon &&
+      (typeof rawStartFeeSource === 'string' || typeof rawStartFeeSource === 'number')
+    ) {
+      const rawStartFee = String(rawStartFeeSource).trim();
+      if (rawStartFee !== '') {
+        const startFeeYuan = Number(rawStartFee);
+        if (!Number.isFinite(startFeeYuan) || startFeeYuan < 0) {
+          // 满减门槛非空但为非法/负数脏值时保守不扣减，避免低估到手价
+          canApplyCoupon = false;
+        } else if (startFeeYuan > 0) {
+          const startFeeCents = yuanToCents(startFeeYuan);
+          if (basePriceCents < startFeeCents) {
+            canApplyCoupon = false;
+          }
+        }
+      }
+    }
+
+    finalPriceCents = canApplyCoupon ? Math.max(1, basePriceCents - couponCents) : basePriceCents;
   }
 
-  const finalPriceCents = canApplyCoupon
-    ? Math.max(1, basePriceCents - couponCents)
-    : basePriceCents;
-
-  const normalizedUrl = [item.coupon_share_url, item.click_url, item.item_url, item.url]
-    .map(normalizeTaobaoJumpUrl)
+  // .upgrade 推广链优先取 publish_info.click_url，回退 publish_info.coupon_share_url，再兼容扁平字段
+  const normalizedUrl = [
+    publishInfo?.click_url,
+    publishInfo?.coupon_share_url,
+    publishInfo?.item_url,
+    publishInfo?.url,
+    item.coupon_share_url,
+    item.click_url,
+    item.item_url,
+    item.url,
+  ]
+    .map((candidate) =>
+      typeof candidate === 'string' ? normalizeTaobaoJumpUrl(candidate) : undefined,
+    )
     .find((url): url is string => url !== undefined);
   // 无有效推广 URL 时不再将裸 ID 伪装为 COPY_CODE，仅纯数字 ID 回退标准商品详情页 H5 链接
   const fallbackDetailUrl = /^\d+$/.test(externalItemId)
@@ -251,13 +418,27 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
     : '';
   const jumpPayload = normalizedUrl ?? fallbackDetailUrl;
 
-  const shopName = item.shop_title?.trim() || item.nick?.trim() || undefined;
-  const imageUrl = normalizeHttpImageUrl(item.pict_url) ?? normalizeHttpImageUrl(item.white_image);
+  const title =
+    normalizeOptionalText(basicInfo?.title) ??
+    normalizeOptionalText(basicInfo?.short_title) ??
+    normalizeOptionalText(item.title) ??
+    normalizeOptionalText(item.short_title) ??
+    `淘宝商品 ${externalItemId}`;
+  const shopName =
+    normalizeOptionalText(basicInfo?.shop_title) ??
+    normalizeOptionalText(basicInfo?.nick) ??
+    normalizeOptionalText(item.shop_title) ??
+    normalizeOptionalText(item.nick);
+  const imageUrl =
+    normalizeHttpImageUrl(normalizeOptionalText(basicInfo?.pict_url)) ??
+    normalizeHttpImageUrl(normalizeOptionalText(basicInfo?.white_image)) ??
+    normalizeHttpImageUrl(normalizeOptionalText(item.pict_url)) ??
+    normalizeHttpImageUrl(normalizeOptionalText(item.white_image));
 
   return {
     platform: PlatformCode.TAOBAO,
     externalItemId,
-    title: item.title?.trim() || `淘宝商品 ${externalItemId}`,
+    title,
     ...(shopName ? { shopName } : {}),
     condition: ItemCondition.NEW,
     currency: CurrencyCode.CNY,
@@ -270,7 +451,7 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
 }
 
 /**
- * 淘宝适配器（对接淘宝联盟 TOP API：taobao.tbk.dg.material.optional / taobao.tbk.item.info.get）
+ * 淘宝适配器（对接淘宝联盟 TOP API：taobao.tbk.dg.material.optional.upgrade / taobao.tbk.item.info.get / taobao.tbk.tpwd.create）
  * 需配置 TAOBAO_APP_KEY、TAOBAO_APP_SECRET 与 TAOBAO_ADZONE_ID，且未设置 TAOBAO_ENABLED=false
  */
 @Injectable()
@@ -317,10 +498,12 @@ export class TaobaoAdapter implements PlatformAdapter {
       page_size: String(Math.min(Math.max(safeLimit, 1), 100)),
       page_no: '1',
       adzone_id: adzoneId,
+      platform: '2',
     };
 
-    const data = await this.request('taobao.tbk.dg.material.optional', businessParams);
-    const items = data?.tbk_dg_material_optional_response?.result_list?.map_data ?? [];
+    const data = await this.request('taobao.tbk.dg.material.optional.upgrade', businessParams);
+    const rawItems = data?.tbk_dg_material_optional_upgrade_response?.result_list?.map_data;
+    const items = Array.isArray(rawItems) ? rawItems : [];
     return items
       .map(mapTaobaoItemToOffer)
       .filter((offer): offer is NormalizedOffer => offer !== null)
@@ -352,8 +535,8 @@ export class TaobaoAdapter implements PlatformAdapter {
     };
 
     const data = await this.request('taobao.tbk.item.info.get', businessParams);
-    const items = data?.tbk_item_info_get_response?.results?.n_tbk_item ?? [];
-    const first = items[0];
+    const rawItems = data?.tbk_item_info_get_response?.results?.n_tbk_item;
+    const first = Array.isArray(rawItems) ? rawItems[0] : undefined;
     return first ? mapTaobaoItemToOffer(first) : null;
   }
 
@@ -377,7 +560,7 @@ export class TaobaoAdapter implements PlatformAdapter {
       url: promoUrl,
     });
     const tpwdData = data?.tbk_tpwd_create_response?.data;
-    if (!tpwdData) {
+    if (!isPlainRecord(tpwdData)) {
       return null;
     }
 
@@ -438,8 +621,13 @@ export class TaobaoAdapter implements PlatformAdapter {
         return null;
       }
 
-      const payload = (await response.json()) as TaobaoApiResponse;
-      if (payload.error_response) {
+      const rawPayload: unknown = await response.json();
+      if (!isPlainRecord(rawPayload)) {
+        this.logger.warn(`Taobao API 响应结构异常 (${method})`);
+        return null;
+      }
+      const payload = rawPayload as TaobaoApiResponse;
+      if (isPlainRecord(payload.error_response)) {
         const err = payload.error_response;
         this.logger.warn(
           `Taobao API 错误 (${method}): [${err.code ?? ''}/${err.sub_code ?? ''}] ${err.sub_msg ?? err.msg ?? '未知错误'}`,

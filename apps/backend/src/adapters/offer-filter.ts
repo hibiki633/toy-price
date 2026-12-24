@@ -64,6 +64,11 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safeContains: ['无需补款', '不用补款', '无补款'],
   },
   {
+    keyword: '预售',
+    reason: 'non_full_payment:presale',
+    safeContains: ['非预售', '无预售', '现货全款', '全款现货'],
+  },
+  {
     keyword: '运费',
     reason: 'service_link:shipping',
     safeContains: ['免运费', '含运费', '包运费'],

@@ -34,6 +34,10 @@ describe('offer-filter', () => {
   it('rejects non-body titles including repeated keywords and negated prefixes', () => {
     // 常规应过滤
     assert.equal(checkOfferTitle('万代 MG 自由高达 定金链接'), 'non_full_payment:deposit');
+    assert.equal(checkOfferTitle('万代 MG 自由高达 订金专拍'), 'non_full_payment:deposit');
+    assert.equal(checkOfferTitle('万代 MG 自由高达 补款专拍'), 'non_full_payment:balance');
+    assert.equal(checkOfferTitle('万代 MG 自由高达 预售 预计12月出货'), 'non_full_payment:presale');
+    assert.equal(checkOfferTitle('非预售 实为预售特价'), 'non_full_payment:presale');
     assert.equal(checkOfferTitle('RG 沙扎比 专用水贴'), 'accessory:decal');
     assert.equal(checkOfferTitle('PG 独角兽 LED 灯组'), 'accessory:led');
     assert.equal(checkOfferTitle('高达模型 亚克力展示盒 防尘罩'), 'accessory:display_case');
@@ -53,6 +57,8 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('万代 RG 自由高达 附赠展示盒'), null);
     assert.equal(checkOfferTitle('万代 HG 风灵高达 免运费 包邮'), null);
     assert.equal(checkOfferTitle('泡泡玛特 盲盒 现货全款 无定金'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 非预售 现货'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 现货全款 无预售'), null);
   });
 
   it('rejects bootleg, custom/repainted, and incomplete listings while preserving safe contexts', () => {
