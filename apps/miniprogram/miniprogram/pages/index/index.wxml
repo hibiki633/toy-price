@@ -55,5 +55,7 @@
         </view>
       </view>
     </view>
+    <view wx:if="{{loadingMore}}" class="list-footer">加载中...</view>
+    <view wx:elif="{{!hasMore && products.length > 0}}" class="list-footer">已显示全部商品</view>
   </view>
 </view>

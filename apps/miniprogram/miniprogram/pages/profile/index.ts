@@ -21,6 +21,7 @@ Page({
   data: {
     activeTab: 'favorites',
     loading: false,
+    loggingIn: false,
     loggedIn: false,
     user: null as AuthUser | null,
     favorites: [] as FavoriteView[],
@@ -47,6 +48,8 @@ Page({
   },
 
   async onLogin() {
+    if (this.data.loggingIn) return;
+    this.setData({ loggingIn: true });
     try {
       const res = await loginWithWechat();
       this.setData({ loggedIn: true, user: res.user });
@@ -57,6 +60,8 @@ Page({
         title: err instanceof Error ? err.message : '登录失败',
         icon: 'none',
       });
+    } finally {
+      this.setData({ loggingIn: false });
     }
   },
 

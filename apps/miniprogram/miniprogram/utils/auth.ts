@@ -2,6 +2,7 @@ import type { ApiResponse } from './types';
 
 const TOKEN_KEY = 'toy_price_access_token';
 const USER_KEY = 'toy_price_user';
+const REQUEST_TIMEOUT_MS = 10000;
 
 export interface AuthUser {
   id: string;
@@ -44,15 +45,31 @@ export function loginWithWechat(): Promise<LoginResponse> {
           method: 'POST',
           data: { code: loginRes.code },
           header: { 'content-type': 'application/json' },
+          timeout: REQUEST_TIMEOUT_MS,
           success(res) {
-            const body = res.data as ApiResponse<LoginResponse>;
-            if (res.statusCode >= 200 && res.statusCode < 300 && body.code === 0) {
+            const rawData: unknown = res.data;
+            const body =
+              typeof rawData === 'object' && rawData !== null
+                ? (rawData as Partial<ApiResponse<LoginResponse>>)
+                : null;
+            if (
+              res.statusCode >= 200 &&
+              res.statusCode < 300 &&
+              body !== null &&
+              body.code === 0 &&
+              body.data &&
+              typeof body.data.accessToken === 'string'
+            ) {
               wx.setStorageSync(TOKEN_KEY, body.data.accessToken);
               wx.setStorageSync(USER_KEY, body.data.user);
               resolve(body.data);
               return;
             }
-            reject(new Error(body?.message || `登录失败 (${res.statusCode})`));
+            const message =
+              body && typeof body.message === 'string' && body.message.trim()
+                ? body.message
+                : `登录失败 (${res.statusCode})`;
+            reject(new Error(message));
           },
           fail(err) {
             reject(new Error(err.errMsg || '登录请求失败'));

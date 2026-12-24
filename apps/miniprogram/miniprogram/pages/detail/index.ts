@@ -1,4 +1,5 @@
 import { PRICE_ALERT_SUBSCRIBE_TEMPLATE_ID } from '../../config';
+import { getAccessToken } from '../../utils/auth';
 import { request } from '../../utils/request';
 import {
   CATEGORY_LABELS,
@@ -45,6 +46,7 @@ const CHART_FONT = '10px sans-serif';
 const MAX_CHART_RETRY = 2;
 const DEFAULT_CHART_EMPTY_TEXT = '暂无走势数据';
 const OFFER_JUMP_CACHE_TTL_MS = 900_000;
+const CLIPBOARD_FAIL_TOAST = '复制失败，请手动复制或检查剪贴板权限';
 
 function getDevicePixelRatio(): number {
   try {
@@ -106,6 +108,7 @@ interface DetailView extends ProductDetailDto {
 
 Page({
   alertSubmitLock: false,
+  favoriteSubmitting: false,
   chartRenderToken: 0,
   chartRetryTimer: null as ReturnType<typeof setTimeout> | null,
   isUnloaded: false,
@@ -130,6 +133,7 @@ Page({
   },
 
   onLoad(query: Record<string, string | undefined>) {
+    this.favoriteSubmitting = false;
     this.offerJumpCache = new Map<string, { data: OfferJumpDto; expiresAt: number }>();
     this.jumpInFlightOfferId = '';
     const id = query['id'];
@@ -143,6 +147,7 @@ Page({
 
   onUnload() {
     this.isUnloaded = true;
+    this.favoriteSubmitting = false;
     this.chartRenderToken += 1;
     this.clearChartRetryTimer();
     this.offerJumpCache?.clear();
@@ -526,6 +531,12 @@ Page({
           icon: 'none',
         });
       },
+      fail() {
+        wx.showToast({
+          title: CLIPBOARD_FAIL_TOAST,
+          icon: 'none',
+        });
+      },
     });
   },
 
@@ -536,6 +547,12 @@ Page({
         wx.showToast({
           icon: 'none',
           title: '已复制淘口令，打开手机淘宝查看',
+        });
+      },
+      fail() {
+        wx.showToast({
+          title: CLIPBOARD_FAIL_TOAST,
+          icon: 'none',
         });
       },
     });
@@ -662,6 +679,12 @@ Page({
           icon: 'none',
         });
       },
+      fail() {
+        wx.showToast({
+          title: CLIPBOARD_FAIL_TOAST,
+          icon: 'none',
+        });
+      },
     });
   },
 
@@ -721,27 +744,51 @@ Page({
 
   async onToggleFavorite() {
     const detail = this.data.detail;
-    if (!detail) return;
+    if (!detail || this.favoriteSubmitting) return;
+    this.favoriteSubmitting = true;
     try {
       if (detail.isFavorited) {
         await request({ url: `/me/favorites/${detail.id}`, method: 'DELETE' });
+        if (this.isUnloaded) return;
         this.setData({ 'detail.isFavorited': false });
         wx.showToast({ title: '已取消收藏', icon: 'none' });
       } else {
         await request({ url: `/me/favorites/${detail.id}`, method: 'POST' });
+        if (this.isUnloaded) return;
         this.setData({ 'detail.isFavorited': true });
         wx.showToast({ title: '已加入收藏', icon: 'success' });
       }
     } catch (err) {
+      if (this.isUnloaded) return;
       wx.showToast({
         title: err instanceof Error ? err.message : '操作失败',
         icon: 'none',
       });
+    } finally {
+      this.favoriteSubmitting = false;
     }
+  },
+
+  promptLoginForAlert() {
+    wx.showModal({
+      title: '请先登录',
+      content: '请先登录后再设置降价提醒，是否前往「我的」页面登录？',
+      confirmText: '去登录',
+      cancelText: '暂不',
+      success(res) {
+        if (res.confirm) {
+          wx.switchTab({ url: '/pages/profile/index' });
+        }
+      },
+    });
   },
 
   onSetAlert() {
     if (!this.data.detail || this.alertSubmitLock || this.data.alertSubmitting) return;
+    if (!getAccessToken()) {
+      this.promptLoginForAlert();
+      return;
+    }
     this.setData({
       alertDialogVisible: true,
       alertTargetPrice: '',
@@ -767,6 +814,14 @@ Page({
   onConfirmAlertDialog() {
     const detail = this.data.detail;
     if (!detail || this.alertSubmitLock || this.data.alertSubmitting) return;
+    if (!getAccessToken()) {
+      this.setData({
+        alertDialogVisible: false,
+        alertTargetPrice: '',
+      });
+      this.promptLoginForAlert();
+      return;
+    }
 
     const trimmed = this.data.alertTargetPrice.trim();
     const yuan = Number(trimmed);

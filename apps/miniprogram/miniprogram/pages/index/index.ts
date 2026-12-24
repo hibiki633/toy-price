@@ -2,6 +2,8 @@ import { request } from '../../utils/request';
 import { CATEGORY_LABELS, formatPremiumText, formatYuan } from '../../utils/format';
 import type { PaginatedResponse, ProductSummaryDto } from '../../utils/types';
 
+const PAGE_SIZE = 20;
+
 interface ProductCardView extends ProductSummaryDto {
   categoryLabel: string;
   lowestPriceText: string;
@@ -11,15 +13,20 @@ interface ProductCardView extends ProductSummaryDto {
 }
 
 Page({
+  requestToken: 0,
+
   data: {
     activeCategory: 'ALL',
     loading: false,
+    loadingMore: false,
+    page: 1,
+    hasMore: false,
     errorMessage: '',
     products: [] as ProductCardView[],
   },
 
   onLoad() {
-    void this.loadProducts();
+    void this.loadProducts(1, false);
   },
 
   onShow() {
@@ -30,15 +37,23 @@ Page({
   },
 
   onPullDownRefresh() {
-    void this.loadProducts().finally(() => {
+    this.setData({ page: 1, hasMore: false, loadingMore: false });
+    void this.loadProducts(1, false).finally(() => {
       wx.stopPullDownRefresh();
     });
   },
 
+  onReachBottom() {
+    if (!this.data.hasMore || this.data.loading || this.data.loadingMore) {
+      return;
+    }
+    void this.loadProducts(this.data.page + 1, true);
+  },
+
   onCategoryChange(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     const category = e.detail.value;
-    this.setData({ activeCategory: category });
-    void this.loadProducts();
+    this.setData({ activeCategory: category, page: 1, hasMore: false, loadingMore: false });
+    void this.loadProducts(1, false);
   },
 
   onTapSearch() {
@@ -50,16 +65,29 @@ Page({
     wx.navigateTo({ url: `/pages/detail/index?id=${id}` });
   },
 
-  async loadProducts() {
-    this.setData({ loading: true, errorMessage: '' });
+  async loadProducts(targetPage = 1, append = false) {
+    const token = ++this.requestToken;
+    if (append) {
+      this.setData({ loadingMore: true });
+    } else {
+      this.setData({
+        loading: true,
+        loadingMore: false,
+        errorMessage: '',
+        page: 1,
+        hasMore: false,
+      });
+    }
+
     try {
       const categoryQuery =
         this.data.activeCategory === 'ALL' ? '' : `&category=${this.data.activeCategory}`;
       const res = await request<PaginatedResponse<ProductSummaryDto>>({
-        url: `/products?page=1&pageSize=20${categoryQuery}`,
+        url: `/products?page=${targetPage}&pageSize=${PAGE_SIZE}${categoryQuery}`,
       });
+      if (token !== this.requestToken) return;
 
-      const products: ProductCardView[] = res.items.map((item) => ({
+      const mapped: ProductCardView[] = res.items.map((item) => ({
         ...item,
         categoryLabel: CATEGORY_LABELS[item.category],
         lowestPriceText: formatYuan(item.lowestCnyPriceCents),
@@ -68,12 +96,29 @@ Page({
         isDiscount: (item.premiumRatePercent ?? 0) < 0,
       }));
 
-      this.setData({ products });
+      let products = mapped;
+      if (append) {
+        const existingIds = new Set(this.data.products.map((item) => item.id));
+        products = [...this.data.products, ...mapped.filter((item) => !existingIds.has(item.id))];
+      }
+
+      this.setData({
+        products,
+        page: targetPage,
+        hasMore: Boolean(res.hasMore),
+      });
     } catch (err) {
+      if (token !== this.requestToken) return;
       const message = err instanceof Error ? err.message : '加载失败';
-      this.setData({ errorMessage: message, products: [] });
+      if (append) {
+        wx.showToast({ title: message, icon: 'none' });
+      } else {
+        this.setData({ errorMessage: message, products: [], page: 1, hasMore: false });
+      }
     } finally {
-      this.setData({ loading: false });
+      if (token === this.requestToken) {
+        this.setData(append ? { loadingMore: false } : { loading: false });
+      }
     }
   },
 });

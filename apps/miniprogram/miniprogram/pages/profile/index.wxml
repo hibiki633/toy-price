@@ -13,6 +13,8 @@
       wx:if="{{!loggedIn}}"
       size="small"
       theme="primary"
+      loading="{{loggingIn}}"
+      disabled="{{loggingIn}}"
       bind:tap="onLogin"
     >
       一键登录
@@ -48,7 +50,8 @@
       <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
       <view class="fav-info">
         <view class="fav-title">{{item.name}}</view>
-        <view class="price-text">¥{{item.lowestPriceText}}</view>
+        <view wx:if="{{item.offerCount > 0}}" class="price-text">¥{{item.lowestPriceText}}</view>
+        <view wx:else class="no-price">暂无在售报价</view>
       </view>
     </view>
   </block>

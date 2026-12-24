@@ -3,6 +3,7 @@ import { formatPremiumText, formatYuan } from '../../utils/format';
 import type { PaginatedResponse, ProductSummaryDto, SortOrder } from '../../utils/types';
 
 const HISTORY_KEY = 'toy_price_search_history';
+const PAGE_SIZE = 20;
 
 interface SearchItemView extends ProductSummaryDto {
   lowestPriceText: string;
@@ -11,10 +12,15 @@ interface SearchItemView extends ProductSummaryDto {
 }
 
 Page({
+  requestToken: 0,
+
   data: {
     keyword: '',
     sort: 'RELEVANCE' as SortOrder,
     loading: false,
+    loadingMore: false,
+    page: 1,
+    hasMore: false,
     searched: false,
     history: [] as string[],
     results: [] as SearchItemView[],
@@ -34,6 +40,13 @@ Page({
     }
   },
 
+  onReachBottom() {
+    if (!this.data.searched || !this.data.hasMore || this.data.loading || this.data.loadingMore) {
+      return;
+    }
+    void this.runSearch(this.data.page + 1, true);
+  },
+
   onKeywordChange(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.setData({ keyword: e.detail.value });
   },
@@ -45,13 +58,14 @@ Page({
       this.setData({ history: nextHistory });
       wx.setStorageSync(HISTORY_KEY, nextHistory);
     }
-    void this.runSearch();
+    this.setData({ page: 1, hasMore: false, loadingMore: false });
+    void this.runSearch(1, false);
   },
 
   onTapHistory(e: WechatMiniprogram.TouchEvent) {
     const { keyword } = e.currentTarget.dataset as { keyword: string };
-    this.setData({ keyword });
-    void this.runSearch();
+    this.setData({ keyword, page: 1, hasMore: false, loadingMore: false });
+    void this.runSearch(1, false);
   },
 
   onClearHistory() {
@@ -61,9 +75,9 @@ Page({
 
   onChangeSort(e: WechatMiniprogram.TouchEvent) {
     const { sort } = e.currentTarget.dataset as { sort: SortOrder };
-    this.setData({ sort });
+    this.setData({ sort, page: 1, hasMore: false, loadingMore: false });
     if (this.data.searched) {
-      void this.runSearch();
+      void this.runSearch(1, false);
     }
   },
 
@@ -72,27 +86,55 @@ Page({
     wx.navigateTo({ url: `/pages/detail/index?id=${id}` });
   },
 
-  async runSearch() {
-    this.setData({ loading: true, searched: true });
+  async runSearch(targetPage = 1, append = false) {
+    const token = ++this.requestToken;
+    if (append) {
+      this.setData({ loadingMore: true });
+    } else {
+      this.setData({
+        loading: true,
+        loadingMore: false,
+        searched: true,
+        page: 1,
+        hasMore: false,
+      });
+    }
+
     try {
       const kw = encodeURIComponent(this.data.keyword.trim());
       const res = await request<PaginatedResponse<ProductSummaryDto>>({
-        url: `/products?keyword=${kw}&sort=${this.data.sort}&page=1&pageSize=20`,
+        url: `/products?keyword=${kw}&sort=${this.data.sort}&page=${targetPage}&pageSize=${PAGE_SIZE}`,
       });
-      const results: SearchItemView[] = res.items.map((item) => ({
+      if (token !== this.requestToken) return;
+
+      const mapped: SearchItemView[] = res.items.map((item) => ({
         ...item,
         lowestPriceText: formatYuan(item.lowestCnyPriceCents),
         premiumText: formatPremiumText(item.premiumRatePercent),
         isDiscount: (item.premiumRatePercent ?? 0) < 0,
       }));
-      this.setData({ results });
+
+      let results = mapped;
+      if (append) {
+        const existingIds = new Set(this.data.results.map((item) => item.id));
+        results = [...this.data.results, ...mapped.filter((item) => !existingIds.has(item.id))];
+      }
+
+      this.setData({
+        results,
+        page: targetPage,
+        hasMore: Boolean(res.hasMore),
+      });
     } catch (err) {
+      if (token !== this.requestToken) return;
       wx.showToast({
         title: err instanceof Error ? err.message : '搜索失败',
         icon: 'none',
       });
     } finally {
-      this.setData({ loading: false });
+      if (token === this.requestToken) {
+        this.setData(append ? { loadingMore: false } : { loading: false });
+      }
     }
   },
 });
