@@ -215,6 +215,8 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "RG 1/144 扩展装备",
+    "modelCode": "RX-93",
+    "barcode": "4573102575593",
     "aliases": {
       "v": 2,
       "classification": "EXPANSION_PACK",
@@ -224,7 +226,9 @@
         "RG Nu Gundam Double Fin Funnel Expansion Set"
       ]
     },
-    "coverUrl": "https://placehold.co/400x400?text=RG+Nu+Double+Fin+Funnel"
+    "coverUrl": "https://placehold.co/400x400?text=RG+Nu+Double+Fin+Funnel",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 1700
   },
   {
     "name": "RG 1/144 Hi-ν高达 专用级巨型巴祖卡发射器",
@@ -232,6 +236,8 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "RG 1/144 扩展装备",
+    "modelCode": "RX-93-ν2",
+    "barcode": "4573102618573",
     "aliases": {
       "v": 2,
       "classification": "EXPANSION_PACK",
@@ -241,7 +247,9 @@
         "RG Hi-Nu Hyper Mega Bazooka Launcher"
       ]
     },
-    "coverUrl": "https://placehold.co/400x400?text=RG+Hi-Nu+Bazooka"
+    "coverUrl": "https://placehold.co/400x400?text=RG+Hi-Nu+Bazooka",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 2500
   },
   {
     "name": "HG 1/144 风灵高达 机动飞行背包",
@@ -249,12 +257,17 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "HG 水星的魔女 扩展装备",
+    "modelCode": "XVX-016",
+    "barcode": "4573102642547",
     "aliases": {
       "v": 2,
       "classification": "EXPANSION_PACK",
       "names": ["HG风灵机动背包", "HG风灵飞行背包", "HG Aerial Flight Unit"]
     },
-    "coverUrl": "https://placehold.co/400x400?text=HG+Aerial+Flight+Unit"
+    "coverUrl": "https://placehold.co/400x400?text=HG+Aerial+Flight+Unit",
+    "releaseDate": "2023-01-14",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 800
   },
   {
     "name": "MG 1/100 全武装独角兽高达 Ver.Ka",
@@ -263,8 +276,12 @@
     "brandNameZh": "万代",
     "series": "MG Ver.Ka",
     "modelCode": "RX-0",
+    "barcode": "4573102615893",
     "aliases": ["MG全武装独角兽", "MG全装备独角兽Ver.Ka", "MG Full Armor Unicorn Ver.Ka"],
-    "coverUrl": "https://placehold.co/400x400?text=MG+FA+Unicorn+VerKa"
+    "coverUrl": "https://placehold.co/400x400?text=MG+FA+Unicorn+VerKa",
+    "releaseDate": "2011-12-24",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 8000
   },
   {
     "name": "SKULLPANDA 温度系列盲盒（单盒）",

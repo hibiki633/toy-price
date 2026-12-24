@@ -6,10 +6,12 @@
     "brandNameZh": "万代",
     "series": "METAL BUILD",
     "modelCode": "ZGMF-X20A",
+    "barcode": "4549660012795",
     "aliases": ["MB强袭自由", "MB强自", "METAL BUILD Strike Freedom"],
     "coverUrl": "https://placehold.co/400x400?text=MB+Strike+Freedom",
+    "releaseDate": "2015-11-21",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 38500
+    "officialOriginalAmount": 27500
   },
   {
     "name": "METAL BUILD 能天使高达",
@@ -18,10 +20,24 @@
     "brandNameZh": "万代",
     "series": "METAL BUILD",
     "modelCode": "GN-001",
-    "aliases": ["MB能天使", "METAL BUILD Exia"],
+    "barcode": "4543112778123",
+    "aliases": {
+      "v": 2,
+      "names": [
+        "MB能天使",
+        "MB能天使R3",
+        "METAL BUILD Exia",
+        "METAL BUILD Exia & Exia Repair III",
+        "METAL BUILD Exia Repair III"
+      ],
+      "gundam": {
+        "variantKey": null,
+        "acceptedVariantKeys": [null, "REPAIR_3"]
+      }
+    },
     "coverUrl": "https://placehold.co/400x400?text=MB+Exia",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 22000
+    "officialOriginalAmount": 16500
   },
   {
     "name": "METAL BUILD 异端高达红色机改",
@@ -30,8 +46,10 @@
     "brandNameZh": "万代",
     "series": "METAL BUILD",
     "modelCode": "MBF-P02KAI",
+    "barcode": "4573102581679",
     "aliases": ["MB红异端改", "MB红色异端", "METAL BUILD Astray Red Frame Kai"],
     "coverUrl": "https://placehold.co/400x400?text=MB+Astray+Red+Kai",
+    "releaseDate": "2020-04-25",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 27500
   },
@@ -42,10 +60,12 @@
     "brandNameZh": "万代",
     "series": "METAL ROBOT魂",
     "modelCode": "ZGMF-X20A",
+    "barcode": "4549660208433",
     "aliases": ["MR魂强袭自由", "MR魂强自", "METAL ROBOT SPIRITS Strike Freedom"],
     "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom",
+    "releaseDate": "2018-03-24",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 19800
+    "officialOriginalAmount": 14300
   },
   {
     "name": "ROBOT魂 RX-78-2 元祖高达",
@@ -54,10 +74,12 @@
     "brandNameZh": "万代",
     "series": "ROBOT魂",
     "modelCode": "RX-78-2",
+    "barcode": "4573102675682",
     "aliases": ["R魂元祖", "ROBOT魂元祖", "ROBOT SPIRITS RX-78-2"],
     "coverUrl": "https://placehold.co/400x400?text=ROBOT+RX-78-2",
+    "releaseDate": "2016-02-20",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 8250
+    "officialOriginalAmount": 6600
   },
   {
     "name": "GFFMC RX-78-2 元祖高达",
@@ -66,10 +88,12 @@
     "brandNameZh": "万代",
     "series": "GFFMC",
     "modelCode": "RX-78-2",
+    "barcode": "4573102557971",
     "aliases": ["FIX金属元祖", "METAL COMPOSITE RX-78-2"],
     "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2",
+    "releaseDate": "2019-07-27",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 26400
+    "officialOriginalAmount": 20350
   },
   {
     "name": "SHF 斯莱塔·墨丘利",
@@ -77,8 +101,10 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102650030",
     "aliases": ["S.H.Figuarts 斯莱塔", "SHF水星的魔女", "S.H.Figuarts Suletta"],
     "coverUrl": "https://placehold.co/400x400?text=SHF+Suletta",
+    "releaseDate": "2023-04-29",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 7920
   },
@@ -89,8 +115,10 @@
     "brandNameZh": "万代",
     "series": "超合金魂",
     "modelCode": "GX-105",
+    "barcode": "4573102610188",
     "aliases": ["超合金魂GX-105", "SOUL OF CHOGOKIN Mazinger Z"],
     "coverUrl": "https://placehold.co/400x400?text=SOC+Mazinger+Z",
+    "releaseDate": "2022-12-29",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 12100
   },
@@ -101,8 +129,10 @@
     "brandNameZh": "万代",
     "series": "超合金魂",
     "modelCode": "GX-111",
+    "barcode": "4573102664815",
     "aliases": ["超合金魂GX-111", "SOUL OF CHOGOKIN Great Mazinger", "大魔神革进"],
     "coverUrl": "https://placehold.co/400x400?text=SOC+Great+Mazinger",
+    "releaseDate": "2024-11-23",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 24200
   },
@@ -113,10 +143,12 @@
     "brandNameZh": "万代",
     "series": "超合金魂",
     "modelCode": "GX-110",
+    "barcode": "4573102664808",
     "aliases": ["超合金魂GX-110", "SOUL OF CHOGOKIN Ankoku Daishogun", "暗黑大将军"],
     "coverUrl": "https://placehold.co/400x400?text=SOC+Ankoku+Daishogun",
+    "releaseDate": "2024-08-31",
     "officialCurrency": "JPY",
-    "officialOriginalAmount": 22000
+    "officialOriginalAmount": 24200
   },
   {
     "name": "SHF 蒙奇·D·路飞",
@@ -124,8 +156,10 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102649294",
     "aliases": ["S.H.Figuarts 蒙奇·D·路飞", "SHF路飞", "S.H.Figuarts Monkey D. Luffy"],
     "coverUrl": "https://placehold.co/400x400?text=SHF+Luffy",
+    "releaseDate": "2023-08-11",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 4400
   },
@@ -135,8 +169,10 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102660466",
     "aliases": ["S.H.Figuarts 迪迦奥特曼", "SHF真骨雕迪迦", "S.H.Figuarts Ultraman Tiga"],
     "coverUrl": "https://placehold.co/400x400?text=SHF+Ultraman+Tiga",
+    "releaseDate": "2021-07-31",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 8250
   },
@@ -146,8 +182,13 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL BUILD",
+    "modelCode": "GN-001",
+    "barcode": "4573102634825",
     "aliases": ["MB能天使概念型", "MB概念型能天使", "METAL BUILD Gundam Devise Exia"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Devise+Exia"
+    "coverUrl": "https://placehold.co/400x400?text=MB+Devise+Exia",
+    "releaseDate": "2022-10-29",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 22000
   },
   {
     "name": "METAL BUILD 能天使高达 R1",
@@ -155,26 +196,28 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL BUILD",
-    "aliases": ["MB能天使R1", "METAL BUILD Exia Repair I"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R1"
-  },
-  {
-    "name": "METAL BUILD 能天使高达 R2",
-    "category": "GUNDAM",
-    "brandName": "BANDAI SPIRITS",
-    "brandNameZh": "万代",
-    "series": "METAL BUILD",
-    "aliases": ["MB能天使R2", "METAL BUILD Exia Repair II"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R2"
-  },
-  {
-    "name": "METAL BUILD 能天使高达 R3",
-    "category": "GUNDAM",
-    "brandName": "BANDAI SPIRITS",
-    "brandNameZh": "万代",
-    "series": "METAL BUILD",
-    "aliases": ["MB能天使R3", "METAL BUILD Exia Repair III"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R3"
+    "modelCode": "GN-001RE",
+    "barcode": "4543112814678",
+    "aliases": {
+      "v": 2,
+      "names": [
+        "MB能天使R1",
+        "MB能天使R2",
+        "MB能天使R1 R2",
+        "GN-001",
+        "METAL BUILD Exia Repair",
+        "METAL BUILD Exia Repair I",
+        "METAL BUILD Exia Repair II"
+      ],
+      "gundam": {
+        "variantKey": "REPAIR_1",
+        "acceptedVariantKeys": ["REPAIR_1", "REPAIR_2", "REPAIR_1+REPAIR_2"]
+      }
+    },
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R1",
+    "releaseDate": "2013-09-14",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 15180
   },
   {
     "name": "METAL BUILD 能天使高达 R4",
@@ -182,8 +225,12 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL BUILD",
+    "modelCode": "GN-001REIV",
+    "barcode": "4573102570369",
     "aliases": ["MB能天使R4", "格拉汉姆能天使", "METAL BUILD Exia Repair IV"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R4"
+    "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R4",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 23100
   },
   {
     "name": "METAL BUILD 雪崩能天使高达（Avalanche）",
@@ -191,8 +238,12 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL BUILD",
+    "modelCode": "GN-001/hs-A01",
+    "barcode": "4543112895554",
     "aliases": ["MB雪崩能天使", "METAL BUILD Avalanche Exia"],
-    "coverUrl": "https://placehold.co/400x400?text=MB+Avalanche+Exia"
+    "coverUrl": "https://placehold.co/400x400?text=MB+Avalanche+Exia",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 19800
   },
   {
     "name": "GFFMC RX-78-2 元祖高达 周杰伦联名款",
@@ -201,8 +252,11 @@
     "brandNameZh": "万代",
     "series": "GFFMC",
     "modelCode": "RX-78-2",
+    "barcode": "4573102676610",
     "aliases": ["FIX金属元祖周杰伦联名", "GFFMC FIX周杰伦联名元祖高达"],
-    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+JayChou"
+    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+JayChou",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 30800
   },
   {
     "name": "GFFMC RX-78-2 元祖高达 CLOT联名款",
@@ -212,7 +266,10 @@
     "series": "GFFMC",
     "modelCode": "RX-78-2",
     "aliases": ["FIX金属元祖CLOT联名", "GFFMC FIX CLOT 冠希联名元祖高达"],
-    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+CLOT"
+    "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+CLOT",
+    "officialCurrency": "CNY",
+    "officialOriginalAmount": 175000,
+    "officialPriceCents": 175000
   },
   {
     "name": "SHF 迪迦奥特曼 强力型",
@@ -220,12 +277,16 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102632456",
     "aliases": [
       "S.H.Figuarts 迪迦奥特曼 强力型",
       "SHF真骨雕迪迦强力型",
       "S.H.Figuarts Ultraman Tiga Power Type"
     ],
-    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Power"
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Power",
+    "releaseDate": "2022-05-28",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 7150
   },
   {
     "name": "SHF 迪迦奥特曼 空中型",
@@ -233,12 +294,15 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102692764",
     "aliases": [
       "S.H.Figuarts 迪迦奥特曼 空中型",
       "SHF真骨雕迪迦空中型",
       "S.H.Figuarts Ultraman Tiga Sky Type"
     ],
-    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Sky"
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Sky",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 9900
   },
   {
     "name": "SHF 迪迦奥特曼（复合型）30周年纪念版",
@@ -246,21 +310,18 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "SHF",
+    "barcode": "4573102721143",
     "aliases": [
       "S.H.Figuarts 迪迦奥特曼 复合型 30周年纪念版",
       "SHF真骨雕迪迦30周年纪念版",
-      "SHF迪迦复合型30周年版"
+      "SHF迪迦复合型30周年版",
+      "S.H.Figuarts 迪迦奥特曼 复合型 30周年豪华版",
+      "SHF真骨雕迪迦30周年豪华版"
     ],
-    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+30th"
-  },
-  {
-    "name": "SHF 迪迦奥特曼（复合型）30周年豪华版",
-    "category": "GUNDAM",
-    "brandName": "BANDAI SPIRITS",
-    "brandNameZh": "万代",
-    "series": "SHF",
-    "aliases": ["S.H.Figuarts 迪迦奥特曼 复合型 30周年豪华版", "SHF真骨雕迪迦30周年豪华版"],
-    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+30th+Deluxe"
+    "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+30th",
+    "releaseDate": "2026-09-19",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 15400
   },
   {
     "name": "METAL ROBOT魂 强袭自由高达 二式",
@@ -268,8 +329,12 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL ROBOT魂",
+    "modelCode": "ZGMF/A-262B",
+    "barcode": "4573102673206",
     "aliases": ["MR魂强袭自由二式", "MR魂强自二式", "METAL ROBOT SPIRITS Strike Freedom Spec II"],
-    "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom+SpecII"
+    "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom+SpecII",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 19800
   },
   {
     "name": "METAL ROBOT魂 强袭自由高达 二式 初音未来联动",
@@ -277,11 +342,16 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL ROBOT魂",
+    "modelCode": "ZGMF/A-262B",
+    "barcode": "4573102687715",
     "aliases": [
       "MR魂强袭自由二式初音未来联动",
       "METAL ROBOT SPIRITS Strike Freedom Spec II Hatsune Miku"
     ],
-    "coverUrl": "https://placehold.co/400x400?text=MR+SF+SpecII+Miku"
+    "coverUrl": "https://placehold.co/400x400?text=MR+SF+SpecII+Miku",
+    "releaseDate": "2025-10-17",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 24200
   },
   {
     "name": "METAL BUILD 强袭自由高达 光翼套装",
@@ -289,12 +359,16 @@
     "brandName": "BANDAI SPIRITS",
     "brandNameZh": "万代",
     "series": "METAL BUILD 扩展装备",
+    "modelCode": "ZGMF-X20A",
+    "barcode": "4549660051800",
     "aliases": {
       "v": 2,
       "classification": "EXPANSION_PACK",
       "names": ["MB强袭自由光翼", "MB强自光之翼", "METAL BUILD Strike Freedom Wings of Light"]
     },
-    "coverUrl": "https://placehold.co/400x400?text=MB+SF+Wings+of+Light"
+    "coverUrl": "https://placehold.co/400x400?text=MB+SF+Wings+of+Light",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 7700
   },
   {
     "name": "ROBOT魂 RX-78-2 元祖高达 15周年版",
@@ -303,11 +377,15 @@
     "brandNameZh": "万代",
     "series": "ROBOT魂",
     "modelCode": "RX-78-2",
+    "barcode": "4573102655271",
     "aliases": [
       "R魂元祖15周年版",
       "ROBOT魂元祖ANIME 15周年版",
       "ROBOT SPIRITS RX-78-2 15th Anniversary"
     ],
-    "coverUrl": "https://placehold.co/400x400?text=ROBOT+RX-78-2+15th"
+    "coverUrl": "https://placehold.co/400x400?text=ROBOT+RX-78-2+15th",
+    "releaseDate": "2023-10-21",
+    "officialCurrency": "JPY",
+    "officialOriginalAmount": 8250
   }
 ]

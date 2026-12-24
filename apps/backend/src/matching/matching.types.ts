@@ -62,6 +62,7 @@ export interface GundamSignals {
   readonly modelFamilies: readonly string[];
   readonly modelVariants: readonly string[];
   readonly variantKey: string | null;
+  readonly acceptedVariantKeys?: readonly (string | null)[];
   readonly collabKey: string | null;
   readonly kaijuKeys: readonly string[];
   readonly bundleTerms: readonly string[];

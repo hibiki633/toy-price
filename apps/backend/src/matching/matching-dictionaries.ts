@@ -439,7 +439,7 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'ANNIVERSARY',
     patterns: [
-      /(?<![非无不])(?:\d+\s*)?周年(?:限定|纪念[版款]?|[版款])/g,
+      /(?<![非无不])(?:\d+\s*)?周年(?:限定|纪念[版款]?|豪华[版款]?|[版款])/g,
       /(?<![非无不])(?<!店铺\s*)(?:\d+)\s*周年(?!庆)/g,
       /(?<![非无不])纪念[版款]/g,
       /(?<![A-Z0-9])ANNIVERSARY(?:\s*(?:EDITION|VER\.?|COLOR))?(?![A-Z0-9])/gi,

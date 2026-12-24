@@ -604,6 +604,7 @@ interface StructuredAliasesV2 {
     modelFamily: string | null;
     modelVariant: string | null;
     variantKey: string | null;
+    acceptedVariantKeys: Array<string | null>;
     collabKey: string | null;
     grade: Grade | null;
     scale: Scale | null;
@@ -682,6 +683,9 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
       modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
       variantKey: s?.variantKey !== undefined ? s.variantKey : parsed.variantKey,
+      ...(Array.isArray(s?.acceptedVariantKeys)
+        ? { acceptedVariantKeys: uniqueOrdered(s.acceptedVariantKeys) }
+        : {}),
       collabKey: s?.collabKey !== undefined ? s.collabKey : parsed.collabKey,
       kaijuKeys: parsed.kaijuKeys,
       bundleTerms: parsed.bundleTerms,
@@ -852,7 +856,10 @@ export function evaluateCandidate(
     if (!sameStringSet(og.modelVariants, pg.modelVariants)) {
       hardVetoes.push('model_variant_mismatch');
     }
-    if (og.variantKey !== pg.variantKey) {
+    const variantMatched = pg.acceptedVariantKeys
+      ? pg.acceptedVariantKeys.includes(og.variantKey)
+      : og.variantKey === pg.variantKey;
+    if (!variantMatched) {
       hardVetoes.push('variant_mismatch');
     }
     if (og.collabKey !== pg.collabKey) {
@@ -933,7 +940,7 @@ export function evaluateCandidate(
     if (og.modelVariants.length > 0 && pg.modelVariants.length > 0) {
       addDim('modelVariant', 'match', 0.1, 0.1, true);
     }
-    if (og.variantKey && pg.variantKey) {
+    if (og.variantKey && (pg.variantKey || pg.acceptedVariantKeys?.includes(og.variantKey))) {
       addDim('variantKey', 'match', 0.1, 0.1, true);
     }
     if (og.collabKey && pg.collabKey) {

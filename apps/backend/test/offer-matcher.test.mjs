@@ -2091,7 +2091,7 @@ describe('offer-matcher pure functions', () => {
       readFileSync(resolve(repoRoot, 'database/catalog/finished-figures-catalog.json'), 'utf8'),
     );
     const allCatalogRaw = [...initialCatalog, ...finishedCatalog];
-    assert.ok(allCatalogRaw.length >= 60);
+    assert.equal(allCatalogRaw.length, 59);
 
     // 校验所有目录项通过 ImportProductsDto 校验（无非法字段/枚举）
     const importDto = plainToInstance(ImportProductsDto, { items: allCatalogRaw, dryRun: true });
@@ -2150,14 +2150,32 @@ describe('offer-matcher pure functions', () => {
       assert.equal(reissueRes.productId, target.productId);
     }
 
-    // 拆分 SKU 兄弟交叉否决检查（MB 能天使 R3 / SHF 迪迦 30周年纪念版 / GFFMC 周杰伦 / RG Hi-ν 巴祖卡 / MR魂 二式初音联动）
+    // 校验单盒官方 SKU 归并路由：R2/R1+R2 -> MB 能天使 R1；R3 -> MB 能天使（Exia & R3）；30周年豪华版 -> SHF 迪迦 30周年纪念版
+    const alignedRouteCases = [
+      ['万代 BANDAI METAL BUILD MB R1 R2 能天使 Exia 高达OO 战损现货', 'METAL BUILD 能天使高达 R1'],
+      ['万代 METAL BUILD 能天使高达 GN-001 R2 现货', 'METAL BUILD 能天使高达 R1'],
+      ['万代 METAL BUILD MB 高达OO EIXA R3 能天使 初版 再版 全新现货', 'METAL BUILD 能天使高达'],
+      [
+        '全新 万代 真骨雕 SHF 迪迦奥特曼 TIGA 复合型 30周年豪华版',
+        'SHF 迪迦奥特曼（复合型）30周年纪念版',
+      ],
+    ];
+    for (const [title, expectedName] of alignedRouteCases) {
+      const cls = classifyOffer(makeOffer({ title }), fullCatalogPool, 'ok', policy);
+      assert.equal(
+        cls.confidence,
+        'MATCHED',
+        `expected aligned MATCHED for ${title}: ${cls.reason}`,
+      );
+      assert.equal(cls.productId, byName(expectedName).productId);
+    }
+
+    // 拆分 SKU 兄弟交叉否决检查（官方单盒 SKU 间严格互斥）
     const crossVetoGroups = [
       [
         'METAL BUILD 能天使高达',
         'METAL BUILD 能天使高达 概念型（Devise）',
         'METAL BUILD 能天使高达 R1',
-        'METAL BUILD 能天使高达 R2',
-        'METAL BUILD 能天使高达 R3',
         'METAL BUILD 能天使高达 R4',
         'METAL BUILD 雪崩能天使高达（Avalanche）',
       ],
@@ -2171,7 +2189,6 @@ describe('offer-matcher pure functions', () => {
         'SHF 迪迦奥特曼 强力型',
         'SHF 迪迦奥特曼 空中型',
         'SHF 迪迦奥特曼（复合型）30周年纪念版',
-        'SHF 迪迦奥特曼（复合型）30周年豪华版',
       ],
       ['RG 1/144 ν高达（牛高达）', 'RG 1/144 ν高达 双翅片漏斗膨胀单元'],
       ['RG 1/144 Hi-ν高达（海牛高达）', 'RG 1/144 Hi-ν高达 专用级巨型巴祖卡发射器'],
