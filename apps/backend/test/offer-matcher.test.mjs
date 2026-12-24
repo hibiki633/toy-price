@@ -2225,4 +2225,235 @@ describe('offer-matcher pure functions', () => {
       }
     }
   });
+
+  it('fixes 3 zero-offer blind-box matchers while preserving strict isolation guardrails (075)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const repoRoot = resolve(process.cwd(), '..', '..');
+    const initialCatalog = JSON.parse(
+      readFileSync(resolve(repoRoot, 'database/catalog/initial-catalog.json'), 'utf8'),
+    );
+    const finishedCatalog = JSON.parse(
+      readFileSync(resolve(repoRoot, 'database/catalog/finished-figures-catalog.json'), 'utf8'),
+    );
+    const fullCatalogPool = [...initialCatalog, ...finishedCatalog].map((item, idx) =>
+      extractProductSignals({
+        id: `catalog-${idx + 1}:${item.name}`,
+        name: item.name,
+        aliases: item.aliases ?? [],
+        category: item.category,
+        series: item.series ?? null,
+        modelCode: item.modelCode ?? null,
+        barcode: item.barcode ?? null,
+        officialPriceCents: item.officialPriceCents ?? null,
+        brand: { name: item.brandName, nameZh: item.brandNameZh },
+      }),
+    );
+
+    const byName = (name) => {
+      const found = fullCatalogPool.find((p) => p.productId.endsWith(`:${name}`));
+      assert.ok(found, `missing catalog SKU: ${name}`);
+      return found;
+    };
+
+    // 1. 52TOYS 蜡笔小新动感新生活系列盲盒（单盒）
+    const shinchanProd = byName('52TOYS 蜡笔小新动感新生活系列盲盒（单盒）');
+    for (const title of [
+      '正版52TOYS蜡笔小新动感新生活系列盲盒发条可动公仔生日礼物',
+      '52TOYS正品蜡笔小新动感新生活系列盲盒周边会动摆件爬行玩具礼物',
+      '正版52TOYS蜡笔小新盲盒动感新生活系列可动手办发条爬行玩具摆件',
+      '正版52TOYS蜡笔小新动感新生活系列盲盒男女生模型礼物',
+    ]) {
+      const sig = parseOfferSignals(title);
+      assert.equal(sig.category, 'BLIND_BOX');
+      assert.equal(sig.blindBox.seriesKey, '动感新生活', `unexpected seriesKey for: ${title}`);
+      const res = classifyOffer(makeOffer({ title }), fullCatalogPool, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for ${title}, got ${res.reason}`);
+      assert.equal(res.productId, shinchanProd.productId);
+    }
+
+    // 负向：单盒 SKU 不得匹配端盒/整端，也不得匹配其他系列
+    for (const badShinchan of [
+      '正版52TOYS蜡笔小新动感新生活系列盲盒 整端 6只',
+      '正版52TOYS蜡笔小新动感新生活系列盲盒 端盒',
+      '正版52TOYS蜡笔小新日常系列盲盒发条可动公仔',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: badShinchan }), [shinchanProd], 'ok', policy);
+      assert.notEqual(res.confidence, 'MATCHED', `should reject: ${badShinchan}`);
+    }
+
+    // 2. MEGA SPACE MOLLY 100% 周年系列盲盒（单盒）
+    const mollyAnnivProd = byName('MEGA SPACE MOLLY 100% 周年系列盲盒（单盒）');
+    assert.equal(mollyAnnivProd.blindBox.seriesKey, '100%周年');
+
+    // 兼容历史 DB 中 series="MEGA SPACE MOLLY 100%" 未含「周年」的记录
+    const legacyMollyAnnivProd = extractProductSignals({
+      id: 'legacy-molly-100-anniv',
+      name: 'MEGA SPACE MOLLY 100% 周年系列盲盒（单盒）',
+      aliases: ['宇航员Molly', 'SPACE MOLLY 100%', '太空茉莉盲盒'],
+      category: 'BLIND_BOX',
+      series: 'MEGA SPACE MOLLY 100%',
+      modelCode: 'MOLLY-SPACE-100',
+      barcode: '6941848200099',
+      officialPriceCents: 7900,
+      brand: { name: 'POP MART', nameZh: '泡泡玛特' },
+    });
+    assert.equal(legacyMollyAnnivProd.blindBox.seriesKey, '100%周年');
+
+    // 连写 <IP>100% 边界词元化（保留 MOLLYWOOD / SP01 等严格边界防误伤）
+    const concatMollySig = parseOfferSignals(
+      'POPMART泡泡玛特MEGA SPACE MOLLY100%周年系列5代手办盲盒礼物',
+    );
+    assert.equal(concatMollySig.category, 'BLIND_BOX');
+    assert.equal(concatMollySig.blindBox.ipKey, 'MOLLY');
+    assert.equal(concatMollySig.blindBox.seriesKey, '100%周年');
+
+    const concatDimooSig = parseOfferSignals('POPMART泡泡玛特DIMOO100%动物王国盲盒单盒');
+    assert.equal(concatDimooSig.category, 'BLIND_BOX');
+    assert.equal(concatDimooSig.blindBox.ipKey, 'DIMOO');
+
+    const mollywoodSig = parseOfferSignals('泡泡玛特 MOLLYWOOD 盲盒单盒');
+    assert.equal(mollywoodSig.category, 'BLIND_BOX');
+    assert.equal(mollywoodSig.blindBox.ipKey, null);
+
+    // 正向：真实淘宝周年系列 4/5/5代 与连写标题均可稳定命中
+    for (const title of [
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 周年系列 5 手办盲盒礼物',
+      '正版MEGA SPACE MOLLY 100% 周年系列4盲盒潮流公仔玩具礼物',
+      'POPMART泡泡玛特MEGA SPACE MOLLY100%周年系列5代手办盲盒礼物',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 周年系列盲盒单盒',
+    ]) {
+      const res = classifyOffer(makeOffer({ title }), fullCatalogPool, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for ${title}, got ${res.reason}`);
+      assert.equal(res.productId, mollyAnnivProd.productId);
+
+      const legacyRes = classifyOffer(makeOffer({ title }), [legacyMollyAnnivProd], 'ok', policy);
+      assert.equal(legacyRes.confidence, 'MATCHED');
+      assert.equal(legacyRes.productId, legacyMollyAnnivProd.productId);
+    }
+
+    // 负向隔离：非周年 100%、400%/1000%、端盒/整端、确认款、收纳盒均不得混入周年单盒 SKU
+    for (const badMolly of [
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 盲盒 单盒',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 宇航员盲盒',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 可口可乐联名盲盒',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 400% 周年系列 5 手办',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 1000% 周年系列手办',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 周年系列 5 整端',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 周年系列 4 端盒',
+      'POPMART泡泡玛特MEGA SPACE MOLLY 100% 周年系列 5 确认款 拆盒未拆袋',
+      '适用MEGA SPACE MOLLY 100% 周年系列场景收纳盒',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: badMolly }), [mollyAnnivProd], 'ok', policy);
+      assert.notEqual(
+        res.confidence,
+        'MATCHED',
+        `non-matching SPACE MOLLY must not match: ${badMolly}`,
+      );
+    }
+
+    // 3. THE MONSTERS 坐坐派对搪胶毛绒盲盒（端盒6只）
+    const seatSingleProd = byName('THE MONSTERS 坐坐派对搪胶毛绒盲盒（单盒）');
+    const seatBoxSetProd = byName('THE MONSTERS 坐坐派对搪胶毛绒盲盒（端盒6只）');
+    const spBoxSetProd = byName('SKULLPANDA 漫相集系列盲盒（端盒12只）');
+
+    // 整端识别为 BOX_SET；BOX_SET + PLUSH 不触发 multi_spec；BOX_SET + SINGLE_BOX 仍触发 multi_spec
+    const seatListingA = '泡泡玛特坐坐派对搪胶毛绒盲盒，整端带塑封，有概率出隐藏';
+    const seatListingB = '泡泡玛特 正品现货 坐坐派对 搪胶毛绒公仔 端盒';
+    const sigA = parseOfferSignals(seatListingA);
+    assert.equal(sigA.category, 'BLIND_BOX');
+    assert.deepEqual(sigA.blindBox.specs, ['BOX_SET']);
+    assert.equal(sigA.blindBox.seriesKey, '坐坐派对');
+    assert.deepEqual(sigA.blindBox.internalConflicts, []);
+
+    const sigB = parseOfferSignals(seatListingB);
+    assert.equal(sigB.category, 'BLIND_BOX');
+    assert.deepEqual(sigB.blindBox.specs, ['BOX_SET', 'PLUSH']);
+    assert.equal(sigB.blindBox.seriesKey, '坐坐派对');
+    assert.deepEqual(sigB.blindBox.internalConflicts, []);
+
+    const conflictBoxSingle = parseOfferSignals('泡泡玛特 坐坐派对 搪胶毛绒盲盒 端盒 单盒');
+    assert.equal(conflictBoxSingle.category, 'BLIND_BOX');
+    assert.ok(conflictBoxSingle.blindBox.internalConflicts.includes('multi_spec'));
+
+    // 正向：省略英文 IP 前缀的两条真实端盒在全量 59 SKU 池中均可稳定 MATCHED 到坐坐派对端盒
+    for (const title of [seatListingA, seatListingB]) {
+      const res = classifyOffer(makeOffer({ title }), fullCatalogPool, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for ${title}, got ${res.reason}`);
+      assert.equal(res.productId, seatBoxSetProd.productId);
+    }
+
+    // 负向隔离：
+    // 3a) 单盒 SKU 必须硬否决 整端 / 端盒
+    for (const boxTitle of [seatListingA, seatListingB]) {
+      const vsSingle = classifyOffer(
+        makeOffer({ title: boxTitle }),
+        [seatSingleProd],
+        'ok',
+        policy,
+      );
+      assert.equal(vsSingle.confidence, 'UNMATCHED');
+      assert.equal(vsSingle.reason, 'all_vetoed');
+    }
+
+    // 3b) 端盒 SKU 必须拒绝单盒或无端盒声明的标题
+    for (const singleTitle of [
+      '泡泡玛特 THE MONSTERS 坐坐派对搪胶毛绒盲盒 单盒',
+      '泡泡玛特 坐坐派对 搪胶毛绒盲盒 现货',
+    ]) {
+      const vsBox = classifyOffer(
+        makeOffer({ title: singleTitle }),
+        [seatBoxSetProd],
+        'ok',
+        policy,
+      );
+      assert.equal(vsBox.confidence, 'UNMATCHED');
+      assert.equal(vsBox.reason, 'all_vetoed');
+    }
+
+    // 3c) 异 IP 同名（咒术回战）、无品牌无 IP、错品牌、错 IP 必须全部拒绝
+    for (const badSeat of [
+      '【正版】新品 咒术回战周边官谷官周猫猫坐坐派对毛绒盲盒整盒端',
+      '正版现货 坐坐派对 搪胶毛绒盲盒 端盒',
+      '52TOYS 坐坐派对 搪胶毛绒盲盒 端盒',
+      '泡泡玛特 DIMOO 坐坐派对 搪胶毛绒盲盒 端盒',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: badSeat }), fullCatalogPool, 'ok', policy);
+      assert.notEqual(res.confidence, 'MATCHED', `must reject unsafe box-set listing: ${badSeat}`);
+    }
+
+    // 3d) 非毛绒端盒 SKU 不得匹配含毛绒公仔的 BOX_SET+PLUSH 报价
+    const plushOnNonPlush = classifyOffer(
+      makeOffer({ title: '泡泡玛特 SKULLPANDA 漫相集 毛绒公仔 端盒' }),
+      [spBoxSetProd],
+      'ok',
+      policy,
+    );
+    assert.equal(plushOnNonPlush.confidence, 'UNMATCHED');
+    assert.equal(plushOnNonPlush.reason, 'all_vetoed');
+
+    // 3e) 若同品牌同系列存在多个 IP 的端盒竞争，省略 IP 时必须落入 ambiguous_margin
+    const competingBoxPool = [
+      seatBoxSetProd,
+      extractProductSignals({
+        id: 'prod-dimoo-seat-box6',
+        name: 'DIMOO 坐坐派对搪胶毛绒盲盒（端盒6只）',
+        aliases: [],
+        category: 'BLIND_BOX',
+        series: 'DIMOO 坐坐派对',
+        modelCode: 'DIMOO-SEAT-BOX6',
+        barcode: null,
+        officialPriceCents: 59400,
+        brand: { name: 'POP MART', nameZh: '泡泡玛特' },
+      }),
+    ];
+    const tieSeatRes = classifyOffer(
+      makeOffer({ title: seatListingA }),
+      competingBoxPool,
+      'ok',
+      policy,
+    );
+    assert.equal(tieSeatRes.confidence, 'AMBIGUOUS');
+    assert.equal(tieSeatRes.reason, 'ambiguous_margin');
+  });
 });

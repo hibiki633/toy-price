@@ -30,6 +30,8 @@ const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
+const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
+const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
 const ALL_SYNC_STAGES: readonly SnapshotSyncStage[] = [
   'discover',
   'sync_listings',
@@ -146,10 +148,16 @@ export function buildDiscoverKeyword(name?: string | null, modelCode?: string | 
         .replace(/\s+/g, ' ')
         .trim()
     : '';
-  const keywordFromName =
-    cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)
-      ? `${cleanedName} 端盒`
-      : cleanedName;
+  let keywordFromName = cleanedName;
+  if (cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)) {
+    const relaxedBoxSetBase = cleanedName
+      .replace(BOX_SET_VERBOSE_PREFIX_REGEX, '')
+      .replace(BOX_SET_VERBOSE_SUFFIX_REGEX, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const boxSetBase = relaxedBoxSetBase.length >= 2 ? relaxedBoxSetBase : cleanedName;
+    keywordFromName = `${boxSetBase} 端盒`;
+  }
   const fallbackModelCode = typeof modelCode === 'string' ? modelCode.trim() : '';
   const chosen = keywordFromName || fallbackModelCode;
   return chosen.slice(0, MAX_DISCOVER_KEYWORD_LENGTH).trim();

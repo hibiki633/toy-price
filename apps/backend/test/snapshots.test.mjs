@@ -52,9 +52,14 @@ describe('SnapshotsService', () => {
         expected: 'SKULLPANDA 漫相集系列盲盒 端盒',
       },
       {
+        name: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒（单盒）',
+        modelCode: 'LABUBU-SEAT-01',
+        expected: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒',
+      },
+      {
         name: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒（端盒6只）',
         modelCode: 'LABUBU-SEAT-BOX',
-        expected: 'THE MONSTERS 坐坐派对搪胶毛绒盲盒 端盒',
+        expected: '坐坐派对 端盒',
       },
       {
         name: 'SKULLPANDA 温度系列盲盒（单盒）',

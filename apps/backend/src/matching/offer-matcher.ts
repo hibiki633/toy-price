@@ -509,10 +509,11 @@ export function parseBlindBoxSignals(title: string): BlindBoxSignals {
 
   const internalConflicts: string[] = [];
   if (uniqueIps.length > 1) internalConflicts.push('multi_ip');
-  if (
-    uniqueSpecs.length > 1 &&
-    !(uniqueSpecs.includes('MINI_BEAN') && uniqueSpecs.includes('PENDANT'))
-  ) {
+  const isAllowedSpecPair =
+    uniqueSpecs.length === 2 &&
+    ((uniqueSpecs.includes('MINI_BEAN') && uniqueSpecs.includes('PENDANT')) ||
+      (uniqueSpecs.includes('BOX_SET') && uniqueSpecs.includes('PLUSH')));
+  if (uniqueSpecs.length > 1 && !isAllowedSpecPair) {
     internalConflicts.push('multi_spec');
   }
   if (determinacies.length > 1) internalConflicts.push('multi_determinacy');
@@ -715,11 +716,18 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       structured?.brandKey ??
       parsedName.brandKey ??
       resolveBrandKeyFromProduct(product, 'BLIND_BOX');
+    const derivedSeriesKey =
+      parsedSeries.seriesKey &&
+      /^\d+%$/.test(parsedSeries.seriesKey) &&
+      parsedName.seriesKey &&
+      parsedName.seriesKey.includes(parsedSeries.seriesKey) &&
+      parsedName.seriesKey.length > parsedSeries.seriesKey.length
+        ? parsedName.seriesKey
+        : (parsedSeries.seriesKey ?? parsedName.seriesKey);
     const blindBox: BlindBoxSignals = {
       brandKey,
       ipKey: s?.ipKey ?? parsedSeries.ipKey ?? parsedName.ipKey,
-      seriesKey:
-        s?.seriesKey !== undefined ? s.seriesKey : (parsedSeries.seriesKey ?? parsedName.seriesKey),
+      seriesKey: s?.seriesKey !== undefined ? s.seriesKey : derivedSeriesKey,
       specs: s?.spec ? [s.spec] : parsedName.specs,
       determinacy: s?.determinacy !== undefined ? s.determinacy : parsedName.determinacy,
       edition: s?.edition !== undefined ? s.edition : parsedName.edition,
@@ -1004,6 +1012,14 @@ export function evaluateCandidate(
     if (ob.specs.length > 0 && pb.specs.length > 0 && !hasIntersection(ob.specs, pb.specs)) {
       hardVetoes.push('spec_mismatch');
     }
+    if (
+      ob.specs.includes('BOX_SET') &&
+      ob.specs.includes('PLUSH') &&
+      !pb.specs.includes('PLUSH') &&
+      !product.nameTokens.includes('毛绒')
+    ) {
+      hardVetoes.push('spec_mismatch');
+    }
     // 规格双向护栏：任一方为特殊非单盒规格而另一方缺省时硬否决
     if (ob.specs.length === 0 && pb.specs.some((s) => s !== 'SINGLE_BOX')) {
       hardVetoes.push('spec_missing_for_special_product');
@@ -1069,6 +1085,22 @@ export function evaluateCandidate(
       if (structural && status === 'match') structuralWeight += weight;
     };
 
+    const matchedSpecialSpec =
+      ob.specs.length > 0 &&
+      pb.specs.length > 0 &&
+      ob.specs.some((s) => s !== 'SINGLE_BOX' && pb.specs.includes(s));
+    const matchedBoxSet = ob.specs.includes('BOX_SET') && pb.specs.includes('BOX_SET');
+    const sameBrand = Boolean(ob.brandKey && pb.brandKey && ob.brandKey === pb.brandKey);
+    const allowOmittedIpBoxSet = Boolean(
+      !ob.ipKey &&
+      pb.ipKey &&
+      seriesExact &&
+      matchedBoxSet &&
+      sameBrand &&
+      pb.seriesKey &&
+      pb.seriesKey.length >= 3,
+    );
+
     // 1. 系列名（0.50）：双方均空不计入分母；单边缺失计入分母得 0；部分包含非强证据
     if (ob.seriesKey && pb.seriesKey) {
       if (seriesExact) {
@@ -1086,10 +1118,15 @@ export function evaluateCandidate(
       addDim('seriesKey', 'unknown', 0.5, 0, true);
     }
 
-    // 2. IP（0.25）：双方均空不计入分母；单边缺失计入分母得 0；不等已 Veto
+    // 1.5 特殊规格（0.15）：双方精确命中同一非单盒规格（如端盒/整箱/MEGA）时计入结构证据
+    if (matchedSpecialSpec) {
+      addDim('spec', 'match', 0.15, 0.15, true);
+    }
+
+    // 2. IP（0.25）：双方均空不计入分母；单边缺失计入分母得 0（同品牌+精确长系列名+端盒允许省略英文 IP 前缀）；不等已 Veto
     if (ob.ipKey && pb.ipKey) {
       addDim('ip', 'match', 0.25, 0.25, true);
-    } else if (ob.ipKey || pb.ipKey) {
+    } else if ((ob.ipKey || pb.ipKey) && !allowOmittedIpBoxSet) {
       addDim('ip', 'unknown', 0.25, 0, true);
     }
 
