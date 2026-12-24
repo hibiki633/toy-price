@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_API_URL = 'http://127.0.0.1:3000/api/v1';
 const DEFAULT_LIMIT = 10;
 const DEFAULT_DELAY_MS = 400;
+export const DEFAULT_PDD_CONSERVATIVE_LIMIT = 10;
+export const DEFAULT_PDD_CONSERVATIVE_DELAY_MS = 1200;
 const DEFAULT_TIMEOUT_MS = 30_000;
 // 后端 SearchProductsDto 限制 pageSize 最大为 50（MAX_PAGE_SIZE）
 const PRODUCTS_PAGE_SIZE = 50;
@@ -12,6 +14,64 @@ const MAX_PRODUCTS_PAGES = 200;
 const MAX_KEYWORD_LENGTH = 100;
 const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
+const PLATFORM_DISPLAY_ORDER = ['TAOBAO', 'PINDUODUO'];
+const PLATFORM_SHORT_LABELS = {
+  TAOBAO: 'TAOBAO',
+  PINDUODUO: 'PDD',
+};
+
+const CLI_URL_CRED_REGEX = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s@]+)@/g;
+const CLI_SIGNED_URL_REGEX =
+  /(https?:\/\/[^\s?]+)\?([^\s]*\b(?:sign|signature|client_secret|app_secret|access_token|token|secret|password|app_key|client_id)\s*=[^\s]*)/gi;
+const CLI_SENSITIVE_KV_REGEX =
+  /((?:[A-Za-z0-9_-]*(?:secret|token|password|passwd|pwd|api[_-]?key|app[_-]?key|client[_-]?id))|(?:(?<![A-Za-z0-9_-])(?:authorization|cookie|sign|signature)))(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,&;)}\]"']+)/gi;
+
+export const DISCOVER_HELP_TEXT = [
+  '用法: npm run db:discover -- [options]',
+  '',
+  '选项:',
+  '  --apply                 实际落库（默认 dry-run 演练，不写数据库）',
+  '  --limit <1..50>         全平台默认每关键词检索条数（默认 10）',
+  '  --taobao-limit <0..50>  覆盖淘宝单次检索条数（0 表示跳过淘宝；默认沿用 --limit）',
+  '  --pdd-limit <0..50>     覆盖拼多多单次检索条数（0 表示跳过拼多多；省略时保守封顶 min(--limit, 10)）',
+  '  --delay <0..60000>      目标关键词间基础间隔毫秒数（默认 400）',
+  '  --pdd-delay <0..60000>  拼多多启用时的目标间最小间隔毫秒数',
+  '  --keyword <text>        仅检索单个关键词（不传则遍历全部标准商品）',
+  '  --api-url <url>         后端 API 根地址（默认 http://127.0.0.1:3000/api/v1）',
+  '  -h, --help              显示此帮助信息',
+  '',
+  '按平台限流与延迟优先级说明:',
+  '  1. 淘宝条数: --taobao-limit > --limit（默认 10）。',
+  '  2. 拼多多条数: --pdd-limit > min(--limit, 10)（避免高 --limit 触发 PDD 限流）。',
+  '  3. 目标间隔 (ms):',
+  '     - 若 --pdd-limit 0（跳过拼多多），仅使用 --delay（默认 400ms）。',
+  '     - 若启用拼多多且显式指定 --pdd-delay，取 max(--delay, --pdd-delay)。',
+  '     - 若启用拼多多且省略 --pdd-delay：显式指定 --delay 时沿用 --delay；两者均省略时使用保守默认 1200ms。',
+].join('\n');
+
+/**
+ * CLI 端二次脱敏，防止上游或网络错误信息泄露密钥、令牌或完整签名 URL
+ */
+export function sanitizeCliError(raw, maxLength = 120) {
+  const text =
+    raw instanceof Error
+      ? raw.message || raw.name
+      : typeof raw === 'string'
+        ? raw
+        : String(raw ?? '');
+  const singleLine = text.replace(/\s+/g, ' ').trim();
+  if (!singleLine) {
+    return 'unknown';
+  }
+  const redacted = singleLine
+    .replace(CLI_URL_CRED_REGEX, '$1[REDACTED]@')
+    .replace(CLI_SIGNED_URL_REGEX, '$1?[REDACTED]')
+    .replace(CLI_SENSITIVE_KV_REGEX, '$1$2[REDACTED]');
+  if (redacted.length <= maxLength) {
+    return redacted;
+  }
+  return `${redacted.slice(0, Math.max(16, maxLength) - 3)}...`;
+}
 
 /**
  * 清洗商品名用于电商平台检索（须与后端 SnapshotsService 的 buildDiscoverKeyword 保持同步）
@@ -87,6 +147,9 @@ function loadAdminTokenFromEnv() {
 }
 
 function parseBoundedInt(raw, min, max, label) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw new Error(`参数 ${label} 缺少整数值`);
+  }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
     throw new Error(`参数 ${label} 必须为 ${min} 到 ${max} 之间的整数，收到: ${raw}`);
@@ -94,27 +157,58 @@ function parseBoundedInt(raw, min, max, label) {
   return parsed;
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = {
+    help: false,
     apply: false,
     limit: DEFAULT_LIMIT,
+    taobaoLimit: undefined,
+    pddLimit: undefined,
     delay: DEFAULT_DELAY_MS,
+    delayExplicit: false,
+    pddDelay: undefined,
     apiUrl: DEFAULT_API_URL,
     keyword: '',
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (token === '--apply') {
+    if (token === '--help' || token === '-h') {
+      options.help = true;
+    } else if (token === '--apply') {
       options.apply = true;
-    } else if (token === '--limit' && argv[i + 1]) {
+    } else if (token === '--limit') {
       options.limit = parseBoundedInt(argv[++i], 1, 50, '--limit');
     } else if (token.startsWith('--limit=')) {
       options.limit = parseBoundedInt(token.slice('--limit='.length), 1, 50, '--limit');
-    } else if (token === '--delay' && argv[i + 1]) {
+    } else if (token === '--taobao-limit') {
+      options.taobaoLimit = parseBoundedInt(argv[++i], 0, 50, '--taobao-limit');
+    } else if (token.startsWith('--taobao-limit=')) {
+      options.taobaoLimit = parseBoundedInt(
+        token.slice('--taobao-limit='.length),
+        0,
+        50,
+        '--taobao-limit',
+      );
+    } else if (token === '--pdd-limit') {
+      options.pddLimit = parseBoundedInt(argv[++i], 0, 50, '--pdd-limit');
+    } else if (token.startsWith('--pdd-limit=')) {
+      options.pddLimit = parseBoundedInt(token.slice('--pdd-limit='.length), 0, 50, '--pdd-limit');
+    } else if (token === '--delay') {
       options.delay = parseBoundedInt(argv[++i], 0, 60_000, '--delay');
+      options.delayExplicit = true;
     } else if (token.startsWith('--delay=')) {
       options.delay = parseBoundedInt(token.slice('--delay='.length), 0, 60_000, '--delay');
+      options.delayExplicit = true;
+    } else if (token === '--pdd-delay') {
+      options.pddDelay = parseBoundedInt(argv[++i], 0, 60_000, '--pdd-delay');
+    } else if (token.startsWith('--pdd-delay=')) {
+      options.pddDelay = parseBoundedInt(
+        token.slice('--pdd-delay='.length),
+        0,
+        60_000,
+        '--pdd-delay',
+      );
     } else if (token === '--api-url' && argv[i + 1]) {
       options.apiUrl = argv[++i].trim();
     } else if (token.startsWith('--api-url=')) {
@@ -128,6 +222,45 @@ function parseArgs(argv) {
 
   options.apiUrl = (options.apiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   return options;
+}
+
+/**
+ * 解析按平台最终生效的抓取条数与目标间延迟配置
+ */
+export function resolveEffectivePlatformConfig(options) {
+  const limit = Number.isFinite(options?.limit) ? options.limit : DEFAULT_LIMIT;
+  const taobaoLimit = options?.taobaoLimit !== undefined ? options.taobaoLimit : limit;
+  const pddLimit =
+    options?.pddLimit !== undefined
+      ? options.pddLimit
+      : Math.min(limit, DEFAULT_PDD_CONSERVATIVE_LIMIT);
+  const baseDelay = Number.isFinite(options?.delay) ? options.delay : DEFAULT_DELAY_MS;
+  const pddActive = pddLimit > 0;
+
+  let effectiveDelay = baseDelay;
+  if (pddActive) {
+    if (options?.pddDelay !== undefined) {
+      effectiveDelay = Math.max(baseDelay, options.pddDelay);
+    } else if (options?.delayExplicit === false) {
+      effectiveDelay = Math.max(baseDelay, DEFAULT_PDD_CONSERVATIVE_DELAY_MS);
+    }
+  }
+
+  const limitByPlatform = {};
+  if (options?.taobaoLimit !== undefined || taobaoLimit !== limit) {
+    limitByPlatform.TAOBAO = taobaoLimit;
+  }
+  if (options?.pddLimit !== undefined || pddLimit !== limit) {
+    limitByPlatform.PINDUODUO = pddLimit;
+  }
+
+  return {
+    limit,
+    taobaoLimit,
+    pddLimit,
+    effectiveDelay,
+    limitByPlatform: Object.keys(limitByPlatform).length > 0 ? limitByPlatform : undefined,
+  };
 }
 
 function sleep(ms) {
@@ -205,19 +338,21 @@ async function fetchAllProducts(apiUrl) {
   return allItems;
 }
 
-async function discoverKeyword(apiUrl, adminToken, keyword, limit, apply) {
+async function discoverKeyword(apiUrl, adminToken, keyword, limit, apply, requestOptions = {}) {
   const headers = {
     'content-type': 'application/json',
     ...(adminToken ? { 'x-admin-token': adminToken } : {}),
   };
+  const body = {
+    keyword,
+    limitPerPlatform: limit,
+    dryRun: !apply,
+    ...(requestOptions?.limitByPlatform ? { limitByPlatform: requestOptions.limitByPlatform } : {}),
+  };
   return fetchJson(`${apiUrl}/matching/discover`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      keyword,
-      limitPerPlatform: limit,
-      dryRun: !apply,
-    }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -477,10 +612,149 @@ export function classifyMatchBreakdown(report, targetProductId) {
   };
 }
 
-export function formatDiscoverRow(target, breakdown) {
+function getOrderedPlatformKeys(byPlatform) {
+  if (!byPlatform || typeof byPlatform !== 'object') {
+    return [];
+  }
+  const present = Object.keys(byPlatform).filter(
+    (k) => byPlatform[k] && typeof byPlatform[k] === 'object',
+  );
+  const ordered = [];
+  for (const preferred of PLATFORM_DISPLAY_ORDER) {
+    if (present.includes(preferred)) {
+      ordered.push(preferred);
+    }
+  }
+  for (const key of present) {
+    if (!ordered.includes(key)) {
+      ordered.push(key);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * 格式化单目标的按平台状态片段：
+ * 仅当任一平台失败、返回 0 条、被跳过或触发重试时返回非空字符串（如 TAOBAO=30(ok), PDD=0(err:RATE_LIMIT)）
+ */
+export function formatPlatformStatusInline(byPlatform) {
+  const keys = getOrderedPlatformKeys(byPlatform);
+  if (keys.length === 0) {
+    return '';
+  }
+
+  const hasNotableState = keys.some((key) => {
+    const stat = byPlatform[key];
+    const rawCount = Number(stat?.rawCount ?? 0);
+    const retryCount = Number(stat?.retryCount ?? 0);
+    return stat?.status !== 'ok' || rawCount === 0 || retryCount > 0;
+  });
+
+  if (!hasNotableState) {
+    return '';
+  }
+
+  return keys
+    .map((key) => {
+      const stat = byPlatform[key];
+      const label = PLATFORM_SHORT_LABELS[key] ?? key;
+      const rawCount = Number(stat?.rawCount ?? 0);
+      const retryCount = Number(stat?.retryCount ?? 0);
+      const retrySuffix = retryCount > 0 ? `,r=${retryCount}` : '';
+
+      if (stat?.status === 'ok') {
+        return `${label}=${rawCount}(ok${retrySuffix})`;
+      }
+      if (stat?.status === 'skipped') {
+        const reason = stat?.errorCode ? `skip:${stat.errorCode}` : 'skip';
+        return `${label}=${rawCount}(${reason})`;
+      }
+      const code = stat?.errorCode || 'ERR';
+      return `${label}=${rawCount}(err:${code}${retrySuffix})`;
+    })
+    .join(', ');
+}
+
+export function accumulateByPlatform(byPlatformTotals, reportByPlatform) {
+  const keys = getOrderedPlatformKeys(reportByPlatform);
+  for (const platform of keys) {
+    const stat = reportByPlatform[platform];
+    if (!byPlatformTotals[platform]) {
+      byPlatformTotals[platform] = {
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        totalRaw: 0,
+        totalRetries: 0,
+        errorCounts: {},
+      };
+    }
+    const bucket = byPlatformTotals[platform];
+    const rawCount = Number(stat?.rawCount ?? 0);
+    const retryCount = Number(stat?.retryCount ?? 0);
+    bucket.totalRaw += Number.isFinite(rawCount) ? rawCount : 0;
+    bucket.totalRetries += Number.isFinite(retryCount) ? retryCount : 0;
+
+    if (stat?.status === 'ok') {
+      bucket.succeeded += 1;
+    } else if (stat?.status === 'skipped') {
+      bucket.skipped += 1;
+    } else {
+      bucket.failed += 1;
+      const code =
+        typeof stat?.errorCode === 'string' && stat.errorCode.trim()
+          ? stat.errorCode.trim()
+          : 'UNKNOWN_ERROR';
+      if (!bucket.errorCounts[code]) {
+        bucket.errorCounts[code] = {
+          count: 0,
+          sampleReason: stat?.errorMessage ? sanitizeCliError(stat.errorMessage, 80) : '',
+        };
+      }
+      bucket.errorCounts[code].count += 1;
+      if (!bucket.errorCounts[code].sampleReason && stat?.errorMessage) {
+        bucket.errorCounts[code].sampleReason = sanitizeCliError(stat.errorMessage, 80);
+      }
+    }
+  }
+}
+
+export function formatByPlatformSummary(byPlatformTotals) {
+  const keys = getOrderedPlatformKeys(byPlatformTotals);
+  if (keys.length === 0) {
+    return [];
+  }
+
+  const lines = [
+    '[db:discover] 平台汇总 (byPlatform):',
+    'platform | succeeded | failed | skipped | totalRaw | totalRetries | topErrors',
+  ];
+
+  for (const platform of keys) {
+    const bucket = byPlatformTotals[platform];
+    const topErrors = Object.entries(bucket.errorCounts ?? {})
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 3)
+      .map(([code, info]) =>
+        info.sampleReason
+          ? `${code}(${info.count}: ${info.sampleReason})`
+          : `${code}(${info.count})`,
+      );
+    const topErrorsStr = topErrors.length > 0 ? topErrors.join(', ') : '-';
+    lines.push(
+      `${platform} | ${bucket.succeeded} | ${bucket.failed} | ${bucket.skipped} | ${bucket.totalRaw} | ${bucket.totalRetries} | ${topErrorsStr}`,
+    );
+  }
+
+  return lines;
+}
+
+export function formatDiscoverRow(target, breakdown, byPlatform) {
   const targetCol = breakdown.targetResolved ? String(breakdown.targetMatched) : 'unknown';
   const crossCol = breakdown.targetResolved ? String(breakdown.crossMatched) : 'unknown';
-  return `${target.name} | ${target.keyword} | ${breakdown.input} | ${breakdown.matched} | ${targetCol} | ${crossCol} | ${breakdown.persisted} | ${breakdown.coversUpdated}`;
+  const base = `${target.name} | ${target.keyword} | ${breakdown.input} | ${breakdown.matched} | ${targetCol} | ${crossCol} | ${breakdown.persisted} | ${breakdown.coversUpdated}`;
+  const inlinePlatforms = formatPlatformStatusInline(byPlatform);
+  return inlinePlatforms ? `${base} | ${inlinePlatforms}` : base;
 }
 
 export function formatDiscoverSummary(totals, modeLabel) {
@@ -521,8 +795,15 @@ export async function runDiscover(options, deps = {}) {
   const adminToken = deps.adminToken ?? loadAdminTokenFromEnv();
   const modeLabel = options.apply ? 'APPLY' : 'DRY-RUN';
 
+  if (options.help) {
+    log(DISCOVER_HELP_TEXT);
+    return { targets: [], totals: null };
+  }
+
+  const effective = resolveEffectivePlatformConfig(options);
+
   log(
-    `[db:discover] 启动模式=${modeLabel} apiUrl=${options.apiUrl} limit=${options.limit} delay=${options.delay}ms`,
+    `[db:discover] 启动模式=${modeLabel} apiUrl=${options.apiUrl} limit=${effective.limit} taobaoLimit=${effective.taobaoLimit} pddLimit=${effective.pddLimit} delay=${effective.effectiveDelay}ms`,
   );
 
   let targets;
@@ -538,7 +819,7 @@ export async function runDiscover(options, deps = {}) {
       const products = await fetchProducts(options.apiUrl);
       resolved = resolveTargetProduct(keyword, products);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeCliError(error);
       warn(
         `[db:discover] 警告: 反查标准商品失败，将仅展示总命中（target/cross 标示为 unknown）: ${message}`,
       );
@@ -578,6 +859,7 @@ export async function runDiscover(options, deps = {}) {
     unknownProductIdMatched: 0,
     persisted: 0,
     coversUpdated: 0,
+    byPlatform: {},
   };
 
   for (const target of targets) {
@@ -595,8 +877,9 @@ export async function runDiscover(options, deps = {}) {
         options.apiUrl,
         adminToken,
         target.keyword,
-        options.limit,
+        effective.limit,
         options.apply,
+        effective.limitByPlatform ? { limitByPlatform: effective.limitByPlatform } : undefined,
       );
       const breakdown = classifyMatchBreakdown(report, target.targetProductId);
 
@@ -612,19 +895,27 @@ export async function runDiscover(options, deps = {}) {
       totals.persisted += breakdown.persisted;
       totals.coversUpdated += breakdown.coversUpdated;
 
-      log(formatDiscoverRow(target, breakdown));
+      if (report?.byPlatform) {
+        accumulateByPlatform(totals.byPlatform, report.byPlatform);
+      }
+
+      log(formatDiscoverRow(target, breakdown, report?.byPlatform));
     } catch (error) {
       totals.failed += 1;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeCliError(error, 200);
       logError(`${target.name} | ${target.keyword} | ERROR: ${message}`);
     }
 
-    if (options.delay > 0 && i < targets.length - 1) {
-      await sleepFn(options.delay);
+    if (effective.effectiveDelay > 0 && i < targets.length - 1) {
+      await sleepFn(effective.effectiveDelay);
     }
   }
 
   log(formatDiscoverSummary(totals, modeLabel));
+  const platformSummaryLines = formatByPlatformSummary(totals.byPlatform);
+  for (const line of platformSummaryLines) {
+    log(line);
+  }
   if (totals.unresolvedTargets > 0) {
     log(
       `[db:discover] 提示: 有 ${totals.unresolvedTargets} 个检索目标未能反查到唯一标准商品，表格中 target/cross 以 unknown 标示且不计入 targetMatched/crossMatched`,
@@ -648,10 +939,7 @@ const isDirectRun =
 
 if (isDirectRun) {
   main().catch((error) => {
-    console.error(
-      '[db:discover] 执行失败:',
-      error instanceof Error ? error.message : String(error),
-    );
+    console.error('[db:discover] 执行失败:', sanitizeCliError(error, 200));
     process.exit(1);
   });
 }

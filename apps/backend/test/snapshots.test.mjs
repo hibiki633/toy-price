@@ -1222,4 +1222,98 @@ describe('SnapshotsService', () => {
       true,
     );
   });
+
+  it('tracks discover report.byPlatform failures in /snapshots/status without changing response schema', async () => {
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [{ id: 'p1', name: 'MG 自由高达 2.0', modelCode: 'ZGMF-X10A' }];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [
+        { platform: 'TAOBAO', configured: true },
+        { platform: 'PINDUODUO', configured: true },
+      ],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+    };
+    const offerClassifyService = {
+      async discoverAndClassify() {
+        return {
+          totalInput: 5,
+          matched: [],
+          ambiguous: [],
+          unmatched: [],
+          rejected: [],
+          persistedCount: 0,
+          snapshotsUpserted: 0,
+          warnings: [],
+          byPlatform: {
+            TAOBAO: {
+              platform: 'TAOBAO',
+              status: 'ok',
+              rawCount: 5,
+              durationMs: 80,
+              retryCount: 0,
+            },
+            PINDUODUO: {
+              platform: 'PINDUODUO',
+              status: 'error',
+              rawCount: 0,
+              durationMs: 250,
+              retryCount: 2,
+              errorCode: 'RATE_LIMIT',
+              errorMessage: 'rate limit client_secret=SHOULD_NOT_LEAK',
+            },
+          },
+        };
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ SNAPSHOT_DISCOVER_ENABLED: 'true' }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      offerClassifyService,
+    );
+
+    const summary = await service.runScheduledSync(new Date('2026-12-24T08:00:00Z'));
+    assert.equal(summary.failureBreakdown?.byPlatform?.PINDUODUO, 1);
+    assert.equal(summary.failureBreakdown?.byPlatform?.TAOBAO, undefined);
+
+    const status = service.getStatus();
+    assert.equal(status.failures.byPlatform.TAOBAO.totalChecks, 1);
+    assert.equal(status.failures.byPlatform.TAOBAO.totalFailures, 0);
+    assert.equal(status.failures.byPlatform.PINDUODUO.totalChecks, 1);
+    assert.equal(status.failures.byPlatform.PINDUODUO.totalFailures, 1);
+    assert.equal(status.failures.byPlatform.PINDUODUO.consecutiveFailures, 1);
+    assert.equal(
+      status.failures.byPlatform.PINDUODUO.lastError?.includes('SHOULD_NOT_LEAK'),
+      false,
+    );
+  });
 });

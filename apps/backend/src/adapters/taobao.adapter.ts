@@ -3,8 +3,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrencyCode, ItemCondition, JumpType, PlatformCode } from '@toy-price/api-types';
 import { yuanToCents } from '@toy-price/shared';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
+  AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
   PlatformAdapter,
@@ -476,20 +478,66 @@ export class TaobaoAdapter implements PlatformAdapter {
   }
 
   async searchByKeyword(keyword: string, limit = 10): Promise<NormalizedOffer[]> {
+    const result = await this.searchByKeywordWithMeta(keyword, limit);
+    return result.offers;
+  }
+
+  async searchByKeywordWithMeta(keyword: string, limit = 10): Promise<AdapterSearchResult> {
+    const startedAtMs = Date.now();
     const normalizedKeyword = typeof keyword === 'string' ? keyword.trim() : '';
     if (!normalizedKeyword) {
-      return [];
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'EMPTY_KEYWORD',
+        },
+      };
     }
     if (!Number.isFinite(limit) || limit <= 0) {
-      return [];
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'LIMIT_ZERO',
+        },
+      };
     }
     const safeLimit = Math.floor(limit);
     if (safeLimit <= 0) {
-      return [];
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'LIMIT_ZERO',
+        },
+      };
     }
     if (!this.isConfigured) {
       this.logger.debug(`TaobaoAdapter 未配置凭据或已停用，跳过关键词检索: ${normalizedKeyword}`);
-      return [];
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'NOT_CONFIGURED',
+        },
+      };
     }
 
     const adzoneId = this.configService.get<string>('TAOBAO_ADZONE_ID')?.trim() ?? '';
@@ -501,13 +549,43 @@ export class TaobaoAdapter implements PlatformAdapter {
       platform: '2',
     };
 
-    const data = await this.request('taobao.tbk.dg.material.optional.upgrade', businessParams);
-    const rawItems = data?.tbk_dg_material_optional_upgrade_response?.result_list?.map_data;
+    const outcome = await this.requestWithOutcome(
+      'taobao.tbk.dg.material.optional.upgrade',
+      businessParams,
+    );
+    const durationMs = Math.max(0, Date.now() - startedAtMs);
+    if (!outcome.ok) {
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'error',
+          rawCount: 0,
+          durationMs,
+          retryCount: 0,
+          errorCode: outcome.errorCode,
+          errorMessage: outcome.errorMessage,
+        },
+      };
+    }
+
+    const rawItems = outcome.data?.tbk_dg_material_optional_upgrade_response?.result_list?.map_data;
     const items = Array.isArray(rawItems) ? rawItems : [];
-    return items
+    const offers = items
       .map(mapTaobaoItemToOffer)
       .filter((offer): offer is NormalizedOffer => offer !== null)
       .slice(0, safeLimit);
+
+    return {
+      offers,
+      stat: {
+        platform: this.platform,
+        status: 'ok',
+        rawCount: offers.length,
+        durationMs,
+        retryCount: 0,
+      },
+    };
   }
 
   async fetchByExternalId(
@@ -587,6 +665,16 @@ export class TaobaoAdapter implements PlatformAdapter {
     method: string,
     businessParams: Record<string, string>,
   ): Promise<TaobaoApiResponse | null> {
+    const outcome = await this.requestWithOutcome(method, businessParams);
+    return outcome.ok ? outcome.data : null;
+  }
+
+  private async requestWithOutcome(
+    method: string,
+    businessParams: Record<string, string>,
+  ): Promise<
+    { ok: true; data: TaobaoApiResponse } | { ok: false; errorCode: string; errorMessage: string }
+  > {
     const appKey = this.configService.get<string>('TAOBAO_APP_KEY')?.trim() ?? '';
     const appSecret = this.configService.get<string>('TAOBAO_APP_SECRET')?.trim() ?? '';
     const apiUrl =
@@ -617,28 +705,50 @@ export class TaobaoAdapter implements PlatformAdapter {
       });
 
       if (!response.ok) {
+        const errorCode =
+          response.status === 429
+            ? 'HTTP_429'
+            : response.status >= 500
+              ? `HTTP_${response.status}`
+              : `HTTP_${response.status}`;
+        const errorMessage = `HTTP ${response.status}`;
         this.logger.warn(`Taobao API HTTP ${response.status} (${method})`);
-        return null;
+        return { ok: false, errorCode, errorMessage };
       }
 
       const rawPayload: unknown = await response.json();
       if (!isPlainRecord(rawPayload)) {
         this.logger.warn(`Taobao API 响应结构异常 (${method})`);
-        return null;
+        return { ok: false, errorCode: 'INVALID_RESPONSE', errorMessage: '响应结构异常' };
       }
       const payload = rawPayload as TaobaoApiResponse;
       if (isPlainRecord(payload.error_response)) {
         const err = payload.error_response;
+        const rawMessage = err.sub_msg ?? err.msg ?? '未知错误';
+        const errorMessage = sanitizeErrorSummary(rawMessage);
+        const combined = `${err.code ?? ''} ${err.sub_code ?? ''} ${rawMessage}`;
+        const errorCode = /rate[_\s-]?limit|qps|flow|限流|频次|频率|accesscontrol\.limited/i.test(
+          combined,
+        )
+          ? 'RATE_LIMIT'
+          : err.code !== undefined
+            ? `TAOBAO_${err.code}`
+            : 'TAOBAO_API_ERROR';
         this.logger.warn(
-          `Taobao API 错误 (${method}): [${err.code ?? ''}/${err.sub_code ?? ''}] ${err.sub_msg ?? err.msg ?? '未知错误'}`,
+          `Taobao API 错误 (${method}): [${err.code ?? ''}/${err.sub_code ?? ''}] ${errorMessage}`,
         );
-        return null;
+        return { ok: false, errorCode, errorMessage };
       }
-      return payload;
+      return { ok: true, data: payload };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`Taobao API 请求失败 (${method}): ${message}`);
-      return null;
+      const errorMessage = sanitizeErrorSummary(error);
+      const isTimeout =
+        (error instanceof Error &&
+          (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+        /timeout|timed\s*out/i.test(errorMessage);
+      const errorCode = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+      this.logger.warn(`Taobao API 请求失败 (${method}): ${errorMessage}`);
+      return { ok: false, errorCode, errorMessage };
     }
   }
 }

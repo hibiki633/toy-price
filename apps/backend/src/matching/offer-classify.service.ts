@@ -59,6 +59,7 @@ export interface ClassifyBatchOptions {
   manualLockedKeys?: ReadonlySet<string>;
   policyOverrides?: Partial<MatchPolicy>;
   filterOptions?: OfferFilterOptions;
+  limitByPlatform?: Partial<Record<PlatformCode, number>>;
 }
 
 function computeMedian(values: readonly number[]): number | null {
@@ -120,13 +121,30 @@ export class OfferClassifyService {
   }
 
   /**
-   * 按关键词检索各平台并立即进行自动归类
+   * 按关键词检索各平台并立即进行自动归类（附带按平台可观测统计 byPlatform）
    */
   async discoverAndClassify(
     keyword: string,
     limitPerPlatform = 5,
     options: ClassifyBatchOptions = {},
   ): Promise<ClassifyReport> {
+    const searchOptions = options.limitByPlatform
+      ? { limitByPlatform: options.limitByPlatform }
+      : undefined;
+
+    if (typeof this.adaptersService.searchAllRawWithStats === 'function') {
+      const { offers, byPlatform } = await this.adaptersService.searchAllRawWithStats(
+        keyword,
+        limitPerPlatform,
+        searchOptions,
+      );
+      const report = await this.classifyOffers(offers, options);
+      return {
+        ...report,
+        byPlatform,
+      };
+    }
+
     const offers = await this.adaptersService.searchAllRaw(keyword, limitPerPlatform);
     return this.classifyOffers(offers, options);
   }

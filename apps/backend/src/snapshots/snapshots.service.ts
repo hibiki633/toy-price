@@ -11,12 +11,13 @@ import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types'
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
 import { OfferClassifyService } from '../matching/offer-classify.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 
-export { normalizeSnapshotDate };
+export { normalizeSnapshotDate, sanitizeErrorSummary };
 
 const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_DISCOVER_LIMIT_PER_PLATFORM = 5;
@@ -24,17 +25,11 @@ const MAX_DISCOVER_LIMIT_PER_PLATFORM = 50;
 const MAX_DISCOVER_KEYWORD_LENGTH = 100;
 const DEFAULT_PLATFORM_FAILURE_ALERT_THRESHOLD = 3;
 const DEFAULT_RUN_FAILURE_RATE_ALERT_THRESHOLD = 0.5;
-const DEFAULT_ERROR_SUMMARY_MAX_LENGTH = 200;
 const SNAPSHOT_LOCK_KEY = 'snapshots:sync:lock';
 const SNAPSHOT_LOCK_TTL_SECONDS = 300;
 const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
-const URL_CREDENTIALS_REGEX = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s@]+)@/g;
-const AUTH_SCHEME_TOKEN_REGEX = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
-const SECRET_PREFIX_TOKEN_REGEX = /\b(?:sk|pk|ghp|gho|xoxb|xoxp)-[A-Za-z0-9_-]{8,}\b/g;
-const SENSITIVE_KEY_VALUE_REGEX =
-  /((?:[A-Za-z0-9_-]*(?:secret|token|password|passwd|pwd|api[_-]?key|private[_-]?key|access[_-]?key|app[_-]?key))|(?:(?<![A-Za-z0-9_-])(?:authorization|cookie|set-cookie|sign|signature)))(["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|(?:(?:Bearer|Basic)\s+)?([^\s,&;)}\]"']+))/gi;
 const ALL_SYNC_STAGES: readonly SnapshotSyncStage[] = [
   'discover',
   'sync_listings',
@@ -158,48 +153,6 @@ export function buildDiscoverKeyword(name?: string | null, modelCode?: string | 
   const fallbackModelCode = typeof modelCode === 'string' ? modelCode.trim() : '';
   const chosen = keywordFromName || fallbackModelCode;
   return chosen.slice(0, MAX_DISCOVER_KEYWORD_LENGTH).trim();
-}
-
-/**
- * 将异常对象归一化为单行、脱敏、截断后的错误摘要，防止日志或状态接口泄漏凭据、密钥或 .env 值
- */
-export function sanitizeErrorSummary(
-  error: unknown,
-  maxLength = DEFAULT_ERROR_SUMMARY_MAX_LENGTH,
-): string {
-  const raw =
-    error instanceof Error
-      ? error.message || error.name
-      : typeof error === 'string'
-        ? error
-        : String(error ?? '');
-  const singleLine = raw.replace(/\s+/g, ' ').trim();
-  if (!singleLine) {
-    return 'unknown error';
-  }
-
-  const redacted = singleLine
-    .replace(URL_CREDENTIALS_REGEX, '$1[REDACTED]@')
-    .replace(AUTH_SCHEME_TOKEN_REGEX, '$1 [REDACTED]')
-    .replace(
-      SENSITIVE_KEY_VALUE_REGEX,
-      (_match, key: string, sep: string, dq?: string, sq?: string) => {
-        if (dq !== undefined) {
-          return `${key}${sep}"[REDACTED]"`;
-        }
-        if (sq !== undefined) {
-          return `${key}${sep}'[REDACTED]'`;
-        }
-        return `${key}${sep}[REDACTED]`;
-      },
-    )
-    .replace(SECRET_PREFIX_TOKEN_REGEX, '[REDACTED]');
-
-  const safeMax = Number.isFinite(maxLength) && maxLength >= 16 ? Math.trunc(maxLength) : 200;
-  if (redacted.length <= safeMax) {
-    return redacted;
-  }
-  return `${redacted.slice(0, safeMax - 3)}...`;
 }
 
 export type SnapshotSyncStage =
@@ -886,6 +839,30 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               );
               discoveredMatched += report.matched.length;
               discoveredPersisted += report.persistedCount;
+              if (report.byPlatform) {
+                const checkedAt = new Date().toISOString();
+                for (const stat of Object.values(report.byPlatform)) {
+                  if (!stat || stat.status === 'skipped') {
+                    continue;
+                  }
+                  const pStats = this.getOrCreatePlatformStats(stat.platform);
+                  pStats.totalChecks += 1;
+                  if (stat.status === 'ok') {
+                    pStats.consecutiveFailures = 0;
+                    pStats.lastSuccessAt = checkedAt;
+                  } else {
+                    const sanitizedErr = sanitizeErrorSummary(
+                      stat.errorMessage ?? stat.errorCode ?? 'platform discover error',
+                    );
+                    pStats.totalFailures += 1;
+                    pStats.consecutiveFailures += 1;
+                    pStats.lastFailureAt = checkedAt;
+                    pStats.lastError = sanitizedErr;
+                    runContext.byPlatform[stat.platform] =
+                      (runContext.byPlatform[stat.platform] ?? 0) + 1;
+                  }
+                }
+              }
               this.recordStageSuccess('discover');
             } catch (error) {
               errors += 1;

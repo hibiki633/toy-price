@@ -1,6 +1,6 @@
-import type { ToyCategory } from '@toy-price/api-types';
+import type { PlatformCode, ToyCategory } from '@toy-price/api-types';
 import type { RejectedOffer } from '../adapters/offer-filter';
-import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+import type { NormalizedOffer, PlatformSearchStat } from '../adapters/platform-adapter.interface';
 
 export type OfferCategory = 'GUNDAM' | 'BLIND_BOX' | 'UNKNOWN';
 
@@ -263,4 +263,5 @@ export interface ClassifyReport {
   readonly snapshotsUpserted: number;
   readonly coversUpdated?: number;
   readonly warnings: readonly string[];
+  readonly byPlatform?: Partial<Record<PlatformCode, PlatformSearchStat>>;
 }

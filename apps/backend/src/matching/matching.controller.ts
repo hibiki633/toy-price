@@ -24,6 +24,7 @@ export class MatchingController {
       dryRun: dto.dryRun !== false,
       allowRebind: dto.allowRebind === true,
       writeSnapshots: dto.writeSnapshots !== false,
+      ...(dto.limitByPlatform ? { limitByPlatform: dto.limitByPlatform } : {}),
     });
   }
 

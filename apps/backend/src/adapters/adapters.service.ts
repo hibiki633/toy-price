@@ -1,14 +1,62 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PlatformCode } from '@toy-price/api-types';
+import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { MockAdapter } from './mock.adapter';
 import { filterAndDedupeOffers, type OfferFilterOptions } from './offer-filter';
 import { PddAdapter } from './pdd.adapter';
 import type {
+  AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
   PlatformAdapter,
+  PlatformSearchStat,
+  SearchAllOptions,
+  SearchAllRawResult,
 } from './platform-adapter.interface';
 import { TaobaoAdapter } from './taobao.adapter';
+
+function inferAdapterErrorCode(reason: unknown): string {
+  if (reason && typeof reason === 'object') {
+    const record = reason as { code?: unknown; errorCode?: unknown; name?: unknown };
+    if (typeof record.errorCode === 'string' && record.errorCode.trim()) {
+      return record.errorCode.trim().toUpperCase();
+    }
+    if (record.name === 'TimeoutError' || record.name === 'AbortError') {
+      return 'TIMEOUT';
+    }
+    if (typeof record.code === 'string' && record.code.trim()) {
+      const normalized = record.code.trim().toUpperCase();
+      if (normalized === 'ETIMEDOUT' || normalized === 'UND_ERR_CONNECT_TIMEOUT') {
+        return 'TIMEOUT';
+      }
+      if (/^(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_SOCKET)$/.test(normalized)) {
+        return 'NETWORK_ERROR';
+      }
+      return normalized;
+    }
+  }
+  const message = reason instanceof Error ? reason.message : String(reason ?? '');
+  if (/429|rate[_\s-]?limit|qps|too\s+many\s+requests|限流|频次|频率/i.test(message)) {
+    return 'RATE_LIMIT';
+  }
+  if (/timeout|timed\s*out|aborted/i.test(message)) {
+    return 'TIMEOUT';
+  }
+  return 'ADAPTER_ERROR';
+}
+
+function normalizePlatformLimit(
+  platform: PlatformCode,
+  defaultLimit: number,
+  options?: SearchAllOptions,
+): number {
+  const override = options?.limitByPlatform?.[platform];
+  const candidate = override !== undefined ? override : defaultLimit;
+  if (!Number.isFinite(candidate)) {
+    return Math.max(0, Math.floor(defaultLimit));
+  }
+  return Math.max(0, Math.floor(candidate));
+}
 
 /** 跨平台适配器注册与调度服务 */
 @Injectable()
@@ -58,7 +106,7 @@ export class AdaptersService {
     try {
       return await adapter.fetchByExternalId(externalItemId);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeErrorSummary(error);
       this.logger.warn(`平台 ${platform} 拉取商品 ${externalItemId} 失败: ${message}`);
       return null;
     }
@@ -77,35 +125,147 @@ export class AdaptersService {
     try {
       return await adapter.generatePromotionJump(target);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeErrorSummary(error);
       this.logger.warn(`平台 ${platform} 生成推广跳转失败: ${message}`);
       return null;
     }
   }
 
-  /** 并行检索已配置平台原始报价（不执行 L0 过滤；单平台失败不影响其他平台；均未配置时回退 MockAdapter） */
-  async searchAllRaw(keyword: string, limitPerPlatform = 5): Promise<NormalizedOffer[]> {
-    const activeAdapters = Array.from(this.adapters.values()).filter((a) => a.isConfigured);
-    if (activeAdapters.length === 0) {
-      return this.mockAdapter.searchByKeyword(keyword, limitPerPlatform);
+  /**
+   * 并行检索已配置平台原始报价并返回按平台可观测统计（不执行 L0 过滤；单平台失败不影响其他平台；均未配置时回退 MockAdapter）
+   */
+  async searchAllRawWithStats(
+    keyword: string,
+    limitPerPlatform = 5,
+    options?: SearchAllOptions,
+  ): Promise<SearchAllRawResult> {
+    const byPlatform: Partial<Record<PlatformCode, PlatformSearchStat>> = {};
+    const entries = Array.from(this.adapters.entries());
+    const configuredEntries = entries.filter(([, adapter]) => adapter.isConfigured);
+
+    if (configuredEntries.length === 0) {
+      for (const [platform] of entries) {
+        byPlatform[platform] = {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'NOT_CONFIGURED',
+        };
+      }
+      const mockOffers = await this.mockAdapter.searchByKeyword(keyword, limitPerPlatform);
+      return { offers: mockOffers, byPlatform };
     }
 
-    const settled = await Promise.allSettled(
-      activeAdapters.map((adapter) => adapter.searchByKeyword(keyword, limitPerPlatform)),
-    );
+    const activeTasks: Array<{
+      platform: PlatformCode;
+      startedAtMs: number;
+      promise: Promise<AdapterSearchResult>;
+    }> = [];
 
+    for (const [platform, adapter] of entries) {
+      if (!adapter.isConfigured) {
+        byPlatform[platform] = {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'NOT_CONFIGURED',
+        };
+        continue;
+      }
+
+      const effectiveLimit = normalizePlatformLimit(platform, limitPerPlatform, options);
+      if (effectiveLimit <= 0) {
+        byPlatform[platform] = {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'LIMIT_ZERO',
+        };
+        continue;
+      }
+
+      const startedAtMs = Date.now();
+      const promise: Promise<AdapterSearchResult> =
+        typeof adapter.searchByKeywordWithMeta === 'function'
+          ? adapter.searchByKeywordWithMeta(keyword, effectiveLimit)
+          : adapter.searchByKeyword(keyword, effectiveLimit).then((offers) => ({
+              offers,
+              stat: {
+                platform,
+                status: 'ok' as const,
+                rawCount: offers.length,
+                durationMs: Math.max(0, Date.now() - startedAtMs),
+                retryCount: 0,
+              },
+            }));
+
+      activeTasks.push({ platform, startedAtMs, promise });
+    }
+
+    const settled = await Promise.allSettled(activeTasks.map((task) => task.promise));
     const offers: NormalizedOffer[] = [];
+
     settled.forEach((result, idx) => {
-      const adapter = activeAdapters[idx];
+      const task = activeTasks[idx];
+      if (!task) {
+        return;
+      }
+      const { platform, startedAtMs } = task;
       if (result.status === 'fulfilled') {
-        offers.push(...result.value);
+        const value = result.value;
+        const platformOffers = Array.isArray(value.offers) ? value.offers : [];
+        offers.push(...platformOffers);
+
+        const rawStat = value.stat;
+        const sanitizedMessage = rawStat.errorMessage
+          ? sanitizeErrorSummary(rawStat.errorMessage)
+          : undefined;
+        byPlatform[platform] = {
+          platform,
+          status: rawStat.status,
+          rawCount: Number.isFinite(rawStat.rawCount) ? rawStat.rawCount : platformOffers.length,
+          durationMs: Number.isFinite(rawStat.durationMs)
+            ? Math.max(0, rawStat.durationMs)
+            : Math.max(0, Date.now() - startedAtMs),
+          retryCount: Number.isFinite(rawStat.retryCount) ? Math.max(0, rawStat.retryCount) : 0,
+          ...(rawStat.errorCode ? { errorCode: rawStat.errorCode } : {}),
+          ...(sanitizedMessage ? { errorMessage: sanitizedMessage } : {}),
+        };
       } else {
-        const message =
-          result.reason instanceof Error ? result.reason.message : String(result.reason);
-        this.logger.warn(`平台 ${adapter?.platform ?? 'UNKNOWN'} 检索失败: ${message}`);
+        const durationMs = Math.max(0, Date.now() - startedAtMs);
+        const errorCode = inferAdapterErrorCode(result.reason);
+        const errorMessage = sanitizeErrorSummary(result.reason);
+        byPlatform[platform] = {
+          platform,
+          status: 'error',
+          rawCount: 0,
+          durationMs,
+          retryCount: 0,
+          errorCode,
+          errorMessage,
+        };
+        this.logger.warn(
+          `平台 ${platform} 检索失败 code=${errorCode} durationMs=${durationMs}: ${errorMessage}`,
+        );
       }
     });
 
+    return { offers, byPlatform };
+  }
+
+  /** 并行检索已配置平台原始报价（不执行 L0 过滤；单平台失败不影响其他平台；均未配置时回退 MockAdapter） */
+  async searchAllRaw(
+    keyword: string,
+    limitPerPlatform = 5,
+    options?: SearchAllOptions,
+  ): Promise<NormalizedOffer[]> {
+    const { offers } = await this.searchAllRawWithStats(keyword, limitPerPlatform, options);
     return offers;
   }
 
@@ -114,8 +274,9 @@ export class AdaptersService {
     keyword: string,
     limitPerPlatform = 5,
     filterOptions?: OfferFilterOptions,
+    searchOptions?: SearchAllOptions,
   ): Promise<NormalizedOffer[]> {
-    const offers = await this.searchAllRaw(keyword, limitPerPlatform);
+    const offers = await this.searchAllRaw(keyword, limitPerPlatform, searchOptions);
     if (!this.hasConfiguredAdapter()) {
       return offers;
     }

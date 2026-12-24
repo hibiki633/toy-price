@@ -2,13 +2,22 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
 import {
+  DEFAULT_PDD_CONSERVATIVE_DELAY_MS,
+  DEFAULT_PDD_CONSERVATIVE_LIMIT,
+  DISCOVER_HELP_TEXT,
   DISCOVER_TABLE_HEADER,
+  accumulateByPlatform,
   buildCatalogTargets,
   classifyMatchBreakdown,
+  formatByPlatformSummary,
   formatDiscoverRow,
   formatDiscoverSummary,
+  formatPlatformStatusInline,
+  parseArgs,
+  resolveEffectivePlatformConfig,
   resolveTargetProduct,
   runDiscover,
+  sanitizeCliError,
 } from '../../../scripts/discover-catalog.mjs';
 
 function makeMatchedEntry(productId, offerKey = 'TAOBAO:1001') {
@@ -583,5 +592,211 @@ describe('discover-catalog runDiscover formatting and end-to-end orchestration',
     assert.equal(breakdown.targetMatched, 0);
     assert.equal(breakdown.crossMatched, 1);
     assert.equal(breakdown.unknownProductIdMatched, 0);
+  });
+});
+
+describe('discover-catalog CLI per-platform flags and byPlatform observability', () => {
+  it('parses --pdd-limit, --taobao-limit, --pdd-delay, and enforces precedence rules', () => {
+    // 1. 默认无参数：PDD 保守封顶 10，默认保守延迟 1200ms
+    const defaultParsed = parseArgs([]);
+    const defaultEff = resolveEffectivePlatformConfig(defaultParsed);
+    assert.equal(defaultEff.limit, 10);
+    assert.equal(defaultEff.taobaoLimit, 10);
+    assert.equal(defaultEff.pddLimit, DEFAULT_PDD_CONSERVATIVE_LIMIT);
+    assert.equal(defaultEff.effectiveDelay, DEFAULT_PDD_CONSERVATIVE_DELAY_MS);
+    assert.equal(defaultEff.limitByPlatform, undefined);
+
+    // 2. 高 --limit 30 且省略 --pdd-limit：自动保守限制 PDD=10，且显式 --delay 800 被尊重
+    const highLimitParsed = parseArgs(['--apply', '--limit', '30', '--delay', '800']);
+    const highLimitEff = resolveEffectivePlatformConfig(highLimitParsed);
+    assert.equal(highLimitParsed.apply, true);
+    assert.equal(highLimitEff.limit, 30);
+    assert.equal(highLimitEff.taobaoLimit, 30);
+    assert.equal(highLimitEff.pddLimit, 10);
+    assert.equal(highLimitEff.effectiveDelay, 800);
+    assert.deepEqual(highLimitEff.limitByPlatform, { PINDUODUO: 10 });
+
+    // 3. 显式 --pdd-limit 与 --pdd-delay：取 max(--delay, --pdd-delay)
+    const explicitPdd = parseArgs([
+      '--limit=30',
+      '--pdd-limit=15',
+      '--delay=500',
+      '--pdd-delay=1500',
+    ]);
+    const explicitEff = resolveEffectivePlatformConfig(explicitPdd);
+    assert.equal(explicitEff.taobaoLimit, 30);
+    assert.equal(explicitEff.pddLimit, 15);
+    assert.equal(explicitEff.effectiveDelay, 1500);
+    assert.deepEqual(explicitEff.limitByPlatform, { PINDUODUO: 15 });
+
+    // 4. --pdd-limit 0 跳过拼多多：仅使用 --delay，不叠加 --pdd-delay
+    const skipPdd = parseArgs([
+      '--limit',
+      '25',
+      '--pdd-limit',
+      '0',
+      '--delay',
+      '300',
+      '--pdd-delay',
+      '2000',
+    ]);
+    const skipPddEff = resolveEffectivePlatformConfig(skipPdd);
+    assert.equal(skipPddEff.pddLimit, 0);
+    assert.equal(skipPddEff.effectiveDelay, 300);
+    assert.deepEqual(skipPddEff.limitByPlatform, { PINDUODUO: 0 });
+
+    // 5. 仅拼多多补抓模式：--taobao-limit 0 --pdd-limit 12 --pdd-delay 1500
+    const pddOnly = parseArgs(['--taobao-limit', '0', '--pdd-limit', '12', '--pdd-delay', '1500']);
+    const pddOnlyEff = resolveEffectivePlatformConfig(pddOnly);
+    assert.equal(pddOnlyEff.taobaoLimit, 0);
+    assert.equal(pddOnlyEff.pddLimit, 12);
+    assert.equal(pddOnlyEff.effectiveDelay, 1500);
+    assert.deepEqual(pddOnlyEff.limitByPlatform, { TAOBAO: 0, PINDUODUO: 12 });
+
+    // 6. --help 输出包含优先级文档；越界参数抛错
+    assert.equal(parseArgs(['--help']).help, true);
+    assert.match(DISCOVER_HELP_TEXT, /--pdd-limit/);
+    assert.match(DISCOVER_HELP_TEXT, /--pdd-delay/);
+    assert.throws(() => parseArgs(['--pdd-limit', '51']), /--pdd-limit/);
+    assert.throws(() => parseArgs(['--pdd-limit']), /--pdd-limit/);
+    assert.throws(() => parseArgs(['--pdd-delay', '-1']), /--pdd-delay/);
+  });
+
+  it('formats per-target inline platform statuses and aggregate byPlatform summary with sanitized errors', () => {
+    // 全部正常且 rawCount > 0 且无重试 -> 不追加 inline 状态
+    assert.equal(
+      formatPlatformStatusInline({
+        TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 30, retryCount: 0 },
+        PINDUODUO: { platform: 'PINDUODUO', status: 'ok', rawCount: 10, retryCount: 0 },
+      }),
+      '',
+    );
+
+    // 单平台限流失败 -> 清晰输出平台状态与重试次数
+    const inlineErr = formatPlatformStatusInline({
+      TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 30, retryCount: 0 },
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'error',
+        rawCount: 0,
+        retryCount: 2,
+        errorCode: 'RATE_LIMIT',
+      },
+    });
+    assert.equal(inlineErr, 'TAOBAO=30(ok), PDD=0(err:RATE_LIMIT,r=2)');
+
+    // 单平台返回 0 条（无报错）-> 同样显式展示以区分无结果 vs 报错
+    const inlineZero = formatPlatformStatusInline({
+      TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 12, retryCount: 0 },
+      PINDUODUO: { platform: 'PINDUODUO', status: 'ok', rawCount: 0, retryCount: 0 },
+    });
+    assert.equal(inlineZero, 'TAOBAO=12(ok), PDD=0(ok)');
+
+    const totals = {};
+    accumulateByPlatform(totals, {
+      TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 30, retryCount: 0 },
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'error',
+        rawCount: 0,
+        retryCount: 2,
+        errorCode: 'RATE_LIMIT',
+        errorMessage: 'PDD限流 client_secret=LEAKED_SECRET sign=ABC123',
+      },
+    });
+    accumulateByPlatform(totals, {
+      TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 25, retryCount: 0 },
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        status: 'ok',
+        rawCount: 8,
+        retryCount: 1,
+      },
+    });
+
+    const lines = formatByPlatformSummary(totals);
+    assert.equal(lines.length, 4);
+    assert.match(lines[2], /^TAOBAO \| 2 \| 0 \| 0 \| 55 \| 0 \| -$/);
+    assert.match(lines[3], /^PINDUODUO \| 1 \| 1 \| 0 \| 8 \| 3 \| RATE_LIMIT\(1:/);
+    assert.equal(lines[3].includes('LEAKED_SECRET'), false);
+    assert.equal(lines[3].includes('ABC123'), false);
+    assert.equal(
+      sanitizeCliError('https://gw-api.pinduoduo.com/api/router?client_id=foo&sign=bar'),
+      'https://gw-api.pinduoduo.com/api/router?[REDACTED]',
+    );
+  });
+
+  it('passes limitByPlatform, applies effectiveDelay, and prints byPlatform summary in runDiscover', async () => {
+    const logs = [];
+    const sleeps = [];
+    const requestCalls = [];
+
+    const options = parseArgs([
+      '--limit',
+      '30',
+      '--pdd-limit',
+      '10',
+      '--delay',
+      '500',
+      '--pdd-delay',
+      '1500',
+    ]);
+
+    const result = await runDiscover(options, {
+      adminToken: 'tok',
+      fetchAllProducts: async () => [
+        { id: 'p-1', name: 'RG 自由高达' },
+        { id: 'p-2', name: 'MG 强袭自由' },
+      ],
+      discoverKeyword: async (_apiUrl, _token, keyword, limit, apply, reqOptions) => {
+        requestCalls.push({ keyword, limit, apply, reqOptions });
+        if (keyword === 'RG 自由高达') {
+          return {
+            totalInput: 30,
+            matched: [makeMatchedEntry('p-1', 'TAOBAO:1')],
+            persistedCount: 0,
+            coversUpdated: 0,
+            byPlatform: {
+              TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 30, retryCount: 0 },
+              PINDUODUO: {
+                platform: 'PINDUODUO',
+                status: 'error',
+                rawCount: 0,
+                retryCount: 2,
+                errorCode: 'RATE_LIMIT',
+                errorMessage: '[70031/] 调用频率超限',
+              },
+            },
+          };
+        }
+        return {
+          totalInput: 40,
+          matched: [makeMatchedEntry('p-2', 'TAOBAO:2')],
+          persistedCount: 0,
+          coversUpdated: 0,
+          byPlatform: {
+            TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 30, retryCount: 0 },
+            PINDUODUO: { platform: 'PINDUODUO', status: 'ok', rawCount: 10, retryCount: 1 },
+          },
+        };
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      log: (line) => logs.push(line),
+      warn: () => {},
+      error: () => {},
+    });
+
+    assert.deepEqual(sleeps, [1500]);
+    assert.deepEqual(requestCalls[0].reqOptions, { limitByPlatform: { PINDUODUO: 10 } });
+    assert.equal(result.totals.byPlatform.TAOBAO.succeeded, 2);
+    assert.equal(result.totals.byPlatform.PINDUODUO.failed, 1);
+    assert.equal(result.totals.byPlatform.PINDUODUO.totalRetries, 3);
+    assert.ok(logs.some((line) => line.includes('TAOBAO=30(ok), PDD=0(err:RATE_LIMIT,r=2)')));
+    assert.ok(logs.some((line) => line.includes('[db:discover] 平台汇总 (byPlatform):')));
+    assert.ok(
+      logs.some((line) => line.startsWith('PINDUODUO | 1 | 1 | 0 | 10 | 3 | RATE_LIMIT(1:')),
+    );
   });
 });

@@ -357,4 +357,89 @@ describe('OfferClassifyService', () => {
     assert.equal(harness.productUpdates.length, 0);
     assert.equal(harness.listingUpserts.length, 0);
   });
+
+  it('attaches byPlatform stats and forwards limitByPlatform when searchAllRawWithStats is available', async () => {
+    const statsCalls = [];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'prod-freedom-2',
+              name: 'MG 1/100 自由高达 Ver.2.0',
+              aliases: ['自由2.0'],
+              category: 'GUNDAM',
+              series: 'MG 1/100',
+              modelCode: 'ZGMF-X10A',
+              barcode: '4573102615886',
+              officialPriceCents: 23800,
+              brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRawWithStats(keyword, limitPerPlatform, options) {
+        statsCalls.push({ keyword, limitPerPlatform, options });
+        return {
+          offers: [makeOffer({ externalItemId: 'tb-stats-1', originalPriceAmount: 22900 })],
+          byPlatform: {
+            TAOBAO: {
+              platform: 'TAOBAO',
+              status: 'ok',
+              rawCount: 1,
+              durationMs: 120,
+              retryCount: 0,
+            },
+            PINDUODUO: {
+              platform: 'PINDUODUO',
+              status: 'error',
+              rawCount: 0,
+              durationMs: 310,
+              retryCount: 2,
+              errorCode: 'RATE_LIMIT',
+              errorMessage: '[70031/] 调用频率超限',
+            },
+          },
+        };
+      },
+      async searchAllRaw() {
+        throw new Error('should prefer searchAllRawWithStats');
+      },
+    };
+
+    const service = new OfferClassifyService(prisma, redis, adapters);
+    const report = await service.discoverAndClassify('MG 自由高达', 30, {
+      dryRun: true,
+      limitByPlatform: { PINDUODUO: 10 },
+    });
+
+    assert.equal(statsCalls.length, 1);
+    assert.deepEqual(statsCalls[0], {
+      keyword: 'MG 自由高达',
+      limitPerPlatform: 30,
+      options: { limitByPlatform: { PINDUODUO: 10 } },
+    });
+    assert.equal(report.matched.length, 1);
+    assert.equal(report.byPlatform?.TAOBAO?.status, 'ok');
+    assert.equal(report.byPlatform?.PINDUODUO?.status, 'error');
+    assert.equal(report.byPlatform?.PINDUODUO?.errorCode, 'RATE_LIMIT');
+    assert.equal(report.byPlatform?.PINDUODUO?.retryCount, 2);
+  });
 });

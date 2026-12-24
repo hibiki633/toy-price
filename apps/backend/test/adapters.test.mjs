@@ -12,7 +12,15 @@ import {
   normalizeTaobaoJumpUrl,
   signTaobaoParams,
 } from '../dist/adapters/taobao.adapter.js';
-import { PddAdapter, mapPddItemToOffer, signPddParams } from '../dist/adapters/pdd.adapter.js';
+import {
+  PddAdapter,
+  classifyPddErrorResponse,
+  classifyPddHttpStatus,
+  classifyPddNetworkError,
+  computePddRetryDelayMs,
+  mapPddItemToOffer,
+  signPddParams,
+} from '../dist/adapters/pdd.adapter.js';
 import { AdaptersService } from '../dist/adapters/adapters.service.js';
 
 function createConfig(values = {}) {
@@ -1475,5 +1483,353 @@ describe('platform adapters', () => {
       const result = await taobao.searchByKeyword('自由高达', 5);
       assert.deepEqual(result, []);
     }
+  });
+
+  it('exposes byPlatform stats with graceful degradation and sanitized errorMessage when one platform rejects', async () => {
+    const failingPdd = {
+      platform: 'PINDUODUO',
+      isConfigured: true,
+      async searchByKeyword() {
+        throw new Error(
+          'Rate limit exceeded for https://gw-api.pinduoduo.com/api/router?client_id=ID999&sign=DEADBEEF1234&client_secret=TOP_SECRET_PDD',
+        );
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+    const healthyTaobao = {
+      platform: 'TAOBAO',
+      isConfigured: true,
+      async searchByKeyword() {
+        return [
+          {
+            platform: 'TAOBAO',
+            externalItemId: 'tb-ok-1',
+            title: '万代 RG 自由高达',
+            condition: 'NEW',
+            currency: 'CNY',
+            originalPriceAmount: 16800,
+            inStock: true,
+            jumpType: 'H5_LINK',
+            jumpPayload: 'https://s.click.taobao.com/tb-ok-1',
+          },
+        ];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+
+    const service = new AdaptersService(healthyTaobao, failingPdd, new MockAdapter());
+    const result = await service.searchAllRawWithStats('自由高达', 10);
+
+    assert.equal(result.offers.length, 1);
+    assert.equal(result.offers[0].externalItemId, 'tb-ok-1');
+    assert.equal(result.byPlatform.TAOBAO?.status, 'ok');
+    assert.equal(result.byPlatform.TAOBAO?.rawCount, 1);
+    assert.equal(result.byPlatform.TAOBAO?.retryCount, 0);
+    assert.equal(typeof result.byPlatform.TAOBAO?.durationMs, 'number');
+
+    assert.equal(result.byPlatform.PINDUODUO?.status, 'error');
+    assert.equal(result.byPlatform.PINDUODUO?.rawCount, 0);
+    assert.equal(result.byPlatform.PINDUODUO?.errorCode, 'RATE_LIMIT');
+    assert.equal(result.byPlatform.PINDUODUO?.errorMessage?.includes('TOP_SECRET_PDD'), false);
+    assert.equal(result.byPlatform.PINDUODUO?.errorMessage?.includes('DEADBEEF1234'), false);
+    assert.equal(result.byPlatform.PINDUODUO?.errorMessage?.includes('[REDACTED]'), true);
+  });
+
+  it('supports limitByPlatform overrides and marks skipped platforms accurately in searchAllRawWithStats', async () => {
+    const calledLimits = {};
+    const taobao = {
+      platform: 'TAOBAO',
+      isConfigured: true,
+      async searchByKeyword(_kw, limit) {
+        calledLimits.TAOBAO = limit;
+        return [
+          {
+            platform: 'TAOBAO',
+            externalItemId: 'tb-1',
+            title: '商品1',
+            condition: 'NEW',
+            currency: 'CNY',
+            originalPriceAmount: 10000,
+            inStock: true,
+            jumpType: 'H5_LINK',
+            jumpPayload: 'https://item.taobao.com/item.htm?id=1',
+          },
+        ];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+    const pdd = {
+      platform: 'PINDUODUO',
+      isConfigured: true,
+      async searchByKeyword(_kw, limit) {
+        calledLimits.PINDUODUO = limit;
+        return [];
+      },
+      async fetchByExternalId() {
+        return null;
+      },
+    };
+
+    const service = new AdaptersService(taobao, pdd, new MockAdapter());
+    const result = await service.searchAllRawWithStats('自由高达', 30, {
+      limitByPlatform: { TAOBAO: 20, PINDUODUO: 0 },
+    });
+
+    assert.equal(calledLimits.TAOBAO, 20);
+    assert.equal(calledLimits.PINDUODUO, undefined);
+    assert.equal(result.byPlatform.TAOBAO?.status, 'ok');
+    assert.equal(result.byPlatform.TAOBAO?.rawCount, 1);
+    assert.equal(result.byPlatform.PINDUODUO?.status, 'skipped');
+    assert.equal(result.byPlatform.PINDUODUO?.errorCode, 'LIMIT_ZERO');
+    assert.equal(result.byPlatform.PINDUODUO?.rawCount, 0);
+  });
+
+  it('retries PDD transient rate-limit and HTTP 429 errors with bounded exponential backoff and records retryCount', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let nowMs = 10_000;
+    const sleeps = [];
+    const runtime = {
+      now: () => nowMs,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        nowMs += ms;
+      },
+      random: () => 0.4,
+    };
+
+    // 1. 第 1 次 HTTP 429，第 2 次 PDD 70031 限流，第 3 次成功 -> retryCount=2
+    let attempt = 0;
+    globalThis.fetch = async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return {
+          ok: false,
+          status: 429,
+          headers: {
+            get(name) {
+              return name.toLowerCase() === 'retry-after' ? '1' : null;
+            },
+          },
+          async json() {
+            return {};
+          },
+        };
+      }
+      if (attempt === 2) {
+        return createJsonResponse({
+          error_response: {
+            error_code: 70031,
+            sub_code: 'isv.rate_limit',
+            sub_msg: '调用频率超过限制',
+          },
+        });
+      }
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: 'pdd-retry-ok',
+              goods_name: '重试成功商品',
+              min_group_price: 8900,
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+        PDD_MAX_RETRIES: '2',
+        PDD_RETRY_BASE_DELAY_MS: '500',
+        PDD_RETRY_MAX_DELAY_MS: '5000',
+      }),
+      runtime,
+    );
+
+    const outcome = await pdd.searchByKeywordWithMeta('自由高达', 10);
+    assert.equal(attempt, 3);
+    assert.equal(outcome.offers.length, 1);
+    assert.equal(outcome.offers[0].externalItemId, 'pdd-retry-ok');
+    assert.equal(outcome.stat.status, 'ok');
+    assert.equal(outcome.stat.rawCount, 1);
+    assert.equal(outcome.stat.retryCount, 2);
+    // 第 1 次 Retry-After=1s >= 550ms -> 1000ms；第 2 次 500*2 + 25%*0.4 = 1100ms
+    assert.deepEqual(sleeps, [1000, 1100]);
+
+    // 2. 持续限流时在 maxRetries 后停止并返回 sanitized error stat
+    let failCalls = 0;
+    sleeps.length = 0;
+    globalThis.fetch = async () => {
+      failCalls += 1;
+      return createJsonResponse({
+        error_response: {
+          error_code: 70032,
+          error_msg: '请求过于频繁 client_secret=SUPER_PDD_SECRET sign=ABCD1234',
+        },
+      });
+    };
+
+    const exhausted = await pdd.searchByKeywordWithMeta('自由高达', 10);
+    assert.equal(failCalls, 3); // 1 次初始 + 2 次重试
+    assert.equal(exhausted.offers.length, 0);
+    assert.equal(exhausted.stat.status, 'error');
+    assert.equal(exhausted.stat.errorCode, 'RATE_LIMIT');
+    assert.equal(exhausted.stat.retryCount, 2);
+    assert.equal(exhausted.stat.errorMessage?.includes('SUPER_PDD_SECRET'), false);
+    assert.equal(exhausted.stat.errorMessage?.includes('ABCD1234'), false);
+    assert.equal(sleeps.length, 2);
+  });
+
+  it('does NOT retry non-retryable PDD auth, permission, or invalid-param errors', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    const nonRetryableCases = [
+      {
+        label: 'auth error',
+        payload: { error_response: { error_code: 10002, error_msg: 'invalid sign' } },
+        expectedCode: 'AUTH_ERROR',
+      },
+      {
+        label: 'permission error',
+        payload: { error_response: { error_code: 20001, error_msg: 'permission denied' } },
+        expectedCode: 'PERMISSION_DENIED',
+      },
+      {
+        label: 'invalid param error',
+        payload: { error_response: { error_code: 50001, error_msg: 'invalid pid parameter' } },
+        expectedCode: 'INVALID_PARAM',
+      },
+    ];
+
+    for (const testCase of nonRetryableCases) {
+      let calls = 0;
+      const sleeps = [];
+      globalThis.fetch = async () => {
+        calls += 1;
+        return createJsonResponse(testCase.payload);
+      };
+
+      const pdd = new PddAdapter(
+        createConfig({
+          PDD_CLIENT_ID: 'pdd-id',
+          PDD_CLIENT_SECRET: 'pdd-secret',
+          PDD_API_URL: 'https://mock.pdd.test/router',
+          PDD_MIN_INTERVAL_MS: '0',
+          PDD_MAX_RETRIES: '3',
+          PDD_RETRY_BASE_DELAY_MS: '500',
+        }),
+        {
+          now: () => 50_000,
+          sleep: async (ms) => {
+            sleeps.push(ms);
+          },
+          random: () => 0,
+        },
+      );
+
+      const result = await pdd.searchByKeywordWithMeta('自由高达', 10);
+      assert.equal(calls, 1, `should not retry ${testCase.label}`);
+      assert.equal(sleeps.length, 0);
+      assert.equal(result.stat.status, 'error');
+      assert.equal(result.stat.errorCode, testCase.expectedCode);
+      assert.equal(result.stat.retryCount, 0);
+    }
+
+    // 校验 HTTP 401/403 也不重试，HTTP 503 与超时可重试
+    assert.equal(classifyPddHttpStatus(401).retryable, false);
+    assert.equal(classifyPddHttpStatus(403).retryable, false);
+    assert.equal(classifyPddHttpStatus(429).retryable, true);
+    assert.equal(classifyPddHttpStatus(503).retryable, true);
+    assert.equal(
+      classifyPddErrorResponse({ error_code: 70031, error_msg: '限流' }).retryable,
+      true,
+    );
+    assert.equal(
+      classifyPddErrorResponse({ error_code: 10002, error_msg: '签名错误' }).retryable,
+      false,
+    );
+
+    const timeoutErr = new Error('The operation was aborted due to timeout');
+    timeoutErr.name = 'TimeoutError';
+    assert.equal(classifyPddNetworkError(timeoutErr).retryable, true);
+    assert.equal(classifyPddNetworkError(timeoutErr).errorCode, 'TIMEOUT');
+    assert.equal(computePddRetryDelayMs(0, 800, 5000, 0), 800);
+    assert.equal(computePddRetryDelayMs(1, 800, 5000, 1), 2000);
+    assert.equal(computePddRetryDelayMs(5, 800, 5000, 1), 5000);
+  });
+
+  it('enforces per-adapter minimum spacing/throttle gate across sequential and concurrent PDD calls', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let virtualNowMs = 1_000;
+    const sleepCalls = [];
+    const fetchTimestamps = [];
+
+    globalThis.fetch = async () => {
+      fetchTimestamps.push(virtualNowMs);
+      virtualNowMs += 50; // 模拟请求耗时 50ms
+      return createJsonResponse({
+        goods_search_response: {
+          goods_list: [
+            {
+              goods_sign: `g-${fetchTimestamps.length}`,
+              goods_name: '节流测试商品',
+              min_group_price: 9900,
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '600',
+        PDD_MAX_RETRIES: '0',
+      }),
+      {
+        now: () => virtualNowMs,
+        sleep: async (ms) => {
+          sleepCalls.push(ms);
+          virtualNowMs += ms;
+        },
+        random: () => 0,
+      },
+    );
+
+    // 并发触发 3 次 PDD 检索，节流门控应将其串行并确保相邻请求发起间隔 >= 600ms
+    const results = await Promise.all([
+      pdd.searchByKeywordWithMeta('高达A', 10),
+      pdd.searchByKeywordWithMeta('高达B', 10),
+      pdd.searchByKeywordWithMeta('高达C', 10),
+    ]);
+
+    assert.equal(results.length, 3);
+    assert.equal(fetchTimestamps.length, 3);
+    assert.ok(fetchTimestamps[1] - fetchTimestamps[0] >= 600);
+    assert.ok(fetchTimestamps[2] - fetchTimestamps[1] >= 600);
+    assert.equal(sleepCalls.length, 2);
   });
 });
