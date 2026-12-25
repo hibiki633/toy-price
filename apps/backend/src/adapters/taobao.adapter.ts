@@ -256,6 +256,7 @@ export function normalizeTaobaoJumpUrl(raw?: string): string | undefined {
 /**
  * 提取并校验合法的淘宝联盟官方推广链接（用于 taobao.tbk.tpwd.create）：
  * - 仅放行 s.click.taobao.com / uland.taobao.com / temai.m.taobao.com / ai.m.taobao.com 核心官方推广域名
+ * - 对 uland.taobao.com 显式排除不兼容淘口令生成的 /item/edetail（含尾斜杠/大小写变体），保留 /coupon/edetail 等合法推广路径
  * - 将 http:// 与大写协议前缀统一归一化为小写 https://，且不经 URL.toString() 重写原始查询参数编码
  * - 拒绝普通商品详情页、含内嵌凭据链接、非官方域名及无查询参数的空根路径链接（如 https://s.click.taobao.com/）
  */
@@ -272,11 +273,18 @@ export function extractTaobaoPromotionUrl(raw?: string | null): string | undefin
     if (parsed.username || parsed.password) {
       return undefined;
     }
-    if (!TAOBAO_PROMOTION_HOSTS.has(parsed.hostname.toLowerCase())) {
+    const hostname = parsed.hostname.toLowerCase();
+    if (!TAOBAO_PROMOTION_HOSTS.has(hostname)) {
       return undefined;
     }
     if ((parsed.pathname === '' || /^\/+$/.test(parsed.pathname)) && !parsed.search) {
       return undefined;
+    }
+    if (hostname === 'uland.taobao.com') {
+      const normalizedPath = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+      if (normalizedPath === '/item/edetail') {
+        return undefined;
+      }
     }
     return normalized.replace(/^https?:\/\//i, 'https://');
   } catch {

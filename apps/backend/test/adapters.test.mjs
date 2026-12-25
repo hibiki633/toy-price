@@ -2979,4 +2979,98 @@ describe('platform adapters', () => {
       true,
     );
   });
+
+  it('rejects uland.taobao.com/item/edetail variants from extractTaobaoPromotionUrl while keeping /coupon/edetail and preferring valid s.click links', async (t) => {
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createJsonResponse({});
+    };
+
+    const configured = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    // 1. uland.taobao.com/item/edetail 及其尾斜杠/大小写变体均拒绝，且短路 generatePromotionJump（零 HTTP 调用）
+    for (const rejectedUlandUrl of [
+      'https://uland.taobao.com/item/edetail?e=abc',
+      'https://uland.taobao.com/item/edetail/?e=abc',
+      'http://uland.taobao.com/item/edetail?e=abc',
+      'https://uland.taobao.com/ITEM/EDETAIL?e=abc',
+      'https://ULAND.TAOBAO.COM/Item/eDetail///?e=abc',
+    ]) {
+      assert.equal(
+        extractTaobaoPromotionUrl(rejectedUlandUrl),
+        undefined,
+        `expected rejected uland url: ${rejectedUlandUrl}`,
+      );
+      assert.equal(isTaobaoPromotionUrl(rejectedUlandUrl), false);
+      assert.equal(await configured.generatePromotionJump(rejectedUlandUrl), null);
+    }
+    assert.equal(fetchCalls, 0);
+
+    // 2. uland.taobao.com/coupon/edetail 等合法推广路径继续返回归一化 https:// URL
+    assert.equal(
+      extractTaobaoPromotionUrl('https://uland.taobao.com/coupon/edetail?e=abc'),
+      'https://uland.taobao.com/coupon/edetail?e=abc',
+    );
+    assert.equal(
+      extractTaobaoPromotionUrl('http://uland.taobao.com/coupon/edetail?e=abc'),
+      'https://uland.taobao.com/coupon/edetail?e=abc',
+    );
+    assert.equal(isTaobaoPromotionUrl('https://uland.taobao.com/coupon/edetail?e=abc'), true);
+
+    // 3. mapTaobaoItemToOffer 同时存在 uland /item/edetail 与 s.click.taobao.com 时，优先选取 s.click.taobao.com
+    const preferSClickOverUlandItem = mapTaobaoItemToOffer({
+      item_id: '700201',
+      item_basic_info: { title: '万代 MG 自由高达 2.0' },
+      price_promotion_info: { final_promotion_price: '229.00' },
+      publish_info: {
+        click_url: 'https://uland.taobao.com/item/edetail?e=abc',
+        coupon_share_url: 'https://s.click.taobao.com/t?e=valid_sclick_token',
+      },
+    });
+    assert.ok(preferSClickOverUlandItem);
+    assert.equal(
+      preferSClickOverUlandItem.jumpPayload,
+      'https://s.click.taobao.com/t?e=valid_sclick_token',
+    );
+
+    const preferSClickFlatFields = mapTaobaoItemToOffer({
+      item_id: '700202',
+      title: '万代 RG 沙扎比',
+      zk_final_price: '245.00',
+      coupon_share_url: 'https://uland.taobao.com/item/edetail/?e=legacy',
+      click_url: 'http://s.click.taobao.com/t?e=flat_sclick_token',
+    });
+    assert.ok(preferSClickFlatFields);
+    assert.equal(
+      preferSClickFlatFields.jumpPayload,
+      'https://s.click.taobao.com/t?e=flat_sclick_token',
+    );
+
+    const preferCouponEdetailOverItemEdetail = mapTaobaoItemToOffer({
+      item_id: '700203',
+      item_basic_info: { title: '万代 RG 牛高达' },
+      price_promotion_info: { final_promotion_price: '218.00' },
+      publish_info: {
+        click_url: 'https://uland.taobao.com/item/edetail?e=not_tpwd',
+        coupon_share_url: 'https://uland.taobao.com/coupon/edetail?e=valid_coupon',
+      },
+    });
+    assert.ok(preferCouponEdetailOverItemEdetail);
+    assert.equal(
+      preferCouponEdetailOverItemEdetail.jumpPayload,
+      'https://uland.taobao.com/coupon/edetail?e=valid_coupon',
+    );
+  });
 });
