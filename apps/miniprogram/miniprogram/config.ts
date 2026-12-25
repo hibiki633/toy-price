@@ -1,3 +1,18 @@
+/** 请求通道模式：cloudContainer（微信云托管内网通道） | http（传统 HTTPS/本地直连） */
+export type TransportMode = 'cloudContainer' | 'http';
+
+/** 当前启用的请求通道，默认走微信云托管 callContainer，切回 'http' 即可恢复原有 wx.request 通道 */
+export const TRANSPORT_MODE: TransportMode = 'cloudContainer';
+
+/** 微信云托管环境 ID */
+export const CLOUD_ENV_ID = 'prod-d0gtifb5961678fe9';
+
+/** 微信云托管服务名（透传至 X-WX-SERVICE 请求头） */
+export const CLOUD_SERVICE_NAME = 'toy-price-api';
+
+/** 后端接口统一前缀（用于 cloudContainer 相对路径拼接） */
+export const API_PREFIX = '/api/v1';
+
 /**
  * 默认后端 API 地址。
  * - 当前保留本地开发默认值（供微信开发者工具本机调试）
