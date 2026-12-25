@@ -668,6 +668,13 @@ export class TaobaoAdapter implements PlatformAdapter {
       .filter((offer): offer is NormalizedOffer => offer !== null)
       .slice(0, safeLimit);
 
+    if (items.length > 0 && offers.length === 0) {
+      const safeKeyword = sanitizeErrorSummary(normalizedKeyword);
+      this.logger.log(
+        `Taobao 检索结果已全部被映射过滤 reason=FILTERED_ALL_PRESALE_OR_PRICE keyword=${JSON.stringify(safeKeyword)} upstreamCount=${items.length} mappedCount=0`,
+      );
+    }
+
     return {
       offers,
       stat: {
@@ -841,8 +848,9 @@ export class TaobaoAdapter implements PlatformAdapter {
           Number(err.code) === 15 &&
           subCode === '50001'
         ) {
+          const safeKeyword = businessParams.q ? sanitizeErrorSummary(businessParams.q) : '';
           this.logger.debug(
-            `Taobao API 无匹配结果 (${method}): [${err.code ?? ''}/${subCode}] ${errorMessage}`,
+            `Taobao API 无匹配结果 (${method}) reason=EMPTY_50001 keyword=${JSON.stringify(safeKeyword)}: [${err.code ?? ''}/${subCode}] ${errorMessage}`,
           );
           return { ok: true, data: {}, emptyResult: true };
         }

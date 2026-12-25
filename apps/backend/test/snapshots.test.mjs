@@ -749,16 +749,15 @@ describe('SnapshotsService', () => {
       'https://item.taobao.com/item.htm?id=10005',
     );
 
-    // 6. 带联盟推广追踪参数的详情深链允许更新
-    assert.equal(
-      byId.get('tb-promo-tracked-detail-update').jumpPayload,
-      'https://detail.tmall.com/item.htm?id=10006&union_lens=track-xyz',
-    );
+    // 6. 非白名单详情页（即便带 union_lens 参数）不得降级覆盖既有 s.click 推广链
+    assert.equal(byId.get('tb-promo-tracked-detail-update').cnyPriceCents, 20900);
+    assert.equal('jumpType' in byId.get('tb-promo-tracked-detail-update'), false);
+    assert.equal('jumpPayload' in byId.get('tb-promo-tracked-detail-update'), false);
 
     // 7. 拼多多不受淘宝逻辑影响
     assert.equal(byId.get('pdd-normal').jumpPayload, 'pages/goods/detail?goods_sign=Y9pdd1');
 
-    // 直接断言辅助函数对其他普通详情域名、空跳转回退及子串防误判
+    // 直接断言辅助函数对普通详情页、空跳转回退及非白名单短链的保护逻辑
     assert.equal(
       shouldPreserveExistingTaobaoJump(
         { jumpType: 'H5_LINK', jumpPayload: 'https://s.click.taobao.com/promo' },
@@ -785,8 +784,225 @@ describe('SnapshotsService', () => {
         { jumpType: 'H5_LINK', jumpPayload: 'https://s.click.taobao.com/promo' },
         { jumpType: 'H5_LINK', jumpPayload: 'https://m.tb.cn/h.demo?r=item.taobao.com' },
       ),
+      true,
+    );
+  });
+
+  it('preserves valid Taobao promo links and COPY_CODE against uland /item/edetail and simba links while upgrading /item/edetail to s.click', async () => {
+    const itemEdetailUrl =
+      'https://uland.taobao.com/item/edetail?id=yDYkpqncRt2KoPkbkBizQ8tvtA-4V446A3bf9kx5nbbvTOz';
+    const simbaUrl = 'https://click.mz.simba.taobao.com/cc_im?p=123&s=456';
+    const sClickUrl = 'https://s.click.taobao.com/t?e=valid-promo-token';
+    const couponEdetailUrl = 'https://uland.taobao.com/coupon/edetail?e=valid-coupon-token';
+
+    // 1. 库内为 s.click 或 uland/coupon/edetail 时，刷新返回 uland/item/edetail 或 simba 均保留既有推广链
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: sClickUrl },
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: couponEdetailUrl },
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: sClickUrl },
+        { jumpType: 'H5_LINK', jumpPayload: simbaUrl },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: couponEdetailUrl },
+        { jumpType: 'H5_LINK', jumpPayload: simbaUrl },
+      ),
+      true,
+    );
+
+    // 2. 库内为有效 COPY_CODE 时，刷新返回 uland/item/edetail 保留原淘口令
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'COPY_CODE', jumpPayload: '￥ValidTKL999￥' },
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+      ),
+      true,
+    );
+
+    // 3. 库内为 uland/item/edetail 时，刷新返回合法 s.click 或 coupon/edetail 推广链允许干净升级覆盖
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+        { jumpType: 'H5_LINK', jumpPayload: sClickUrl },
+      ),
       false,
     );
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+        { jumpType: 'H5_LINK', jumpPayload: couponEdetailUrl },
+      ),
+      false,
+    );
+
+    // 4. 库内为 uland/item/edetail 时，刷新返回空跳转仍保留原跳转不置空
+    assert.equal(
+      shouldPreserveExistingTaobaoJump(
+        { jumpType: 'H5_LINK', jumpPayload: itemEdetailUrl },
+        { jumpType: 'H5_LINK', jumpPayload: '' },
+      ),
+      true,
+    );
+
+    // 5. syncProductListings 端到端路径验证：保留既有推广链/淘口令且正常升级 /item/edetail
+    const updateCalls = [];
+    const listings = [
+      {
+        id: 'tb-sclick-keep-against-edetail',
+        productId: 'p-promo',
+        platform: 'TAOBAO',
+        externalItemId: 'tb-dyn-1',
+        jumpType: 'H5_LINK',
+        jumpPayload: sClickUrl,
+      },
+      {
+        id: 'tb-coupon-keep-against-simba',
+        productId: 'p-promo',
+        platform: 'TAOBAO',
+        externalItemId: 'tb-dyn-2',
+        jumpType: 'H5_LINK',
+        jumpPayload: couponEdetailUrl,
+      },
+      {
+        id: 'tb-copy-keep-against-edetail',
+        productId: 'p-promo',
+        platform: 'TAOBAO',
+        externalItemId: 'tb-dyn-3',
+        jumpType: 'COPY_CODE',
+        jumpPayload: '￥KeepMe888￥',
+      },
+      {
+        id: 'tb-edetail-upgrade-to-sclick',
+        productId: 'p-promo',
+        platform: 'TAOBAO',
+        externalItemId: 'tb-dyn-4',
+        jumpType: 'H5_LINK',
+        jumpPayload: itemEdetailUrl,
+      },
+    ];
+    const refreshedById = new Map([
+      [
+        'tb-dyn-1',
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'tb-dyn-1',
+          title: '刷新价格1',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 19900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: itemEdetailUrl,
+        },
+      ],
+      [
+        'tb-dyn-2',
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'tb-dyn-2',
+          title: '刷新价格2',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 20900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: simbaUrl,
+        },
+      ],
+      [
+        'tb-dyn-3',
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'tb-dyn-3',
+          title: '刷新价格3',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 21900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: itemEdetailUrl,
+        },
+      ],
+      [
+        'tb-dyn-4',
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'tb-dyn-4',
+          title: '升级推广链4',
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 22900,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: sClickUrl,
+        },
+      ],
+    ]);
+
+    const prisma = {
+      platformListing: {
+        async findMany() {
+          return listings;
+        },
+        async update(args) {
+          updateCalls.push(args);
+        },
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      getStatus: () => [],
+      hasConfiguredAdapter: () => true,
+      getAdapter: () => ({ isConfigured: true }),
+      async fetchByExternalId(_platform, externalItemId) {
+        return refreshedById.get(externalItemId) ?? null;
+      },
+    };
+
+    const service = new SnapshotsService(createConfig(), prisma, redis, adapters);
+    const result = await service.syncProductListings('p-promo');
+
+    assert.deepEqual(result, { checked: 4, updated: 4, errors: 0 });
+    const byId = new Map(updateCalls.map((call) => [call.where.id, call.data]));
+
+    assert.equal(byId.get('tb-sclick-keep-against-edetail').cnyPriceCents, 19900);
+    assert.equal('jumpType' in byId.get('tb-sclick-keep-against-edetail'), false);
+    assert.equal('jumpPayload' in byId.get('tb-sclick-keep-against-edetail'), false);
+
+    assert.equal(byId.get('tb-coupon-keep-against-simba').cnyPriceCents, 20900);
+    assert.equal('jumpType' in byId.get('tb-coupon-keep-against-simba'), false);
+    assert.equal('jumpPayload' in byId.get('tb-coupon-keep-against-simba'), false);
+
+    assert.equal(byId.get('tb-copy-keep-against-edetail').cnyPriceCents, 21900);
+    assert.equal('jumpType' in byId.get('tb-copy-keep-against-edetail'), false);
+    assert.equal('jumpPayload' in byId.get('tb-copy-keep-against-edetail'), false);
+
+    assert.equal(byId.get('tb-edetail-upgrade-to-sclick').cnyPriceCents, 22900);
+    assert.equal(byId.get('tb-edetail-upgrade-to-sclick').jumpType, 'H5_LINK');
+    assert.equal(byId.get('tb-edetail-upgrade-to-sclick').jumpPayload, sClickUrl);
   });
 
   it('sanitizes error summaries to strip secrets, tokens, URL credentials, and env values without mangling business IDs', () => {

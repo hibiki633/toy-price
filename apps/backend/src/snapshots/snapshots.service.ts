@@ -12,6 +12,7 @@ import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types'
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
 import type { PlatformAdapter } from '../adapters/platform-adapter.interface';
+import { extractTaobaoPromotionUrl } from '../adapters/taobao.adapter';
 import { PriceAlertsService, type AlertEvaluationSummary } from '../alerts/price-alerts.service';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { parseBooleanEnv } from '../common/runtime-config.util';
@@ -73,17 +74,6 @@ const ALL_SYNC_STAGES: readonly SnapshotSyncStage[] = [
   'price_alerts',
   'scheduled_sync',
 ];
-const TAOBAO_GENERIC_DETAIL_HOSTS = new Set([
-  'item.taobao.com',
-  'detail.tmall.com',
-  'detail.tmall.hk',
-  'detail.m.tmall.com',
-  'chaoshi.detail.tmall.com',
-  'h5.m.taobao.com',
-  'a.m.taobao.com',
-]);
-const TAOBAO_PROMO_QUERY_KEYS = ['union_lens', 'ali_refid', 'ali_trackid', 'tk_cps_ut', 'cps'];
-
 function isValidHttpUrl(raw?: string | null): boolean {
   if (typeof raw !== 'string') {
     return false;
@@ -102,21 +92,12 @@ function isValidHttpUrl(raw?: string | null): boolean {
   }
 }
 
-function isTaobaoGenericDetailUrl(raw?: string | null): boolean {
-  if (!isValidHttpUrl(raw)) {
+function hasValidTaobaoCopyCode(jumpType?: string | null, jumpPayload?: string | null): boolean {
+  if (jumpType !== JumpType.COPY_CODE || typeof jumpPayload !== 'string') {
     return false;
   }
-  const parsed = new URL(raw!.trim());
-  if (!TAOBAO_GENERIC_DETAIL_HOSTS.has(parsed.hostname.toLowerCase())) {
-    return false;
-  }
-  // 详情页 URL 若携带明确联盟推广追踪参数，不视为普通详情页
-  for (const key of TAOBAO_PROMO_QUERY_KEYS) {
-    if (parsed.searchParams.get(key)?.trim()) {
-      return false;
-    }
-  }
-  return true;
+  const trimmed = jumpPayload.trim();
+  return Boolean(trimmed) && !/^\d+$/.test(trimmed);
 }
 
 function hasValidTaobaoJumpInfo(jumpType?: string | null, jumpPayload?: string | null): boolean {
@@ -137,8 +118,19 @@ function hasValidTaobaoJumpInfo(jumpType?: string | null, jumpPayload?: string |
   return jumpType === JumpType.MINI_PROGRAM;
 }
 
+function hasProtectedTaobaoPromotionJump(
+  jumpType?: string | null,
+  jumpPayload?: string | null,
+): boolean {
+  return (
+    hasValidTaobaoCopyCode(jumpType, jumpPayload) ||
+    extractTaobaoPromotionUrl(jumpPayload) !== undefined
+  );
+}
+
 /**
- * 判断定时刷新淘宝报价时是否应保留库内既有跳转信息，避免推广链被普通详情页或无效跳转覆盖降级
+ * 判断定时刷新淘宝报价时是否应保留库内既有跳转信息，采用推广链接白名单策略与入库归类逻辑对齐，
+ * 避免合法推广链/淘口令被普通详情页（含 uland.taobao.com/item/edetail、click.mz.simba 等）或无效跳转覆盖降级
  */
 export function shouldPreserveExistingTaobaoJump(
   existing: { jumpType?: string | null; jumpPayload?: string | null },
@@ -150,10 +142,10 @@ export function shouldPreserveExistingTaobaoJump(
   if (!hasValidTaobaoJumpInfo(incoming.jumpType, incoming.jumpPayload)) {
     return true;
   }
-  if (incoming.jumpType === JumpType.H5_LINK && isTaobaoGenericDetailUrl(incoming.jumpPayload)) {
-    return true;
+  if (!hasProtectedTaobaoPromotionJump(existing.jumpType, existing.jumpPayload)) {
+    return false;
   }
-  return false;
+  return !hasProtectedTaobaoPromotionJump(incoming.jumpType, incoming.jumpPayload);
 }
 
 function stripPairedParentheses(text: string): string {

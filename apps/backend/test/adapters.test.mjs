@@ -2889,7 +2889,12 @@ describe('platform adapters', () => {
     assert.equal(emptyRes.stat.errorCode, undefined);
     assert.equal(warnLogs.length, 0);
     assert.equal(
-      debugLogs.some((line) => line.includes('[15/50001]')),
+      debugLogs.some(
+        (line) =>
+          line.includes('[15/50001]') &&
+          line.includes('reason=EMPTY_50001') &&
+          line.includes('极冷门不存在玩具关键词'),
+      ),
       true,
     );
 
@@ -3072,5 +3077,118 @@ describe('platform adapters', () => {
       preferCouponEdetailOverItemEdetail.jumpPayload,
       'https://uland.taobao.com/coupon/edetail?e=valid_coupon',
     );
+  });
+
+  it('distinguishes FILTERED_ALL_PRESALE_OR_PRICE from EMPTY_50001 in searchByKeywordWithMeta logs without leaking secrets', async (t) => {
+    let responseHandler = async () => createJsonResponse({});
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async (...args) => responseHandler(...args);
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-obs-key',
+        TAOBAO_APP_SECRET: 'tb-obs-secret-xyz',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    const infoLogs = [];
+    const debugLogs = [];
+    const warnLogs = [];
+    taobao.logger.log = (msg) => infoLogs.push(String(msg));
+    taobao.logger.debug = (msg) => debugLogs.push(String(msg));
+    taobao.logger.warn = (msg) => warnLogs.push(String(msg));
+
+    // 1. 上游返回多条商品但全部被预售定金或无效价格过滤 -> 打 info log 且标注 FILTERED_ALL_PRESALE_OR_PRICE
+    responseHandler = async () =>
+      createJsonResponse({
+        tbk_dg_material_optional_upgrade_response: {
+          result_list: {
+            map_data: [
+              {
+                item_id: 'presale-item-1',
+                item_basic_info: { title: '全款预售高达定金' },
+                price_promotion_info: { final_promotion_price: '50.00' },
+                presale_info: { presale_deposit: '50.00' },
+                publish_info: { click_url: 'https://s.click.taobao.com/t?e=p1' },
+              },
+              {
+                item_id: 'invalid-price-item-2',
+                item_basic_info: { title: '无有效价格商品' },
+                price_promotion_info: { final_promotion_price: '0', zk_final_price: '' },
+                publish_info: { click_url: 'https://s.click.taobao.com/t?e=p2' },
+              },
+            ],
+          },
+        },
+      });
+
+    const filteredRes = await taobao.searchByKeywordWithMeta('预售限定高达', 10);
+    assert.deepEqual(filteredRes.offers, []);
+    assert.equal(filteredRes.stat.platform, 'TAOBAO');
+    assert.equal(filteredRes.stat.status, 'ok');
+    assert.equal(filteredRes.stat.rawCount, 0);
+    assert.equal(filteredRes.stat.errorCode, undefined);
+    assert.equal(warnLogs.length, 0);
+    assert.equal(
+      debugLogs.some((line) => line.includes('EMPTY_50001')),
+      false,
+    );
+    assert.equal(
+      infoLogs.some(
+        (line) =>
+          line.includes('reason=FILTERED_ALL_PRESALE_OR_PRICE') &&
+          line.includes('预售限定高达') &&
+          line.includes('upstreamCount=2') &&
+          line.includes('mappedCount=0'),
+      ),
+      true,
+    );
+    for (const line of [...infoLogs, ...debugLogs, ...warnLogs]) {
+      assert.equal(line.includes('tb-obs-secret-xyz'), false);
+      assert.equal(line.includes('tb-obs-key'), false);
+    }
+
+    // 2. [15/50001] 无匹配结果 -> 打 debug log 且标注 EMPTY_50001，不触发 FILTERED_ALL_PRESALE_OR_PRICE
+    infoLogs.length = 0;
+    debugLogs.length = 0;
+    warnLogs.length = 0;
+    responseHandler = async () =>
+      createJsonResponse({
+        error_response: {
+          code: 15,
+          msg: 'Remote service error',
+          sub_code: '50001',
+          sub_msg: '无结果',
+        },
+      });
+
+    const emptyRes = await taobao.searchByKeywordWithMeta('冷门无结果关键词', 10);
+    assert.deepEqual(emptyRes.offers, []);
+    assert.equal(emptyRes.stat.platform, 'TAOBAO');
+    assert.equal(emptyRes.stat.status, 'ok');
+    assert.equal(emptyRes.stat.rawCount, 0);
+    assert.equal(emptyRes.stat.errorCode, undefined);
+    assert.equal(warnLogs.length, 0);
+    assert.equal(infoLogs.length, 0);
+    assert.equal(
+      debugLogs.some(
+        (line) =>
+          line.includes('reason=EMPTY_50001') &&
+          line.includes('[15/50001]') &&
+          line.includes('冷门无结果关键词'),
+      ),
+      true,
+    );
+
+    // 3. 所有日志均不泄露密钥或签名参数
+    for (const line of [...infoLogs, ...debugLogs, ...warnLogs]) {
+      assert.equal(line.includes('tb-obs-secret-xyz'), false);
+      assert.equal(line.includes('tb-obs-key'), false);
+    }
   });
 });
