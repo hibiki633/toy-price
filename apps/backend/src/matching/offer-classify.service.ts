@@ -19,6 +19,9 @@ import { RedisService } from '../redis/redis.service';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
 import {
+  type BackfillTaobaoPromoItem,
+  type BackfillTaobaoPromoOptions,
+  type BackfillTaobaoPromoReport,
   type ClassificationResult,
   type ClassifiedOfferEntry,
   type ClassifyReport,
@@ -29,6 +32,7 @@ import {
   type ProductMatchProjection,
   type ProductSignals,
   type ScoredCandidate,
+  type TaobaoBackfillProductInput,
 } from './matching.types';
 import {
   applyPriceGuard,
@@ -41,6 +45,95 @@ import {
 
 const PRODUCT_POOL_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_PREFIX = 'products:search:';
+const DEFAULT_TAOBAO_BACKFILL_DELAY_MS = 250;
+const MAX_BACKFILL_KEYWORD_LENGTH = 100;
+const BACKFILL_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+const BACKFILL_BOX_SET_REGEX = /(?:端盒|整盒|整端)/;
+const BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
+const BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
+const BACKFILL_EXCESS_PUNCTUATION_REGEX = /[【】[\]()（）|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
+
+function hasValidTaobaoCopyCode(jumpType?: string | null, jumpPayload?: string | null): boolean {
+  if (jumpType !== JumpType.COPY_CODE || typeof jumpPayload !== 'string') {
+    return false;
+  }
+  const trimmed = jumpPayload.trim();
+  return Boolean(trimmed) && !/^\d+$/.test(trimmed);
+}
+
+/**
+ * 判断一条淘宝平台报价是否属于受污染/非推广链接记录：
+ * - 非有效淘口令（非 COPY_CODE、空白或裸数字 ID）且 jumpPayload 无法通过 extractTaobaoPromotionUrl 校验
+ */
+export function isPollutedTaobaoListing(listing: {
+  jumpType?: string | null;
+  jumpPayload?: string | null;
+}): boolean {
+  if (hasValidTaobaoCopyCode(listing.jumpType, listing.jumpPayload)) {
+    return false;
+  }
+  return extractTaobaoPromotionUrl(listing.jumpPayload) === undefined;
+}
+
+function stripPairedParentheses(text: string): string {
+  let result = text;
+  let prev: string;
+  do {
+    prev = result;
+    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
+  } while (result !== prev);
+  return result;
+}
+
+/**
+ * 为淘宝定向回填派生简洁、确定性的搜索关键词：
+ * - 去除成对中/英文括号说明，去除 1/144、1/100 等易膨胀查询的比例词与多余标点，保留 Ver.2.0 / RX-78-2 等有效版本与型号
+ * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则在精简后的核心词末尾追加「端盒」
+ * - 清洗结果为空时安全回退至去空白后的 product.name（若仍为空则回退 modelCode / series / brand / id）
+ */
+export function deriveTaobaoBackfillKeyword(product: TaobaoBackfillProductInput): string {
+  const rawName = typeof product.name === 'string' ? product.name.trim() : '';
+  const isBoxSet = BACKFILL_BOX_SET_REGEX.test(rawName);
+  const cleanedName = rawName
+    ? stripPairedParentheses(rawName)
+        .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
+        .replace(BACKFILL_EXCESS_PUNCTUATION_REGEX, ' ')
+        .replace(/(?:^|\s)[-_.]+(?=\s|$)/g, ' ')
+        .replace(/\.{2,}/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+
+  let keywordFromName = cleanedName;
+  if (cleanedName && isBoxSet && !BACKFILL_BOX_SET_REGEX.test(cleanedName)) {
+    const relaxedBoxSetBase = cleanedName
+      .replace(BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX, '')
+      .replace(BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const boxSetBase = relaxedBoxSetBase.length >= 2 ? relaxedBoxSetBase : cleanedName;
+    keywordFromName = `${boxSetBase} 端盒`;
+  }
+
+  const fallbackCandidates = [
+    rawName,
+    typeof product.modelCode === 'string' ? product.modelCode.trim() : '',
+    typeof product.series === 'string' ? product.series.trim() : '',
+    typeof product.brand?.nameZh === 'string' ? product.brand.nameZh.trim() : '',
+    typeof product.brand?.name === 'string' ? product.brand.name.trim() : '',
+    typeof product.id === 'string' ? product.id.trim() : '',
+  ];
+
+  const chosen =
+    keywordFromName || fallbackCandidates.find((candidate) => candidate.length > 0) || '';
+  return chosen.slice(0, MAX_BACKFILL_KEYWORD_LENGTH).trim();
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 /**
  * 判断商品封面图 URL 是否为空或占位图
@@ -150,11 +243,7 @@ function shouldKeepExistingTaobaoJumpOnUpdate(
   incoming: Pick<NormalizedOffer, 'jumpType' | 'jumpPayload'>,
 ): boolean {
   const existingHasPromo = extractTaobaoPromotionUrl(existing.jumpPayload) !== undefined;
-  const existingHasValidCopyCode =
-    existing.jumpType === JumpType.COPY_CODE &&
-    typeof existing.jumpPayload === 'string' &&
-    existing.jumpPayload.trim() !== '' &&
-    !/^\d+$/.test(existing.jumpPayload.trim());
+  const existingHasValidCopyCode = hasValidTaobaoCopyCode(existing.jumpType, existing.jumpPayload);
 
   if (!existingHasPromo && !existingHasValidCopyCode) {
     return false;
@@ -164,12 +253,7 @@ function shouldKeepExistingTaobaoJumpOnUpdate(
   if (incomingHasPromo) {
     return false;
   }
-  const incomingHasValidCopyCode =
-    incoming.jumpType === JumpType.COPY_CODE &&
-    typeof incoming.jumpPayload === 'string' &&
-    incoming.jumpPayload.trim() !== '' &&
-    !/^\d+$/.test(incoming.jumpPayload.trim());
-  if (incomingHasValidCopyCode) {
+  if (hasValidTaobaoCopyCode(incoming.jumpType, incoming.jumpPayload)) {
     return false;
   }
   return true;
@@ -351,8 +435,269 @@ export class OfferClassifyService {
       };
     }
 
-    const offers = await this.adaptersService.searchAllRaw(keyword, limitPerPlatform);
+    const offers = searchOptions
+      ? await this.adaptersService.searchAllRaw(keyword, limitPerPlatform, searchOptions)
+      : await this.adaptersService.searchAllRaw(keyword, limitPerPlatform);
     return this.classifyOffers(offers, options);
+  }
+
+  /**
+   * 盘点并按商品分页定向回填受污染的淘宝非推广链接报价（严格跳过拼多多，默认 dryRun=true）
+   */
+  async backfillTaobaoPromo(
+    options: BackfillTaobaoPromoOptions = {},
+  ): Promise<BackfillTaobaoPromoReport> {
+    const auditOnly = options.auditOnly === true;
+    const dryRun = options.dryRun !== false;
+    const maxProducts =
+      typeof options.maxProducts === 'number' && Number.isFinite(options.maxProducts)
+        ? Math.min(30, Math.max(1, Math.trunc(options.maxProducts)))
+        : 10;
+    const offset =
+      typeof options.offset === 'number' && Number.isFinite(options.offset)
+        ? Math.min(1000, Math.max(0, Math.trunc(options.offset)))
+        : 0;
+    const taobaoLimit =
+      typeof options.taobaoLimit === 'number' && Number.isFinite(options.taobaoLimit)
+        ? Math.min(30, Math.max(1, Math.trunc(options.taobaoLimit)))
+        : 15;
+    const writeSnapshots = options.writeSnapshots === true;
+    const delayMs =
+      typeof options.delayMs === 'number' && Number.isFinite(options.delayMs)
+        ? Math.max(0, Math.trunc(options.delayMs))
+        : DEFAULT_TAOBAO_BACKFILL_DELAY_MS;
+    const sleep = options.sleep ?? defaultSleep;
+
+    const normalizedProductIds =
+      options.productIds !== undefined
+        ? Array.from(
+            new Set(
+              options.productIds
+                .map((id) => (typeof id === 'string' ? id.trim() : ''))
+                .filter((id) => id.length > 0),
+            ),
+          )
+        : undefined;
+
+    const taobaoListings =
+      normalizedProductIds && normalizedProductIds.length === 0
+        ? []
+        : await this.prisma.platformListing.findMany({
+            where: {
+              platform: PlatformCode.TAOBAO,
+              ...(normalizedProductIds ? { productId: { in: normalizedProductIds } } : {}),
+            },
+            select: {
+              id: true,
+              productId: true,
+              jumpType: true,
+              jumpPayload: true,
+            },
+          });
+
+    const affectedByProduct = new Map<string, string[]>();
+    let totalAffectedListings = 0;
+    for (const row of taobaoListings) {
+      if (!isPollutedTaobaoListing(row)) {
+        continue;
+      }
+      totalAffectedListings += 1;
+      const ids = affectedByProduct.get(row.productId);
+      if (ids) {
+        ids.push(row.id);
+      } else {
+        affectedByProduct.set(row.productId, [row.id]);
+      }
+    }
+
+    const sortedProductIds = Array.from(affectedByProduct.keys()).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    const totalAffectedProducts = sortedProductIds.length;
+    const selectedProductIds = sortedProductIds.slice(offset, offset + maxProducts);
+    const remainingProducts = Math.max(
+      0,
+      totalAffectedProducts - (offset + selectedProductIds.length),
+    );
+    const nextOffset = remainingProducts > 0 ? offset + selectedProductIds.length : undefined;
+
+    const productRows =
+      selectedProductIds.length > 0
+        ? await this.prisma.toyProduct.findMany({
+            where: { id: { in: selectedProductIds } },
+            select: {
+              id: true,
+              name: true,
+              series: true,
+              modelCode: true,
+              brand: {
+                select: {
+                  name: true,
+                  nameZh: true,
+                },
+              },
+            },
+          })
+        : [];
+    const productById = new Map(productRows.map((row) => [row.id, row]));
+
+    const items: BackfillTaobaoPromoItem[] = [];
+    let totalRepairedListings = 0;
+
+    if (auditOnly) {
+      for (const productId of selectedProductIds) {
+        const affectedListingIds = affectedByProduct.get(productId) ?? [];
+        const product = productById.get(productId);
+        const productName = product?.name ?? productId;
+        const searchKeyword = deriveTaobaoBackfillKeyword(
+          product ?? { id: productId, name: productName },
+        );
+        items.push({
+          productId,
+          productName,
+          searchKeyword,
+          affectedListingCount: affectedListingIds.length,
+          matchedCount: 0,
+          persistedCount: 0,
+          repairedCount: 0,
+          remainingAffectedListingCount: affectedListingIds.length,
+          taobaoStatus: 'skipped',
+        });
+      }
+
+      return {
+        auditOnly: true,
+        dryRun,
+        totalAffectedListings,
+        totalAffectedProducts,
+        processedProducts: 0,
+        remainingProducts,
+        ...(nextOffset !== undefined ? { nextOffset } : {}),
+        ...(!dryRun ? { totalRepairedListings: 0 } : {}),
+        items,
+      };
+    }
+
+    for (let index = 0; index < selectedProductIds.length; index += 1) {
+      if (index > 0 && delayMs > 0) {
+        await sleep(delayMs);
+      }
+
+      const productId = selectedProductIds[index];
+      const affectedListingIds = affectedByProduct.get(productId) ?? [];
+      const product = productById.get(productId);
+      const productName = product?.name ?? productId;
+      const searchKeyword = deriveTaobaoBackfillKeyword(
+        product ?? { id: productId, name: productName },
+      );
+
+      if (!searchKeyword) {
+        items.push({
+          productId,
+          productName,
+          searchKeyword: '',
+          affectedListingCount: affectedListingIds.length,
+          matchedCount: 0,
+          persistedCount: 0,
+          repairedCount: 0,
+          remainingAffectedListingCount: affectedListingIds.length,
+          taobaoStatus: 'skipped',
+          warning: 'EMPTY_KEYWORD',
+        });
+        continue;
+      }
+
+      try {
+        const report = await this.discoverAndClassify(searchKeyword, taobaoLimit, {
+          dryRun,
+          allowRebind: false,
+          writeSnapshots,
+          limitByPlatform: {
+            [PlatformCode.TAOBAO]: taobaoLimit,
+            [PlatformCode.PINDUODUO]: 0,
+          },
+        });
+
+        const taobaoStat = report.byPlatform?.[PlatformCode.TAOBAO];
+        const taobaoStatus = taobaoStat?.status ?? 'ok';
+
+        let warning: string | undefined;
+        if (taobaoStat && taobaoStat.status !== 'ok') {
+          const code = taobaoStat.errorCode?.trim();
+          const msg = taobaoStat.errorMessage
+            ? sanitizeErrorSummary(taobaoStat.errorMessage)
+            : undefined;
+          warning =
+            code && msg ? `[${code}] ${msg}` : (code ?? msg ?? `taobao_${taobaoStat.status}`);
+        } else if (report.warnings.length > 0) {
+          warning = report.warnings
+            .slice(0, 3)
+            .map((entry) => sanitizeErrorSummary(entry))
+            .join('; ');
+        }
+
+        let repairedCount = 0;
+        if (!dryRun && affectedListingIds.length > 0) {
+          const refreshedRows = await this.prisma.platformListing.findMany({
+            where: {
+              id: { in: affectedListingIds },
+              platform: PlatformCode.TAOBAO,
+            },
+            select: {
+              id: true,
+              jumpType: true,
+              jumpPayload: true,
+            },
+          });
+          for (const refreshed of refreshedRows) {
+            if (!isPollutedTaobaoListing(refreshed)) {
+              repairedCount += 1;
+            }
+          }
+          totalRepairedListings += repairedCount;
+        }
+
+        items.push({
+          productId,
+          productName,
+          searchKeyword,
+          affectedListingCount: affectedListingIds.length,
+          matchedCount: report.matched.length,
+          persistedCount: report.persistedCount,
+          repairedCount,
+          remainingAffectedListingCount: Math.max(0, affectedListingIds.length - repairedCount),
+          taobaoStatus,
+          ...(warning ? { warning } : {}),
+        });
+      } catch (error) {
+        const safeError = sanitizeErrorSummary(error);
+        this.logger.warn(`淘宝推广链接定向回填失败 productId=${productId}: ${safeError}`);
+        items.push({
+          productId,
+          productName,
+          searchKeyword,
+          affectedListingCount: affectedListingIds.length,
+          matchedCount: 0,
+          persistedCount: 0,
+          repairedCount: 0,
+          remainingAffectedListingCount: affectedListingIds.length,
+          taobaoStatus: 'error',
+          warning: safeError,
+        });
+      }
+    }
+
+    return {
+      auditOnly: false,
+      dryRun,
+      totalAffectedListings,
+      totalAffectedProducts,
+      processedProducts: selectedProductIds.length,
+      remainingProducts,
+      ...(nextOffset !== undefined ? { nextOffset } : {}),
+      ...(!dryRun ? { totalRepairedListings } : {}),
+      items,
+    };
   }
 
   /**

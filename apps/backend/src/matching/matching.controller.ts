@@ -1,9 +1,10 @@
 import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminTokenGuard } from '../common/admin-token.guard';
+import { BackfillTaobaoPromoDto } from './dto/backfill-taobao-promo.dto';
 import { ClassifyOffersDto } from './dto/classify-offers.dto';
 import { DiscoverOffersDto } from './dto/discover-offers.dto';
-import type { ClassifyReport } from './matching.types';
+import type { BackfillTaobaoPromoReport, ClassifyReport } from './matching.types';
 import { OfferClassifyService } from './offer-classify.service';
 
 @ApiTags('matching')
@@ -35,6 +36,22 @@ export class MatchingController {
       dryRun: dto.dryRun !== false,
       allowRebind: dto.allowRebind === true,
       writeSnapshots: dto.writeSnapshots !== false,
+    });
+  }
+
+  @Post('backfill-taobao-promo')
+  @ApiOperation({ summary: '盘点并定向回填淘宝非推广链接报价' })
+  async backfillTaobaoPromo(
+    @Body() dto: BackfillTaobaoPromoDto,
+  ): Promise<BackfillTaobaoPromoReport> {
+    return this.offerClassifyService.backfillTaobaoPromo({
+      auditOnly: dto.auditOnly === true,
+      dryRun: dto.dryRun !== false,
+      maxProducts: dto.maxProducts ?? 10,
+      offset: dto.offset ?? 0,
+      taobaoLimit: dto.taobaoLimit ?? 15,
+      writeSnapshots: dto.writeSnapshots === true,
+      ...(dto.productIds !== undefined ? { productIds: dto.productIds } : {}),
     });
   }
 

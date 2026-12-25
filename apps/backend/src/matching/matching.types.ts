@@ -1,6 +1,10 @@
 import type { PlatformCode, ToyCategory } from '@toy-price/api-types';
 import type { RejectedOffer } from '../adapters/offer-filter';
-import type { NormalizedOffer, PlatformSearchStat } from '../adapters/platform-adapter.interface';
+import type {
+  NormalizedOffer,
+  PlatformSearchStat,
+  PlatformSearchStatus,
+} from '../adapters/platform-adapter.interface';
 
 export type OfferCategory = 'GUNDAM' | 'BLIND_BOX' | 'UNKNOWN';
 
@@ -264,4 +268,54 @@ export interface ClassifyReport {
   readonly coversUpdated?: number;
   readonly warnings: readonly string[];
   readonly byPlatform?: Partial<Record<PlatformCode, PlatformSearchStat>>;
+}
+
+export interface TaobaoBackfillProductInput {
+  readonly id?: string;
+  readonly name?: string | null;
+  readonly series?: string | null;
+  readonly modelCode?: string | null;
+  readonly brand?: {
+    readonly name?: string | null;
+    readonly nameZh?: string | null;
+  } | null;
+}
+
+export interface BackfillTaobaoPromoOptions {
+  auditOnly?: boolean;
+  dryRun?: boolean;
+  maxProducts?: number;
+  offset?: number;
+  taobaoLimit?: number;
+  writeSnapshots?: boolean;
+  productIds?: readonly string[];
+  /** 外部检索间节流间隔（毫秒，默认 250ms；单测可传 0） */
+  delayMs?: number;
+  /** 可注入休眠实现（便于离线单测验证节流行为） */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface BackfillTaobaoPromoItem {
+  readonly productId: string;
+  readonly productName: string;
+  readonly searchKeyword: string;
+  readonly affectedListingCount: number;
+  readonly matchedCount: number;
+  readonly persistedCount: number;
+  readonly repairedCount: number;
+  readonly remainingAffectedListingCount: number;
+  readonly taobaoStatus: PlatformSearchStatus;
+  readonly warning?: string;
+}
+
+export interface BackfillTaobaoPromoReport {
+  readonly auditOnly: boolean;
+  readonly dryRun: boolean;
+  readonly totalAffectedListings: number;
+  readonly totalAffectedProducts: number;
+  readonly processedProducts: number;
+  readonly remainingProducts: number;
+  readonly nextOffset?: number;
+  readonly totalRepairedListings?: number;
+  readonly items: readonly BackfillTaobaoPromoItem[];
 }
