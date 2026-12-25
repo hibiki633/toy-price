@@ -2447,4 +2447,291 @@ describe('SnapshotsService', () => {
     assert.equal(status.failures.byStage.discover.totalFailures, 1);
     assert.equal(status.failures.byStage.discover.consecutiveFailures, 1);
   });
+
+  it('auto-offlines inStock listing after consecutive not_found reaches threshold (Redis & memory fallback) and excludes it from snapshots', async () => {
+    let clockMs = Date.parse('2026-12-25T08:00:00Z');
+    let listingState = {
+      id: 'l-offline-1',
+      productId: 'p-offline-1',
+      platform: 'TAOBAO',
+      externalItemId: 'tb-delisted-100',
+      cnyPriceCents: 18800,
+      inStock: true,
+      jumpType: 'H5_LINK',
+      jumpPayload: 'https://s.click.taobao.com/tb-delisted-100',
+      lastSyncedAt: new Date(clockMs - 48 * 3_600_000),
+    };
+    const updateCalls = [];
+    const upserts = [];
+    const warnLogs = [];
+    const redisCounters = new Map();
+    const redisDeletedKeys = [];
+    let redisFailing = false;
+
+    const prisma = {
+      platformListing: {
+        async findMany(args) {
+          if (args.where?.productId === 'p-offline-1') {
+            return [{ ...listingState }];
+          }
+          if (args.where?.inStock === true) {
+            return listingState.inStock ? [{ ...listingState }] : [];
+          }
+          return [];
+        },
+        async update(args) {
+          updateCalls.push(args);
+          listingState = {
+            ...listingState,
+            ...args.data,
+          };
+          return listingState;
+        },
+      },
+      priceSnapshot: {
+        async findUnique() {
+          return null;
+        },
+        async upsert(args) {
+          upserts.push(args);
+        },
+      },
+    };
+
+    const redis = {
+      isEnabled: () => true,
+      async incrementSlidingCounter(key) {
+        if (redisFailing) {
+          throw new Error('redis disconnected');
+        }
+        const next = (redisCounters.get(key) ?? 0) + 1;
+        redisCounters.set(key, next);
+        return next;
+      },
+      async del(key) {
+        redisDeletedKeys.push(key);
+        redisCounters.delete(key);
+      },
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+
+    let fetchResponse = { status: 'not_found', offer: null };
+    const adapters = {
+      getStatus: () => [{ platform: 'TAOBAO', configured: true }],
+      hasConfiguredAdapter: () => true,
+      getAdapter: (platform) => (platform === 'TAOBAO' ? { isConfigured: true } : undefined),
+      async fetchByExternalIdWithMeta() {
+        return fetchResponse;
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ LISTING_NOT_FOUND_OFFLINE_THRESHOLD: '2' }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { now: () => new Date(clockMs) },
+    );
+    service.logger.warn = (msg) => warnLogs.push(String(msg));
+
+    // 第 1 次 not_found：未达阈值（1/2），不改写 inStock
+    const first = await service.syncProductListings('p-offline-1');
+    assert.equal(first.checked, 1);
+    assert.equal(first.updated, 0);
+    assert.equal(first.errors, 0);
+    assert.equal(listingState.inStock, true);
+    assert.equal(updateCalls.length, 0);
+    assert.equal(redisCounters.get('snapshots:listing:not_found:l-offline-1'), 1);
+
+    // 第 2 次 not_found：达到阈值（2/2），自动标为 inStock=false 并清理计数键与输出告警
+    clockMs += 3_600_000;
+    const second = await service.syncProductListings('p-offline-1');
+    assert.equal(second.checked, 1);
+    assert.equal(second.updated, 1);
+    assert.equal(second.errors, 0);
+    assert.equal(listingState.inStock, false);
+    assert.equal(updateCalls.length, 1);
+    assert.equal(updateCalls[0].data.inStock, false);
+    assert.equal(redisDeletedKeys.includes('snapshots:listing:not_found:l-offline-1'), true);
+    assert.equal(
+      warnLogs.some(
+        (line) => line.includes('[LISTING_AUTO_OFFLINE]') && line.includes('l-offline-1'),
+      ),
+      true,
+    );
+
+    // 已下线报价不得进入每日快照最低价汇总
+    const snapped = await service.captureDailySnapshots(new Date(clockMs));
+    assert.equal(snapped, 0);
+    assert.equal(upserts.length, 0);
+
+    // 上游恢复 status=ok 且有货：重新标为 inStock=true，随后切换为 Redis 故障降级至进程内存计数
+    fetchResponse = {
+      status: 'ok',
+      offer: {
+        platform: 'TAOBAO',
+        externalItemId: 'tb-delisted-100',
+        title: '重新上架报价',
+        condition: 'NEW',
+        currency: 'CNY',
+        originalPriceAmount: 19500,
+        inStock: true,
+        jumpType: 'H5_LINK',
+        jumpPayload: 'https://s.click.taobao.com/tb-delisted-100',
+      },
+    };
+    const recovered = await service.syncProductListings('p-offline-1');
+    assert.equal(recovered.updated, 1);
+    assert.equal(listingState.inStock, true);
+
+    // Redis 故障时降级内存 Map 计数，同样在连续 2 次 not_found 后自动下线
+    redisFailing = true;
+    fetchResponse = { status: 'not_found', offer: null };
+    await service.syncProductListings('p-offline-1');
+    assert.equal(listingState.inStock, true);
+    await service.syncProductListings('p-offline-1');
+    assert.equal(listingState.inStock, false);
+  });
+
+  it('never increments not_found streak or offlines on error/skipped, resets streak on ok, and honors threshold=0 disable', async () => {
+    let clockMs = Date.parse('2026-12-25T10:00:00Z');
+    const makeListing = () => ({
+      id: 'l-guard-1',
+      productId: 'p-guard-1',
+      platform: 'PINDUODUO',
+      externalItemId: 'pdd-item-1',
+      cnyPriceCents: 12900,
+      inStock: true,
+      jumpType: 'MINI_PROGRAM',
+      jumpPayload: 'pdd-item-1',
+      lastSyncedAt: new Date(clockMs - 48 * 3_600_000),
+    });
+
+    let listing = makeListing();
+    const updates = [];
+    const prisma = {
+      platformListing: {
+        async findMany() {
+          return [{ ...listing }];
+        },
+        async update(args) {
+          updates.push(args);
+          listing = { ...listing, ...args.data };
+          return listing;
+        },
+      },
+    };
+    const redis = {
+      isEnabled: () => false,
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+
+    let fetchResponse = { status: 'not_found', offer: null };
+    const adapters = {
+      getStatus: () => [{ platform: 'PINDUODUO', configured: true }],
+      hasConfiguredAdapter: () => true,
+      getAdapter: (platform) => (platform === 'PINDUODUO' ? { isConfigured: true } : undefined),
+      async fetchByExternalIdWithMeta() {
+        return fetchResponse;
+      },
+    };
+
+    const service = new SnapshotsService(
+      createConfig({ LISTING_NOT_FOUND_OFFLINE_THRESHOLD: '2' }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { now: () => new Date(clockMs) },
+    );
+
+    // 1. 先出现 1 次 not_found（streak=1），再连续出现 error 和 skipped（如拼多多 40009 熔断）：严禁累加或误杀
+    await service.syncProductListings('p-guard-1');
+    assert.equal(listing.inStock, true);
+
+    fetchResponse = {
+      status: 'error',
+      offer: null,
+      errorCode: 'TIMEOUT',
+      errorMessage: 'upstream request timeout',
+    };
+    const errRes = await service.syncProductListings('p-guard-1');
+    assert.equal(errRes.errors, 1);
+    assert.equal(listing.inStock, true);
+
+    fetchResponse = {
+      status: 'skipped',
+      offer: null,
+      errorCode: 'CIRCUIT_OPEN_DUO_LIMIT',
+    };
+    const skipRes = await service.syncProductListings('p-guard-1');
+    assert.equal(skipRes.checked, 0);
+    assert.equal(skipRes.errors, 0);
+    assert.equal(listing.inStock, true);
+    assert.equal(updates.length, 0);
+
+    // 2. 收到 status=ok 重置连续 not_found 计数并更新在售状态，之后单次 not_found 不会触发下线
+    fetchResponse = {
+      status: 'ok',
+      offer: {
+        platform: 'PINDUODUO',
+        externalItemId: 'pdd-item-1',
+        title: '拼多多正常在售',
+        condition: 'NEW',
+        currency: 'CNY',
+        originalPriceAmount: 12500,
+        inStock: true,
+        jumpType: 'MINI_PROGRAM',
+        jumpPayload: 'pdd-item-1',
+      },
+    };
+    const okRes = await service.syncProductListings('p-guard-1');
+    assert.equal(okRes.updated, 1);
+    assert.equal(listing.inStock, true);
+
+    fetchResponse = { status: 'not_found', offer: null };
+    await service.syncProductListings('p-guard-1');
+    assert.equal(listing.inStock, true);
+    assert.equal(updates.length, 1);
+
+    // 3. LISTING_NOT_FOUND_OFFLINE_THRESHOLD=0 时完全禁用自动下线，且越界配置自动钳制到 0..10
+    const disabledService = new SnapshotsService(
+      createConfig({ LISTING_NOT_FOUND_OFFLINE_THRESHOLD: '0' }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      undefined,
+      { now: () => new Date(clockMs) },
+    );
+    assert.equal(disabledService.listingNotFoundOfflineThreshold, 0);
+    for (let i = 0; i < 4; i += 1) {
+      await disabledService.syncProductListings('p-guard-1');
+    }
+    assert.equal(listing.inStock, true);
+    assert.equal(updates.length, 1);
+
+    const clampedHighService = new SnapshotsService(
+      createConfig({ LISTING_NOT_FOUND_OFFLINE_THRESHOLD: '99' }),
+      prisma,
+      redis,
+      adapters,
+    );
+    assert.equal(clampedHighService.listingNotFoundOfflineThreshold, 10);
+  });
 });

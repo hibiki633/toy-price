@@ -83,24 +83,45 @@ describe('SnapshotsController & ProductsController security guards', () => {
     assert.equal(runGuards.includes(AdminTokenGuard), true);
   });
 
-  it('attaches RateLimitGuard and metadata to POST /products/offers/:offerId/jump', () => {
+  it('attaches RateLimitGuard and metadata to POST /products/offers/:offerId/jump and public GET read endpoints', () => {
     const jumpGuards = Reflect.getMetadata(
       GUARDS_METADATA,
       ProductsController.prototype.resolveOfferJump,
     );
-    const rateLimitMeta = Reflect.getMetadata(
+    const jumpRateLimitMeta = Reflect.getMetadata(
       RATE_LIMIT_METADATA_KEY,
       ProductsController.prototype.resolveOfferJump,
     );
 
     assert.equal(Array.isArray(jumpGuards), true);
     assert.equal(jumpGuards.includes(RateLimitGuard), true);
-    assert.equal(rateLimitMeta?.keyPrefix, 'products:offer-jump');
+    assert.equal(jumpRateLimitMeta?.keyPrefix, 'products:offer-jump');
+    assert.equal(jumpRateLimitMeta?.defaultMax, 20);
+    assert.equal(jumpRateLimitMeta?.defaultWindowMs, 60_000);
+
+    for (const methodName of ['search', 'getDetail']) {
+      const guards = Reflect.getMetadata(GUARDS_METADATA, ProductsController.prototype[methodName]);
+      const meta = Reflect.getMetadata(
+        RATE_LIMIT_METADATA_KEY,
+        ProductsController.prototype[methodName],
+      );
+      assert.equal(
+        Array.isArray(guards),
+        true,
+        `expected guards on ProductsController.${methodName}`,
+      );
+      assert.equal(guards.includes(RateLimitGuard), true);
+      assert.equal(meta?.keyPrefix, 'products:read');
+      assert.equal(meta?.maxEnvKey, 'RATE_LIMIT_READ_MAX');
+      assert.equal(meta?.windowMsEnvKey, 'RATE_LIMIT_READ_WINDOW_MS');
+      assert.equal(meta?.defaultMax, 120);
+      assert.equal(meta?.defaultWindowMs, 60_000);
+    }
   });
 });
 
 describe('RateLimitGuard', () => {
-  it('enforces per-IP window limit, sets Retry-After on 429, and resets after window expires', () => {
+  it('enforces per-IP window limit, sets Retry-After on 429, and resets after window expires', async () => {
     let nowMs = 1_000_000;
     const reflector = new Reflector();
     const guard = new RateLimitGuard(
@@ -113,8 +134,8 @@ describe('RateLimitGuard', () => {
     );
 
     const headersSet = [];
-    const makeCtx = (ip) => ({
-      getHandler: () => ProductsController.prototype.resolveOfferJump,
+    const makeCtx = (ip, handler = ProductsController.prototype.resolveOfferJump) => ({
+      getHandler: () => handler,
       getClass: () => ProductsController,
       switchToHttp: () => ({
         getRequest: () => ({ ip }),
@@ -124,9 +145,9 @@ describe('RateLimitGuard', () => {
       }),
     });
 
-    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
-    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
-    assert.throws(
+    assert.equal(await guard.canActivate(makeCtx('10.0.0.1')), true);
+    assert.equal(await guard.canActivate(makeCtx('10.0.0.1')), true);
+    await assert.rejects(
       () => guard.canActivate(makeCtx('10.0.0.1')),
       (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
     );
@@ -135,31 +156,164 @@ describe('RateLimitGuard', () => {
     assert.equal(Number(headersSet[0][1]) >= 1, true);
 
     // 另一 IP 不受影响
-    assert.equal(guard.canActivate(makeCtx('10.0.0.2')), true);
+    assert.equal(await guard.canActivate(makeCtx('10.0.0.2')), true);
 
     // 窗口过期后恢复放行
     nowMs += 60_001;
-    assert.equal(guard.canActivate(makeCtx('10.0.0.1')), true);
+    assert.equal(await guard.canActivate(makeCtx('10.0.0.1')), true);
   });
 
-  it('bypasses rate limiting when max is explicitly configured as 0', () => {
+  it('bypasses rate limiting when max is explicitly configured as 0 (jump & public read)', async () => {
     const guard = new RateLimitGuard(
       new Reflector(),
-      createConfig({ RATE_LIMIT_JUMP_MAX: 0 }),
+      createConfig({ RATE_LIMIT_JUMP_MAX: 0, RATE_LIMIT_READ_MAX: 0 }),
       () => 1_000_000,
     );
-    const ctx = {
-      getHandler: () => ProductsController.prototype.resolveOfferJump,
+    const makeCtx = (handler) => ({
+      getHandler: () => handler,
       getClass: () => ProductsController,
       switchToHttp: () => ({
         getRequest: () => ({ ip: '127.0.0.1' }),
         getResponse: () => ({}),
       }),
+    });
+
+    for (const handler of [
+      ProductsController.prototype.resolveOfferJump,
+      ProductsController.prototype.search,
+      ProductsController.prototype.getDetail,
+    ]) {
+      for (let i = 0; i < 5; i += 1) {
+        assert.equal(await guard.canActivate(makeCtx(handler)), true);
+      }
+    }
+  });
+
+  it('enforces default 120 req/60s public read limit across list and detail endpoints', async () => {
+    let nowMs = 5_000_000;
+    const guard = new RateLimitGuard(new Reflector(), createConfig(), () => nowMs);
+    const headersSet = [];
+    const makeCtx = (handler) => ({
+      getHandler: () => handler,
+      getClass: () => ProductsController,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: '192.168.1.88' }),
+        getResponse: () => ({
+          setHeader: (name, value) => headersSet.push([name, value]),
+        }),
+      }),
+    });
+
+    for (let i = 0; i < 60; i += 1) {
+      assert.equal(await guard.canActivate(makeCtx(ProductsController.prototype.search)), true);
+      assert.equal(await guard.canActivate(makeCtx(ProductsController.prototype.getDetail)), true);
+    }
+
+    await assert.rejects(
+      () => guard.canActivate(makeCtx(ProductsController.prototype.search)),
+      (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+    assert.equal(headersSet.length, 1);
+    assert.equal(headersSet[0][0], 'Retry-After');
+  });
+
+  it('uses shared Redis atomic counter across guard instances when Redis is available', async () => {
+    const nowMs = 2_000_000;
+    const sharedStore = new Map();
+    const calls = [];
+    const sharedRedis = {
+      isEnabled: () => true,
+      async incrementWindowCounter(key, windowMs) {
+        calls.push({ key, windowMs });
+        const nextCount = (sharedStore.get(key) ?? 0) + 1;
+        sharedStore.set(key, nextCount);
+        return { count: nextCount, ttlMs: 42_500 };
+      },
     };
 
-    for (let i = 0; i < 5; i += 1) {
-      assert.equal(guard.canActivate(ctx), true);
-    }
+    const config = createConfig({ RATE_LIMIT_READ_MAX: 2, RATE_LIMIT_READ_WINDOW_MS: 60_000 });
+    const guardA = new RateLimitGuard(new Reflector(), config, () => nowMs, sharedRedis);
+    const guardB = new RateLimitGuard(new Reflector(), config, () => nowMs, sharedRedis);
+
+    const headersSet = [];
+    const makeCtx = (handler) => ({
+      getHandler: () => handler,
+      getClass: () => ProductsController,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: '10.20.30.40' }),
+        getResponse: () => ({
+          setHeader: (name, value) => headersSet.push([name, value]),
+        }),
+      }),
+    });
+
+    assert.equal(await guardA.canActivate(makeCtx(ProductsController.prototype.search)), true);
+    assert.equal(await guardB.canActivate(makeCtx(ProductsController.prototype.getDetail)), true);
+    await assert.rejects(
+      () => guardA.canActivate(makeCtx(ProductsController.prototype.search)),
+      (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].key, 'ratelimit:products:read:10.20.30.40');
+    assert.equal(calls[0].windowMs, 60_000);
+    assert.deepEqual(headersSet, [['Retry-After', '43']]);
+  });
+
+  it('gracefully falls back to in-memory counter without log spam when Redis is disabled or errors', async () => {
+    let nowMs = 3_000_000;
+
+    // 1. Redis 显式禁用（REDIS_ENABLED=false）：零告警且正常回退内存限流
+    const disabledRedis = new RedisService(createConfig({ REDIS_ENABLED: 'false' }));
+    const disabledGuard = new RateLimitGuard(
+      new Reflector(),
+      createConfig({ RATE_LIMIT_READ_MAX: 1, RATE_LIMIT_READ_WINDOW_MS: 60_000 }),
+      () => nowMs,
+      disabledRedis,
+    );
+    const disabledWarnings = [];
+    disabledGuard.logger.warn = (msg) => disabledWarnings.push(String(msg));
+
+    const ctx = {
+      getHandler: () => ProductsController.prototype.search,
+      getClass: () => ProductsController,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: '10.0.1.1' }),
+        getResponse: () => ({ setHeader() {} }),
+      }),
+    };
+
+    assert.equal(await disabledGuard.canActivate(ctx), true);
+    await assert.rejects(
+      () => disabledGuard.canActivate(ctx),
+      (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+    assert.deepEqual(disabledWarnings, []);
+
+    // 2. Redis 运行期报错或返回 null：不阻塞请求、降级内存限流且 60s 内仅记一次脱敏告警不刷屏
+    const failingRedis = {
+      isEnabled: () => true,
+      async incrementWindowCounter() {
+        throw new Error('ECONNREFUSED redis://:secret_pw@127.0.0.1:6379');
+      },
+    };
+    const fallbackGuard = new RateLimitGuard(
+      new Reflector(),
+      createConfig({ RATE_LIMIT_READ_MAX: 2, RATE_LIMIT_READ_WINDOW_MS: 60_000 }),
+      () => nowMs,
+      failingRedis,
+    );
+    const fallbackWarnings = [];
+    fallbackGuard.logger.warn = (msg) => fallbackWarnings.push(String(msg));
+
+    assert.equal(await fallbackGuard.canActivate(ctx), true);
+    assert.equal(await fallbackGuard.canActivate(ctx), true);
+    await assert.rejects(
+      () => fallbackGuard.canActivate(ctx),
+      (err) => err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+    assert.equal(fallbackWarnings.length, 1);
+    assert.equal(fallbackWarnings[0].includes('secret_pw'), false);
   });
 });
 
@@ -454,11 +608,52 @@ describe('RedisService explicit disable & graceful degradation', () => {
       assert.equal(await redisService.acquireLock('lock:k', 'tok', 30), true);
       assert.equal(await redisService.renewLock('lock:k', 'tok', 30), false);
       assert.equal(await redisService.releaseLock('lock:k', 'tok'), undefined);
+      assert.equal(await redisService.incrementWindowCounter('rl:k', 60_000), null);
+      assert.equal(await redisService.incrementSlidingCounter('nf:k', 3600), null);
       assert.equal(await redisService.ping(), false);
       await redisService.onModuleDestroy();
 
       assert.deepEqual(warnLogs, []);
     }
+  });
+
+  it('executes Lua atomic window and sliding counters and returns null on Redis error', async () => {
+    const redisService = new RedisService(createConfig({ REDIS_ENABLED: 'false' }));
+    const evalCalls = [];
+    let shouldThrow = false;
+    redisService.client = {
+      status: 'ready',
+      async eval(script, numKeys, key, ttlArg) {
+        evalCalls.push({ script, numKeys, key, ttlArg });
+        if (shouldThrow) {
+          throw new Error('redis timeout');
+        }
+        if (script.includes('PEXPIRE')) {
+          return [3, 45_000];
+        }
+        return 2;
+      },
+      async quit() {},
+      disconnect() {},
+    };
+
+    const winRes = await redisService.incrementWindowCounter(
+      'ratelimit:products:read:1.2.3.4',
+      60_000,
+    );
+    assert.deepEqual(winRes, { count: 3, ttlMs: 45_000 });
+    const slideRes = await redisService.incrementSlidingCounter(
+      'snapshots:listing:not_found:l1',
+      1200,
+    );
+    assert.equal(slideRes, 2);
+    assert.equal(evalCalls.length, 2);
+    assert.equal(evalCalls[0].ttlArg, '60000');
+    assert.equal(evalCalls[1].ttlArg, '1200');
+
+    shouldThrow = true;
+    assert.equal(await redisService.incrementWindowCounter('ratelimit:k', 60_000), null);
+    assert.equal(await redisService.incrementSlidingCounter('snapshots:k', 1200), null);
   });
 });
 

@@ -84,6 +84,58 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * 固定窗口原子递增计数器（首次创建或无 TTL 时原子设置 PEXPIRE，后续递增不重置窗口）
+   * - Redis 显式禁用、未连接或调用异常时返回 null，由调用方优雅降级至进程内存
+   */
+  async incrementWindowCounter(
+    key: string,
+    windowMs: number,
+  ): Promise<{ count: number; ttlMs: number } | null> {
+    if (!this.client) return null;
+    try {
+      const safeWindowMs = Math.max(1, Math.trunc(windowMs));
+      const script =
+        'local c = redis.call("INCR", KEYS[1]) local t = redis.call("PTTL", KEYS[1]) if c == 1 or t < 0 then redis.call("PEXPIRE", KEYS[1], ARGV[1]) t = tonumber(ARGV[1]) end return { c, t }';
+      const result = await this.client.eval(script, 1, key, String(safeWindowMs));
+      if (!Array.isArray(result) || result.length < 2) {
+        return null;
+      }
+      const count = Number(result[0]);
+      const ttlMs = Number(result[1]);
+      if (!Number.isFinite(count) || count <= 0) {
+        return null;
+      }
+      return {
+        count: Math.trunc(count),
+        ttlMs: Number.isFinite(ttlMs) && ttlMs > 0 ? Math.trunc(ttlMs) : safeWindowMs,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 滑动 TTL 原子递增计数器（每次递增刷新 EXPIRE，适用于连续 not_found 等状态累计）
+   * - Redis 显式禁用、未连接或调用异常时返回 null，由调用方优雅降级至进程内存
+   */
+  async incrementSlidingCounter(key: string, ttlSeconds: number): Promise<number | null> {
+    if (!this.client) return null;
+    try {
+      const safeTtl = Math.max(1, Math.trunc(ttlSeconds));
+      const script =
+        'local c = redis.call("INCR", KEYS[1]) redis.call("EXPIRE", KEYS[1], ARGV[1]) return c';
+      const result = await this.client.eval(script, 1, key, String(safeTtl));
+      const count = Number(result);
+      if (!Number.isFinite(count) || count <= 0) {
+        return null;
+      }
+      return Math.trunc(count);
+    } catch {
+      return null;
+    }
+  }
+
   /** 按前缀批量删除缓存（使用 SCAN 避免阻塞 Redis） */
   async delByPrefix(prefix: string): Promise<number> {
     if (!this.client) return 0;

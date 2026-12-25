@@ -36,6 +36,12 @@ export const DEFAULT_SYNC_TIER_WARM_INTERVAL_HOURS = 24;
 export const DEFAULT_SYNC_TIER_COLD_INTERVAL_HOURS = 72;
 export const DEFAULT_SYNC_BATCH_MAX_PRODUCTS = 50;
 export const DEFAULT_SYNC_PDD_TIERS: readonly SyncTier[] = ['HOT', 'WARM'];
+export const DEFAULT_LISTING_NOT_FOUND_OFFLINE_THRESHOLD = 2;
+const MAX_LISTING_NOT_FOUND_OFFLINE_THRESHOLD = 10;
+const LISTING_NOT_FOUND_REDIS_PREFIX = 'snapshots:listing:not_found:';
+const LISTING_NOT_FOUND_COUNTER_TTL_SECONDS = 14 * 24 * 60 * 60;
+const LISTING_NOT_FOUND_COUNTER_TTL_MS = LISTING_NOT_FOUND_COUNTER_TTL_SECONDS * 1000;
+const MAX_IN_MEMORY_NOT_FOUND_STREAKS = 10_000;
 const MAX_SYNC_TIER_HOT_INTERVAL_HOURS = 168;
 const MAX_SYNC_TIER_WARM_INTERVAL_HOURS = 336;
 const MAX_SYNC_TIER_COLD_INTERVAL_HOURS = 720;
@@ -602,6 +608,10 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     string,
     { consecutiveErrors: number; retryAfterMs: number }
   >();
+  private readonly listingNotFoundStreaks = new Map<
+    string,
+    { count: number; expiresAtMs: number }
+  >();
   private readonly nowFn: () => Date;
   private readonly lockRenewIntervalMs: number;
   private readonly stageStats = new Map<SnapshotSyncStage, StageFailureStats>(
@@ -759,6 +769,88 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
     return parseSyncPddTiers(
       this.configService.get<string>('SYNC_PDD_TIERS', DEFAULT_SYNC_PDD_TIERS.join(',')),
     );
+  }
+
+  get listingNotFoundOfflineThreshold(): number {
+    return parseBoundedInt(
+      this.configService.get<string | number>(
+        'LISTING_NOT_FOUND_OFFLINE_THRESHOLD',
+        DEFAULT_LISTING_NOT_FOUND_OFFLINE_THRESHOLD,
+      ),
+      DEFAULT_LISTING_NOT_FOUND_OFFLINE_THRESHOLD,
+      0,
+      MAX_LISTING_NOT_FOUND_OFFLINE_THRESHOLD,
+    );
+  }
+
+  private getListingNotFoundRedisKey(listingId: string): string {
+    return `${LISTING_NOT_FOUND_REDIS_PREFIX}${listingId}`;
+  }
+
+  private evictInMemoryNotFoundStreaksIfNeeded(nowMs: number): void {
+    if (this.listingNotFoundStreaks.size < MAX_IN_MEMORY_NOT_FOUND_STREAKS) {
+      return;
+    }
+    for (const [key, entry] of this.listingNotFoundStreaks.entries()) {
+      if (nowMs >= entry.expiresAtMs) {
+        this.listingNotFoundStreaks.delete(key);
+      }
+    }
+    while (this.listingNotFoundStreaks.size >= MAX_IN_MEMORY_NOT_FOUND_STREAKS) {
+      const oldestKey = this.listingNotFoundStreaks.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.listingNotFoundStreaks.delete(oldestKey);
+    }
+  }
+
+  private async incrementListingNotFoundStreak(listingId: string, nowMs: number): Promise<number> {
+    const canTryRedis =
+      Boolean(this.redisService) &&
+      typeof this.redisService.incrementSlidingCounter === 'function' &&
+      (typeof this.redisService.isEnabled !== 'function' || this.redisService.isEnabled());
+
+    if (canTryRedis) {
+      try {
+        const redisCount = await this.redisService.incrementSlidingCounter(
+          this.getListingNotFoundRedisKey(listingId),
+          LISTING_NOT_FOUND_COUNTER_TTL_SECONDS,
+        );
+        if (redisCount !== null) {
+          this.listingNotFoundStreaks.delete(listingId);
+          return redisCount;
+        }
+      } catch {
+        // Redis 计数异常时优雅降级至进程内存 Map
+      }
+    }
+
+    const existing = this.listingNotFoundStreaks.get(listingId);
+    const nextCount = existing && nowMs < existing.expiresAtMs ? existing.count + 1 : 1;
+    if (!existing) {
+      this.evictInMemoryNotFoundStreaksIfNeeded(nowMs);
+    }
+    this.listingNotFoundStreaks.set(listingId, {
+      count: nextCount,
+      expiresAtMs: nowMs + LISTING_NOT_FOUND_COUNTER_TTL_MS,
+    });
+    return nextCount;
+  }
+
+  private async clearListingNotFoundStreak(listingId: string): Promise<void> {
+    this.listingNotFoundStreaks.delete(listingId);
+    const canDelRedis =
+      Boolean(this.redisService) &&
+      typeof this.redisService.del === 'function' &&
+      (typeof this.redisService.isEnabled !== 'function' || this.redisService.isEnabled());
+    if (canDelRedis) {
+      try {
+        await this.redisService.del(this.getListingNotFoundRedisKey(listingId));
+      } catch {
+        // 忽略 Redis 清理异常，交由 TTL 自动过期
+      }
+    }
   }
 
   getSchedulingPolicy(): SyncSchedulingPolicyDto {
@@ -1178,6 +1270,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
 
       try {
         let offer = null;
+        let isExplicitNotFound = false;
         if (typeof this.adaptersService.fetchByExternalIdWithMeta === 'function') {
           const fetchResult = await this.adaptersService.fetchByExternalIdWithMeta(
             platform,
@@ -1200,6 +1293,9 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
               : (fetchResult.errorMessage ?? 'upstream fetch failed');
             throw new Error(detail);
           }
+          if (fetchResult.status === 'not_found') {
+            isExplicitNotFound = true;
+          }
           offer = fetchResult.offer;
         } else {
           offer = await this.adaptersService.fetchByExternalId(platform, listing.externalItemId);
@@ -1208,8 +1304,38 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
         if (!offer) {
           notFound += 1;
           const durationMs = Date.now() - itemStartedAtMs;
+          const offlineThreshold = this.listingNotFoundOfflineThreshold;
+          const safeExternalItemId = sanitizeErrorSummary(listing.externalItemId);
+
+          if (isExplicitNotFound && offlineThreshold > 0 && listing.inStock === true) {
+            const streak = await this.incrementListingNotFoundStreak(
+              listing.id,
+              syncedAt.getTime(),
+            );
+            if (streak >= offlineThreshold) {
+              await this.prisma.platformListing.update({
+                where: { id: listing.id },
+                data: {
+                  inStock: false,
+                  lastSyncedAt: syncedAt,
+                },
+              });
+              updated += 1;
+              await this.clearListingNotFoundStreak(listing.id);
+              this.logger.warn(
+                `[LISTING_AUTO_OFFLINE] 报价连续返回 not_found 达到阈值已自动标为无货 stage=sync_listings platform=${platform} productId=${productId} listingId=${listing.id} externalItemId=${safeExternalItemId} streak=${streak} threshold=${offlineThreshold} durationMs=${durationMs}`,
+              );
+              continue;
+            }
+
+            this.logger.warn(
+              `报价未返回或可能已下架 stage=sync_listings platform=${platform} productId=${productId} listingId=${listing.id} externalItemId=${safeExternalItemId} notFoundStreak=${streak}/${offlineThreshold} durationMs=${durationMs}`,
+            );
+            continue;
+          }
+
           this.logger.warn(
-            `报价未返回或可能已下架 stage=sync_listings platform=${platform} productId=${productId} externalItemId=${listing.externalItemId} durationMs=${durationMs}`,
+            `报价未返回或可能已下架 stage=sync_listings platform=${platform} productId=${productId} externalItemId=${safeExternalItemId} durationMs=${durationMs}`,
           );
           continue;
         }
@@ -1244,6 +1370,7 @@ export class SnapshotsService implements OnModuleInit, OnModuleDestroy {
             lastSyncedAt: syncedAt,
           },
         });
+        await this.clearListingNotFoundStreak(listing.id);
         updated += 1;
         platformStats.consecutiveFailures = 0;
         platformStats.lastSuccessAt = new Date().toISOString();

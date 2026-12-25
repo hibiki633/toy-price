@@ -17,13 +17,28 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get()
+  @UseGuards(RateLimitGuard)
+  @RateLimit({
+    keyPrefix: 'products:read',
+    windowMsEnvKey: 'RATE_LIMIT_READ_WINDOW_MS',
+    defaultWindowMs: 60_000,
+    maxEnvKey: 'RATE_LIMIT_READ_MAX',
+    defaultMax: 120,
+  })
   @ApiOperation({ summary: '搜索与筛选玩具商品列表' })
   search(@Query() query: SearchProductsDto): Promise<PaginatedResponse<ProductSummaryDto>> {
     return this.productsService.search(query);
   }
 
   @Get(':id')
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(RateLimitGuard, OptionalJwtAuthGuard)
+  @RateLimit({
+    keyPrefix: 'products:read',
+    windowMsEnvKey: 'RATE_LIMIT_READ_WINDOW_MS',
+    defaultWindowMs: 60_000,
+    maxEnvKey: 'RATE_LIMIT_READ_MAX',
+    defaultMax: 120,
+  })
   @ApiOperation({ summary: '获取商品跨平台比价详情与历史价格走势' })
   getDetail(@Param('id') id: string, @Req() req: AuthenticatedRequest): Promise<ProductDetailDto> {
     return this.productsService.getDetail(id, req.user?.userId);
