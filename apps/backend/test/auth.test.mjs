@@ -59,13 +59,36 @@ describe('resolveJwtSecret production guard', () => {
     );
   });
 
-  it('falls back to dev secret in non-production when JWT_SECRET is omitted or blank', () => {
+  it('rejects omitted/blank JWT_SECRET in non-production unless AUTH_DEV_FALLBACK=true is explicitly set', () => {
+    assert.throws(() => resolveJwtSecret(createConfig({ NODE_ENV: 'development' })), /JWT_SECRET/);
+    assert.throws(
+      () => resolveJwtSecret(createConfig({ NODE_ENV: 'development', JWT_SECRET: '   ' })),
+      /JWT_SECRET/,
+    );
+    assert.throws(
+      () =>
+        resolveJwtSecret(
+          createConfig({ NODE_ENV: 'development', JWT_SECRET: '', AUTH_DEV_FALLBACK: 'false' }),
+        ),
+      /JWT_SECRET/,
+    );
+    // production 环境即使显式设置 AUTH_DEV_FALLBACK=true 也必须拒绝空密钥
+    assert.throws(
+      () =>
+        resolveJwtSecret(
+          createConfig({ NODE_ENV: 'production', JWT_SECRET: '', AUTH_DEV_FALLBACK: 'true' }),
+        ),
+      /JWT_SECRET/,
+    );
+
     assert.equal(
-      resolveJwtSecret(createConfig({ NODE_ENV: 'development' })),
+      resolveJwtSecret(createConfig({ NODE_ENV: 'development', AUTH_DEV_FALLBACK: 'true' })),
       'toy-price-dev-jwt-secret-change-me',
     );
     assert.equal(
-      resolveJwtSecret(createConfig({ NODE_ENV: 'development', JWT_SECRET: '   ' })),
+      resolveJwtSecret(
+        createConfig({ NODE_ENV: 'development', JWT_SECRET: '   ', AUTH_DEV_FALLBACK: 'true' }),
+      ),
       'toy-price-dev-jwt-secret-change-me',
     );
     assert.equal(
@@ -211,10 +234,46 @@ describe('AuthService WeChat jscode2session error handling & env normalization',
       NODE_ENV: '  PRODUCTION  ',
       WECHAT_APP_ID: '   ',
       WECHAT_APP_SECRET: '   ',
+      AUTH_DEV_FALLBACK: 'true',
     });
     await assert.rejects(
       () => prodMissingService.loginWithWechatCode('code-prod-missing'),
       InternalServerErrorException,
     );
+  });
+
+  it('rejects dev_${code} login fallback in non-production by default and allows it only when AUTH_DEV_FALLBACK=true', async () => {
+    const { service: defaultDenyService } = createAuthService({
+      NODE_ENV: 'development',
+      WECHAT_APP_ID: '',
+      WECHAT_APP_SECRET: '',
+    });
+    await assert.rejects(
+      () => defaultDenyService.loginWithWechatCode('wx-code-1'),
+      InternalServerErrorException,
+    );
+
+    const { service: explicitFalseService } = createAuthService({
+      NODE_ENV: 'development',
+      AUTH_DEV_FALLBACK: 'false',
+    });
+    await assert.rejects(
+      () => explicitFalseService.loginWithWechatCode('wx-code-2'),
+      InternalServerErrorException,
+    );
+
+    const {
+      service: devAllowedService,
+      upsertedUsers,
+      warnings,
+    } = createAuthService({
+      NODE_ENV: 'development',
+      AUTH_DEV_FALLBACK: 'true',
+    });
+    const loginRes = await devAllowedService.loginWithWechatCode('wx-code-3');
+    assert.equal(loginRes.accessToken, 'jwt:user-1:dev_wx-code-3');
+    assert.equal(upsertedUsers.length, 1);
+    assert.equal(upsertedUsers[0].where.openId, 'dev_wx-code-3');
+    assert.equal(warnings.length, 1);
   });
 });

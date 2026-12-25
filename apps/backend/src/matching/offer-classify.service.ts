@@ -508,23 +508,36 @@ export class OfferClassifyService {
 
       let effectiveProductId = classification.productId;
       let action: ClassifiedOfferEntry['action'] = existing ? 'updated' : 'created';
+      let isCrossProductBlocked = false;
 
       if (existing && existing.productId !== classification.productId) {
         if (isManualLocked) {
           effectiveProductId = existing.productId;
           action = 'manual_binding_preserved';
           warnings.push(`manual_binding_preserved:${item.offerKey}`);
+          isCrossProductBlocked = true;
         } else if (!options.allowRebind) {
           effectiveProductId = existing.productId;
           action = 'rebind_pending';
           warnings.push(
             `rebind_pending:${item.offerKey}:${existing.productId}->${classification.productId}`,
           );
+          isCrossProductBlocked = true;
         } else {
           action = 'rebound';
         }
       } else if (existing && isManualLocked) {
         action = 'manual_binding_preserved';
+      }
+
+      if (isCrossProductBlocked) {
+        matched.push({
+          offer: item.offer,
+          cnyPriceCents: item.cnyPriceCents,
+          classification,
+          action,
+        });
+        continue;
       }
 
       const preserveJump =

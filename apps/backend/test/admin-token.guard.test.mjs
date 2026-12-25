@@ -67,7 +67,7 @@ describe('AdminTokenGuard', () => {
     );
   });
 
-  it('allows request in non-production environment when SNAPSHOT_ADMIN_TOKEN is not configured', () => {
+  it('rejects request in non-production environment by default when SNAPSHOT_ADMIN_TOKEN is not configured', () => {
     const guard = new AdminTokenGuard(
       createConfig({
         SNAPSHOT_ADMIN_TOKEN: '',
@@ -75,15 +75,50 @@ describe('AdminTokenGuard', () => {
       }),
     );
 
+    assert.throws(
+      () => guard.canActivate(createExecutionContext({})),
+      (err) => err instanceof ForbiddenException,
+    );
+  });
+
+  it('allows request in non-production when SNAPSHOT_ADMIN_TOKEN is unset and ADMIN_ALLOW_ANONYMOUS_DEV=true', () => {
+    const guard = new AdminTokenGuard(
+      createConfig({
+        SNAPSHOT_ADMIN_TOKEN: '   ',
+        NODE_ENV: 'development',
+        ADMIN_ALLOW_ANONYMOUS_DEV: 'true',
+      }),
+    );
+
     const allowed = guard.canActivate(createExecutionContext({}));
     assert.equal(allowed, true);
   });
 
-  it('rejects request in production environment when SNAPSHOT_ADMIN_TOKEN is not configured', () => {
+  it('still enforces SNAPSHOT_ADMIN_TOKEN when configured even if ADMIN_ALLOW_ANONYMOUS_DEV=true', () => {
+    const guard = new AdminTokenGuard(
+      createConfig({
+        SNAPSHOT_ADMIN_TOKEN: 'secret-token-123',
+        NODE_ENV: 'development',
+        ADMIN_ALLOW_ANONYMOUS_DEV: 'true',
+      }),
+    );
+
+    assert.throws(
+      () => guard.canActivate(createExecutionContext({})),
+      (err) => err instanceof ForbiddenException,
+    );
+    assert.equal(
+      guard.canActivate(createExecutionContext({ 'x-admin-token': 'secret-token-123' })),
+      true,
+    );
+  });
+
+  it('rejects request in production environment when SNAPSHOT_ADMIN_TOKEN is not configured even if ADMIN_ALLOW_ANONYMOUS_DEV=true', () => {
     const guard = new AdminTokenGuard(
       createConfig({
         SNAPSHOT_ADMIN_TOKEN: '   ',
         NODE_ENV: 'production',
+        ADMIN_ALLOW_ANONYMOUS_DEV: 'true',
       }),
     );
 

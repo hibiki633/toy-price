@@ -25,10 +25,26 @@ function createConfig(values = {}) {
 }
 
 describe('SnapshotsService', () => {
-  it('normalizes snapshot date to UTC midnight', () => {
-    const { dateObj, dateStr } = normalizeSnapshotDate(new Date('2026-12-21T15:30:45.123Z'));
-    assert.equal(dateStr, '2026-12-21');
-    assert.equal(dateObj.toISOString(), '2026-12-21T00:00:00.000Z');
+  it('normalizes snapshot date using Asia/Shanghai (UTC+8) calendar date across CST midnight', () => {
+    // 2026-12-21T15:59:59.999Z -> CST 2026-12-21 23:59:59.999
+    const beforeMidnight = normalizeSnapshotDate(new Date('2026-12-21T15:59:59.999Z'));
+    assert.equal(beforeMidnight.dateStr, '2026-12-21');
+    assert.equal(beforeMidnight.dateObj.toISOString(), '2026-12-21T00:00:00.000Z');
+
+    // 2026-12-21T16:00:00.000Z -> CST 2026-12-22 00:00:00.000（零点翻日）
+    const atMidnight = normalizeSnapshotDate(new Date('2026-12-21T16:00:00.000Z'));
+    assert.equal(atMidnight.dateStr, '2026-12-22');
+    assert.equal(atMidnight.dateObj.toISOString(), '2026-12-22T00:00:00.000Z');
+
+    // 2026-12-21T23:59:59.999Z -> CST 2026-12-22 07:59:59.999（不再错位到前一天）
+    const earlyMorning = normalizeSnapshotDate(new Date('2026-12-21T23:59:59.999Z'));
+    assert.equal(earlyMorning.dateStr, '2026-12-22');
+    assert.equal(earlyMorning.dateObj.toISOString(), '2026-12-22T00:00:00.000Z');
+
+    // 2026-12-31T16:30:00.000Z -> CST 2027-01-01 00:30:00.000（跨年边界）
+    const crossYear = normalizeSnapshotDate(new Date('2026-12-31T16:30:00.000Z'));
+    assert.equal(crossYear.dateStr, '2027-01-01');
+    assert.equal(crossYear.dateObj.toISOString(), '2027-01-01T00:00:00.000Z');
   });
 
   it('builds Chinese-first discovery keywords by stripping parentheses and scales with modelCode fallback', () => {

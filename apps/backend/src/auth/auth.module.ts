@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { RateLimitGuard } from '../common/rate-limit.guard';
+import { parseBooleanEnv } from '../common/runtime-config.util';
 import { AuthController } from './auth.controller';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
@@ -17,7 +18,9 @@ const DISALLOWED_PRODUCTION_JWT_SECRET_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * 解析并校验 JWT 签名密钥：生产环境强制要求非空、非占位符/开发默认值且长度至少 32 位
+ * 解析并校验 JWT 签名密钥：
+ * - 生产环境强制要求非空、非占位符/开发默认值且长度至少 32 位
+ * - 非生产环境未配置 JWT_SECRET 时默认拒绝，仅当显式设置 AUTH_DEV_FALLBACK=true 时允许开发态回退密钥
  */
 export function resolveJwtSecret(configService: ConfigService): string {
   const nodeEnv = (configService.get<string>('NODE_ENV', 'development') ?? 'development')
@@ -40,7 +43,18 @@ export function resolveJwtSecret(configService: ConfigService): string {
     return secret;
   }
 
-  return secret || DEV_JWT_SECRET_FALLBACK;
+  if (secret) {
+    return secret;
+  }
+
+  const allowDevFallback = parseBooleanEnv(configService.get<string>('AUTH_DEV_FALLBACK'), false);
+  if (allowDevFallback) {
+    return DEV_JWT_SECRET_FALLBACK;
+  }
+
+  throw new Error(
+    'JWT_SECRET must be configured (or explicitly set AUTH_DEV_FALLBACK=true in non-production)',
+  );
 }
 
 @Global()

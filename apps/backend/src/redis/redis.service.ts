@@ -2,16 +2,23 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
-import { parsePortEnv } from '../common/runtime-config.util';
+import { parseBooleanEnv, parsePortEnv } from '../common/runtime-config.util';
 
-/** Redis 缓存服务（支持异常时优雅降级） */
+/** Redis 缓存服务（支持显式禁用与异常时优雅降级） */
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
-  private readonly client: Redis;
+  private client: Redis | null;
 
   constructor(private readonly configService: ConfigService) {
-    const host = this.configService.get<string>('REDIS_HOST')?.trim() || '127.0.0.1';
+    const enabled = parseBooleanEnv(this.configService.get<string>('REDIS_ENABLED'), true);
+    const host = (this.configService.get<string>('REDIS_HOST') ?? '').trim();
+
+    if (!enabled || !host) {
+      this.client = null;
+      return;
+    }
+
     const port = parsePortEnv(this.configService.get<string | number>('REDIS_PORT'), 6379);
     const password = this.configService.get<string>('REDIS_PASSWORD', '');
 
@@ -29,7 +36,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** 当前是否启用了 Redis 客户端 */
+  isEnabled(): boolean {
+    return this.client !== null;
+  }
+
   async onModuleInit(): Promise<void> {
+    if (!this.client) {
+      this.logger.log(
+        'Redis is disabled (REDIS_ENABLED=false or empty REDIS_HOST); using DB-only mode',
+      );
+      return;
+    }
     await this.client.connect().catch((err: Error) => {
       this.logger.warn(
         `Redis initial connect failed, falling back to DB: ${sanitizeErrorSummary(err)}`,
@@ -38,6 +56,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getJson<T>(key: string): Promise<T | null> {
+    if (!this.client) return null;
     try {
       const raw = await this.client.get(key);
       if (!raw) return null;
@@ -48,6 +67,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async setJson(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+    if (!this.client) return;
     try {
       await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds);
     } catch {
@@ -56,6 +76,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async del(key: string): Promise<void> {
+    if (!this.client) return;
     try {
       await this.client.del(key);
     } catch {
@@ -65,6 +86,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   /** 按前缀批量删除缓存（使用 SCAN 避免阻塞 Redis） */
   async delByPrefix(prefix: string): Promise<number> {
+    if (!this.client) return 0;
     try {
       let cursor = '0';
       let deleted = 0;
@@ -87,8 +109,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** 获取短期分布式锁；Redis 不可用时返回 true 以允许单机进程内锁兜底 */
+  /** 获取短期分布式锁；Redis 显式禁用或不可用时返回 true 以允许单机进程内锁兜底 */
   async acquireLock(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    if (!this.client) return true;
     try {
       const result = await this.client.set(key, token, 'EX', ttlSeconds, 'NX');
       return result === 'OK';
@@ -97,8 +120,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** 仅在当前持有者仍持有锁时续期分布式锁（CAS 语义，不匹配或异常时返回 false） */
+  /** 仅在当前持有者仍持有锁时续期分布式锁（CAS 语义，禁用、不匹配或异常时返回 false） */
   async renewLock(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    if (!this.client) return false;
     try {
       const safeTtl = Math.max(1, Math.trunc(ttlSeconds));
       const script =
@@ -112,6 +136,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   /** 仅释放当前持有者对应的分布式锁 */
   async releaseLock(key: string, token: string): Promise<void> {
+    if (!this.client) return;
     try {
       const script =
         'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
@@ -122,6 +147,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ping(): Promise<boolean> {
+    if (!this.client) return false;
     try {
       const result = await this.client.ping();
       return result === 'PONG';
@@ -131,9 +157,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.client) return;
     if (this.client.status !== 'end') {
       await this.client.quit().catch(() => {
-        this.client.disconnect();
+        this.client?.disconnect();
       });
     }
   }

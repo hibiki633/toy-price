@@ -14,6 +14,10 @@ import { RedisService } from '../redis/redis.service';
 export const HEALTH_PROBE_TIMEOUT_MS = Symbol('HEALTH_PROBE_TIMEOUT_MS');
 export const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 2_000;
 
+export interface LiveCheckResult {
+  status: 'ok';
+}
+
 export interface HealthCheckResult {
   status: 'ok' | 'degraded';
   database: boolean;
@@ -35,6 +39,12 @@ export class HealthController {
       typeof probeTimeoutMs === 'number' && Number.isFinite(probeTimeoutMs) && probeTimeoutMs > 0
         ? Math.trunc(probeTimeoutMs)
         : DEFAULT_HEALTH_PROBE_TIMEOUT_MS;
+  }
+
+  @Get('live')
+  @ApiOperation({ summary: '轻量存活探针（不查询 MySQL、不执行 Redis PING）' })
+  live(): LiveCheckResult {
+    return { status: 'ok' };
   }
 
   @Get()

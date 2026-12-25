@@ -10,31 +10,38 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
 import type { NormalizedOffer } from '../../adapters/platform-adapter.interface';
+
+const MAX_INT32 = 2_147_483_647;
 
 export class NormalizedOfferDto implements NormalizedOffer {
   @ApiProperty({ enum: PlatformCode, description: '电商平台编码' })
   @IsEnum(PlatformCode)
   platform: PlatformCode;
 
-  @ApiProperty({ description: '外部平台商品唯一标识' })
+  @ApiProperty({ description: '外部平台商品唯一标识', maxLength: 128 })
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
+  @MaxLength(128)
   externalItemId: string;
 
-  @ApiProperty({ description: '外部商品标题' })
+  @ApiProperty({ description: '外部商品标题', maxLength: 300 })
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
+  @MaxLength(300)
   title: string;
 
-  @ApiPropertyOptional({ description: '店铺名称' })
+  @ApiPropertyOptional({ description: '店铺名称', maxLength: 150 })
   @IsOptional()
   @IsString()
+  @MaxLength(150)
   shopName?: string;
 
   @ApiProperty({ enum: ItemCondition, description: '商品成色' })
@@ -48,9 +55,11 @@ export class NormalizedOfferDto implements NormalizedOffer {
   @ApiProperty({
     description: '原币种报价金额（CNY 为分，JPY 为日元整数）',
     minimum: 0,
+    maximum: MAX_INT32,
   })
   @IsInt()
   @Min(0)
+  @Max(MAX_INT32)
   originalPriceAmount: number;
 
   @ApiProperty({ description: '是否有货' })
@@ -61,13 +70,14 @@ export class NormalizedOfferDto implements NormalizedOffer {
   @IsEnum(JumpType)
   jumpType: JumpType;
 
-  @ApiProperty({ description: '跳转目标载荷（链接/口令/小程序路径）' })
+  @ApiProperty({ description: '跳转目标载荷（链接/口令/小程序路径）', maxLength: 2048 })
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
+  @MaxLength(2048)
   jumpPayload: string;
 
-  @ApiPropertyOptional({ description: '外部商品主图 URL' })
+  @ApiPropertyOptional({ description: '外部商品主图 URL', maxLength: 500 })
   @Transform(({ value }: { value: unknown }) => {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
@@ -75,6 +85,7 @@ export class NormalizedOfferDto implements NormalizedOffer {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   imageUrl?: string;
 }
 

@@ -1353,4 +1353,89 @@ describe('ProductsService.getDetail', () => {
       originalOrderSnapshotDates,
     );
   });
+
+  it('computes lowestCnyPriceCents, premiumRatePercent, and offerCount from in-stock listings only while preserving out-of-stock offers in offers[]', async () => {
+    const makePrisma = (listings) => ({
+      toyProduct: {
+        async findUnique() {
+          return {
+            id: 'prod-stock-1',
+            name: 'MG 自由高达 2.0',
+            series: 'MG',
+            modelCode: 'ZGMF-X10A',
+            brand: { id: 'b1', nameZh: '万代' },
+            category: 'GUNDAM',
+            coverUrl: 'https://example.com/freedom.jpg',
+            barcode: null,
+            releaseDate: null,
+            officialCurrency: 'CNY',
+            officialOriginalAmount: 20000,
+            officialPriceCents: 20000,
+            listings,
+            priceSnapshots: [],
+          };
+        },
+      },
+    });
+
+    const outOfStockOffer = {
+      id: 'l-oos',
+      platform: PlatformCode.TAOBAO,
+      externalItemId: 'tb-oos',
+      title: '缺货低价链接',
+      shopName: '模玩店A',
+      condition: 'NEW',
+      currency: 'CNY',
+      originalPriceAmount: 15000,
+      cnyPriceCents: 15000,
+      inStock: false,
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://item.taobao.com/item.htm?id=oos',
+      lastSyncedAt: new Date('2026-12-24T08:00:00.000Z'),
+    };
+    const inStockOffer = {
+      id: 'l-in',
+      platform: PlatformCode.PINDUODUO,
+      externalItemId: 'pdd-in',
+      title: '现货在售链接',
+      shopName: '模玩店B',
+      condition: 'NEW',
+      currency: 'CNY',
+      originalPriceAmount: 22000,
+      cnyPriceCents: 22000,
+      inStock: true,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: 'pages/goods/detail?goods_sign=pdd-in',
+      lastSyncedAt: new Date('2026-12-24T08:00:00.000Z'),
+    };
+
+    // 1. 仅有无货报价时：lowestCnyPriceCents 为 null、premiumRatePercent 为 null、offerCount 为 0，无货报价仍在 offers 中单独展示
+    const oosOnlyService = new ProductsService(makePrisma([outOfStockOffer]), createMemoryRedis());
+    const oosOnlyDetail = await oosOnlyService.getDetail('prod-stock-1');
+    assert.equal(oosOnlyDetail.lowestCnyPriceCents, null);
+    assert.equal(oosOnlyDetail.premiumRatePercent, null);
+    assert.equal(oosOnlyDetail.offerCount, 0);
+    assert.equal(oosOnlyDetail.offers.length, 1);
+    assert.equal(oosOnlyDetail.offers[0].id, 'l-oos');
+    assert.equal(oosOnlyDetail.offers[0].inStock, false);
+
+    // 2. 同时存在无货低价与在售高价时：最低价与 offerCount 仅统计在售报价，offers 保留全部报价
+    const mixedService = new ProductsService(
+      makePrisma([outOfStockOffer, inStockOffer]),
+      createMemoryRedis(),
+    );
+    const mixedDetail = await mixedService.getDetail('prod-stock-1');
+    assert.equal(mixedDetail.lowestCnyPriceCents, 22000);
+    assert.equal(mixedDetail.premiumRatePercent, 10);
+    assert.equal(mixedDetail.offerCount, 1);
+    assert.equal(mixedDetail.offers.length, 2);
+
+    // 3. 零报价时：lowestCnyPriceCents 为 null、offerCount 为 0
+    const emptyService = new ProductsService(makePrisma([]), createMemoryRedis());
+    const emptyDetail = await emptyService.getDetail('prod-stock-1');
+    assert.equal(emptyDetail.lowestCnyPriceCents, null);
+    assert.equal(emptyDetail.premiumRatePercent, null);
+    assert.equal(emptyDetail.offerCount, 0);
+    assert.deepEqual(emptyDetail.offers, []);
+  });
 });

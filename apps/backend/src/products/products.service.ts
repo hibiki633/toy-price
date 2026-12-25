@@ -318,10 +318,11 @@ export class ProductsService {
       throw new NotFoundException(`Product ${id} not found`);
     }
 
-    const lowestInStock = product.listings.find((l) => l.inStock) ?? product.listings[0];
-    const lowestCnyPriceCents = lowestInStock?.cnyPriceCents;
+    const inStockListings = product.listings.filter((l) => l.inStock);
+    const lowestInStock = inStockListings[0];
+    const lowestCnyPriceCents = lowestInStock ? lowestInStock.cnyPriceCents : null;
     const premiumRatePercent =
-      lowestCnyPriceCents !== undefined
+      lowestCnyPriceCents !== null
         ? calculatePremiumRate(lowestCnyPriceCents, product.officialPriceCents)
         : null;
 
@@ -359,9 +360,9 @@ export class ProductsService {
       ...(product.officialPriceCents !== null
         ? { officialPriceCents: product.officialPriceCents }
         : {}),
-      ...(lowestCnyPriceCents !== undefined ? { lowestCnyPriceCents } : {}),
+      lowestCnyPriceCents,
       premiumRatePercent,
-      offerCount: product.listings.length,
+      offerCount: inStockListings.length,
       offers: product.listings.map((listing) => ({
         id: listing.id,
         platform: listing.platform as PlatformCode,

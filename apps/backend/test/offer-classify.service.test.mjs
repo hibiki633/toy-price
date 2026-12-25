@@ -172,7 +172,7 @@ describe('OfferClassifyService', () => {
     assert.equal(harness.getDeletedCachePrefix(), 'products:search:');
   });
 
-  it('preserves manualLockedKeys and avoids unintended cross-product rebind', async () => {
+  it('preserves manualLockedKeys and skips writing old listing, cover, and snapshot on cross-product conflicts', async () => {
     const harness = makeHarness({
       existingListings: [
         {
@@ -196,11 +196,13 @@ describe('OfferClassifyService', () => {
           platform: 'TAOBAO',
           externalItemId: 'tb-locked',
           originalPriceAmount: 21800,
+          imageUrl: 'https://img.alicdn.com/new-locked.jpg',
         }),
         makeOffer({
           platform: 'PINDUODUO',
           externalItemId: 'pdd-auto',
           originalPriceAmount: 21900,
+          imageUrl: 'https://img.pddpic.com/new-rebind.jpg',
         }),
       ],
       {
@@ -212,11 +214,52 @@ describe('OfferClassifyService', () => {
     assert.equal(report.matched.length, 2);
     assert.equal(report.matched[0].action, 'manual_binding_preserved');
     assert.equal(report.matched[1].action, 'rebind_pending');
-    // 未开启 allowRebind 时不改写 update.productId
-    assert.equal('productId' in harness.listingUpserts[0].update, false);
-    assert.equal('productId' in harness.listingUpserts[1].update, false);
+    // P0-5：跨商品冲突下完全跳过写旧商品 PlatformListing、封面与当日快照
+    assert.equal(report.persistedCount, 0);
+    assert.equal(report.snapshotsUpserted, 0);
+    assert.equal(report.coversUpdated, 0);
+    assert.equal(harness.listingUpserts.length, 0);
+    assert.equal(harness.snapshotUpserts.length, 0);
+    assert.equal(harness.productUpdates.length, 0);
+    assert.equal(harness.getDeletedCachePrefix(), '');
     assert.ok(report.warnings.some((w) => w.startsWith('manual_binding_preserved:')));
     assert.ok(report.warnings.some((w) => w.startsWith('rebind_pending:')));
+  });
+
+  it('still updates listing and snapshot when manualLockedKey matches the same product', async () => {
+    const harness = makeHarness({
+      existingListings: [
+        {
+          id: 'l-same-manual',
+          productId: 'prod-freedom-2',
+          platform: 'TAOBAO',
+          externalItemId: 'tb-same-locked',
+        },
+      ],
+    });
+
+    const report = await harness.service.classifyOffers(
+      [
+        makeOffer({
+          platform: 'TAOBAO',
+          externalItemId: 'tb-same-locked',
+          originalPriceAmount: 21600,
+        }),
+      ],
+      {
+        manualLockedKeys: new Set(['TAOBAO:tb-same-locked']),
+        now: new Date('2026-12-21T10:00:00Z'),
+      },
+    );
+
+    assert.equal(report.matched.length, 1);
+    assert.equal(report.matched[0].action, 'manual_binding_preserved');
+    assert.equal(report.persistedCount, 1);
+    assert.equal(report.snapshotsUpserted, 1);
+    assert.equal(harness.listingUpserts.length, 1);
+    assert.equal(harness.snapshotUpserts.length, 1);
+    assert.equal(harness.snapshotUpserts[0].create.productId, 'prod-freedom-2');
+    assert.equal(report.warnings.length, 0);
   });
 
   it('blocks price_outlier from overwriting existing listing price', async () => {

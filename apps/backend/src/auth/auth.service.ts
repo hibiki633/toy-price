@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
+import { parseBooleanEnv } from '../common/runtime-config.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 const DEFAULT_WECHAT_API_URL = 'https://api.weixin.qq.com';
@@ -153,8 +154,18 @@ export class AuthService {
       );
     }
 
+    const allowDevFallback = parseBooleanEnv(
+      this.configService.get<string>('AUTH_DEV_FALLBACK'),
+      false,
+    );
+    if (!allowDevFallback) {
+      throw new InternalServerErrorException(
+        'WECHAT_APP_ID and WECHAT_APP_SECRET must be configured (or explicitly set AUTH_DEV_FALLBACK=true in non-production)',
+      );
+    }
+
     this.logger.warn(
-      'WECHAT_APP_SECRET not configured; using development openId fallback for wx.login code',
+      'WECHAT_APP_SECRET not configured and AUTH_DEV_FALLBACK=true; using development openId fallback for wx.login code',
     );
     return { openId: `dev_${code}` };
   }

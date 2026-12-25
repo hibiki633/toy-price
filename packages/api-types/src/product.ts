@@ -18,7 +18,7 @@ export interface ProductSummaryDto {
   category: ToyCategory;
   coverUrl: string;
   officialPriceCents?: number;
-  lowestCnyPriceCents?: number;
+  lowestCnyPriceCents?: number | null;
   premiumRatePercent?: number | null;
   offerCount: number;
 }

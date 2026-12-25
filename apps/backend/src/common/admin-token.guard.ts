@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
+import { parseBooleanEnv } from './runtime-config.util';
 
 function isTokenEqual(provided: string | undefined, expected: string): boolean {
   if (!provided) return false;
@@ -21,7 +22,7 @@ function isTokenEqual(provided: string | undefined, expected: string): boolean {
 /**
  * 管理接口令牌守卫（复用 SNAPSHOT_ADMIN_TOKEN 校验 x-admin-token 请求头）
  * - 已配置 SNAPSHOT_ADMIN_TOKEN 时，必须与请求头完全一致（常量时间比较）
- * - 未配置时，生产环境拒绝访问，非生产环境放行
+ * - 未配置时默认拒绝访问；仅在非生产环境且显式设置 ADMIN_ALLOW_ANONYMOUS_DEV=true 时放行
  */
 @Injectable()
 export class AdminTokenGuard implements CanActivate {
@@ -48,6 +49,16 @@ export class AdminTokenGuard implements CanActivate {
       throw new ForbiddenException('生产环境必须配置 SNAPSHOT_ADMIN_TOKEN 才能访问管理接口');
     }
 
-    return true;
+    const allowAnonymousDev = parseBooleanEnv(
+      this.configService.get<string>('ADMIN_ALLOW_ANONYMOUS_DEV'),
+      false,
+    );
+    if (allowAnonymousDev) {
+      return true;
+    }
+
+    throw new ForbiddenException(
+      '未配置 SNAPSHOT_ADMIN_TOKEN；如需非生产环境匿名调试，请显式设置 ADMIN_ALLOW_ANONYMOUS_DEV=true',
+    );
   }
 }

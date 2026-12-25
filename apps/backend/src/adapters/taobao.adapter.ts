@@ -766,12 +766,7 @@ export class TaobaoAdapter implements PlatformAdapter {
       });
 
       if (!response.ok) {
-        const errorCode =
-          response.status === 429
-            ? 'HTTP_429'
-            : response.status >= 500
-              ? `HTTP_${response.status}`
-              : `HTTP_${response.status}`;
+        const errorCode = `HTTP_${response.status}`;
         const errorMessage = `HTTP ${response.status}`;
         this.logger.warn(`Taobao API HTTP ${response.status} (${method})`);
         return { ok: false, errorCode, errorMessage };

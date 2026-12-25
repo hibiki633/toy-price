@@ -21,6 +21,7 @@ import {
   shouldEnableSwagger,
 } from '../dist/common/runtime-config.util.js';
 import { HealthController } from '../dist/health/health.controller.js';
+import { ClassifyOffersDto } from '../dist/matching/dto/classify-offers.dto.js';
 import { SearchProductsDto } from '../dist/products/dto/search-products.dto.js';
 import { ProductsController } from '../dist/products/products.controller.js';
 import { RedisService } from '../dist/redis/redis.service.js';
@@ -163,6 +164,30 @@ describe('RateLimitGuard', () => {
 });
 
 describe('HealthController', () => {
+  it('returns { status: "ok" } from live() without touching MySQL or Redis', () => {
+    let dbTouched = false;
+    let redisTouched = false;
+    const controller = new HealthController(
+      {
+        $queryRaw: async () => {
+          dbTouched = true;
+          throw new Error('should not query DB on live probe');
+        },
+      },
+      {
+        ping: async () => {
+          redisTouched = true;
+          throw new Error('should not ping Redis on live probe');
+        },
+      },
+    );
+
+    const res = controller.live();
+    assert.deepEqual(res, { status: 'ok' });
+    assert.equal(dbTouched, false);
+    assert.equal(redisTouched, false);
+  });
+
   it('returns ok when both MySQL and Redis succeed', async () => {
     const controller = new HealthController(
       { $queryRaw: async () => [{ 1: 1 }] },
@@ -382,7 +407,7 @@ describe('Seed script production guard', () => {
   });
 });
 
-describe('Backend Dockerfile Alpine OpenSSL support', () => {
+describe('Backend Dockerfile Alpine OpenSSL & HEALTHCHECK support', () => {
   it('installs openssl in both builder and runner stages for Prisma v6 musl engine', () => {
     const dockerfilePath = resolve(process.cwd(), 'Dockerfile');
     const content = readFileSync(dockerfilePath, 'utf8');
@@ -392,6 +417,48 @@ describe('Backend Dockerfile Alpine OpenSSL support', () => {
 
     assert.match(builderStage, /apk add --no-cache openssl/);
     assert.match(runnerStage, /apk add --no-cache openssl/);
+  });
+
+  it('targets lightweight /health/live probe with PORT env support in Dockerfile HEALTHCHECK', () => {
+    const dockerfilePath = resolve(process.cwd(), 'Dockerfile');
+    const content = readFileSync(dockerfilePath, 'utf8');
+
+    assert.match(content, /HEALTHCHECK[\s\S]*process\.env\.PORT/);
+    assert.match(content, /HEALTHCHECK[\s\S]*\/health\/live/);
+  });
+});
+
+describe('RedisService explicit disable & graceful degradation', () => {
+  it('disables Redis without creating ioredis client when REDIS_ENABLED=false or REDIS_HOST is empty/unset', async () => {
+    const disabledConfigs = [
+      { REDIS_ENABLED: 'false', REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379' },
+      { REDIS_ENABLED: '0', REDIS_HOST: '127.0.0.1' },
+      { REDIS_HOST: '' },
+      { REDIS_HOST: '   ' },
+      {},
+    ];
+
+    for (const cfg of disabledConfigs) {
+      const redisService = new RedisService(createConfig(cfg));
+      const warnLogs = [];
+      redisService.logger.warn = (msg) => warnLogs.push(String(msg));
+
+      assert.equal(redisService.isEnabled(), false);
+      assert.equal(redisService.client, null);
+
+      await redisService.onModuleInit();
+      assert.equal(await redisService.getJson('k'), null);
+      assert.equal(await redisService.setJson('k', { a: 1 }, 60), undefined);
+      assert.equal(await redisService.del('k'), undefined);
+      assert.equal(await redisService.delByPrefix('products:'), 0);
+      assert.equal(await redisService.acquireLock('lock:k', 'tok', 30), true);
+      assert.equal(await redisService.renewLock('lock:k', 'tok', 30), false);
+      assert.equal(await redisService.releaseLock('lock:k', 'tok'), undefined);
+      assert.equal(await redisService.ping(), false);
+      await redisService.onModuleDestroy();
+
+      assert.deepEqual(warnLogs, []);
+    }
   });
 });
 
@@ -409,8 +476,9 @@ describe('Empty-string numeric guards & DTO validation bounds', () => {
     assert.equal(parsePortEnv(6380, 6379), 6380);
 
     const redisService = new RedisService(
-      createConfig({ REDIS_HOST: '   ', REDIS_PORT: '   ', REDIS_PASSWORD: '' }),
+      createConfig({ REDIS_HOST: '127.0.0.1', REDIS_PORT: '   ', REDIS_PASSWORD: '' }),
     );
+    assert.equal(redisService.isEnabled(), true);
     assert.equal(redisService.client.options.host, '127.0.0.1');
     assert.equal(redisService.client.options.port, 6379);
     redisService.client.disconnect();
@@ -479,5 +547,51 @@ describe('Empty-string numeric guards & DTO validation bounds', () => {
       overflowErrors.some((err) => err.property === 'targetCnyPriceCents'),
       true,
     );
+  });
+
+  it('enforces @MaxLength and @Max(2_147_483_647) bounds on ClassifyOffersDto / NormalizedOfferDto', async () => {
+    const validPayload = {
+      offers: [
+        {
+          platform: 'TAOBAO',
+          externalItemId: 'a'.repeat(128),
+          title: 't'.repeat(300),
+          shopName: 's'.repeat(150),
+          condition: 'NEW',
+          currency: 'CNY',
+          originalPriceAmount: 2_147_483_647,
+          inStock: true,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'u'.repeat(2048),
+          imageUrl: 'i'.repeat(500),
+        },
+      ],
+    };
+    const validDto = plainToInstance(ClassifyOffersDto, validPayload);
+    assert.deepEqual(await validate(validDto), []);
+
+    const invalidCases = [
+      { field: 'externalItemId', value: 'a'.repeat(129) },
+      { field: 'title', value: 't'.repeat(301) },
+      { field: 'shopName', value: 's'.repeat(151) },
+      { field: 'jumpPayload', value: 'u'.repeat(2049) },
+      { field: 'imageUrl', value: 'i'.repeat(501) },
+      { field: 'originalPriceAmount', value: 2_147_483_648 },
+    ];
+
+    for (const { field, value } of invalidCases) {
+      const dto = plainToInstance(ClassifyOffersDto, {
+        offers: [{ ...validPayload.offers[0], [field]: value }],
+      });
+      const errors = await validate(dto);
+      const nestedProps = errors.flatMap((e) =>
+        (e.children ?? []).flatMap((item) => (item.children ?? []).map((c) => c.property)),
+      );
+      assert.equal(
+        nestedProps.includes(field),
+        true,
+        `expected validation error for NormalizedOfferDto.${field}`,
+      );
+    }
   });
 });
