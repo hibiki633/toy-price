@@ -8,7 +8,7 @@ export const PLATFORM_LABELS: Record<PlatformCode, string> = {
 };
 
 export const CATEGORY_LABELS: Record<ToyCategory, string> = {
-  GUNDAM: '高达模型',
+  GUNDAM: '成品/模型',
   BLIND_BOX: '盲盒潮玩',
 };
 

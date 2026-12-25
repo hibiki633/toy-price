@@ -869,7 +869,7 @@ describe('ProductsService.resolveOfferJump', () => {
     });
   });
 
-  it('gracefully falls back when adapter returns null or lacks miniProgram (preferring fallbackUrl)', async () => {
+  it('gracefully falls back when adapter returns null, throws, or lacks miniProgram without exposing non-http placeholder paths', async () => {
     const prisma = createListingPrismaMock(
       new Map([
         [
@@ -892,6 +892,46 @@ describe('ProductsService.resolveOfferJump', () => {
             jumpPayload: 'pages/goods/detail?goods_sign=Y9null',
           },
         ],
+        [
+          'offer-pdd-throw',
+          {
+            id: 'offer-pdd-throw',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9throw',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9throw',
+          },
+        ],
+        [
+          'offer-pdd-invalid-fallback',
+          {
+            id: 'offer-pdd-invalid-fallback',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: 'Y9invalidFallback',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9invalidFallback',
+          },
+        ],
+        [
+          'offer-pdd-empty-ext-placeholder',
+          {
+            id: 'offer-pdd-empty-ext-placeholder',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: '   ',
+            jumpType: JumpType.MINI_PROGRAM,
+            jumpPayload: 'pages/goods/detail?goods_sign=Y9emptyExt',
+          },
+        ],
+        [
+          'offer-pdd-empty-ext-http',
+          {
+            id: 'offer-pdd-empty-ext-http',
+            platform: PlatformCode.PINDUODUO,
+            externalItemId: '',
+            jumpType: JumpType.H5_LINK,
+            jumpPayload: 'https://mobile.yangkeduo.com/goods.html?goods_id=12345',
+          },
+        ],
       ]),
     );
     const redis = createMemoryRedis();
@@ -899,6 +939,12 @@ describe('ProductsService.resolveOfferJump', () => {
       async generateOfferJump(_platform, externalItemId) {
         if (externalItemId === 'Y9fallbackUrl') {
           return { fallbackUrl: 'https://p.pinduoduo.com/only-short' };
+        }
+        if (externalItemId === 'Y9throw') {
+          throw new Error('pdd generate failed');
+        }
+        if (externalItemId === 'Y9invalidFallback') {
+          return { fallbackUrl: 'pages/goods/detail?goods_sign=Y9invalidFallback' };
         }
         return null;
       },
@@ -921,7 +967,46 @@ describe('ProductsService.resolveOfferJump', () => {
       offerId: 'offer-pdd-null',
       platform: PlatformCode.PINDUODUO,
       jumpType: JumpType.MINI_PROGRAM,
-      jumpPayload: 'pages/goods/detail?goods_sign=Y9null',
+      jumpPayload: '',
+      source: 'fallback',
+    });
+
+    const withThrow = await service.resolveOfferJump('offer-pdd-throw');
+    assert.deepEqual(withThrow, {
+      offerId: 'offer-pdd-throw',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: '',
+      source: 'fallback',
+    });
+
+    const withInvalidFallback = await service.resolveOfferJump('offer-pdd-invalid-fallback');
+    assert.deepEqual(withInvalidFallback, {
+      offerId: 'offer-pdd-invalid-fallback',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: '',
+      source: 'fallback',
+    });
+
+    const withEmptyExtPlaceholder = await service.resolveOfferJump(
+      'offer-pdd-empty-ext-placeholder',
+    );
+    assert.deepEqual(withEmptyExtPlaceholder, {
+      offerId: 'offer-pdd-empty-ext-placeholder',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.MINI_PROGRAM,
+      jumpPayload: '',
+      source: 'fallback',
+    });
+
+    const withEmptyExtHttp = await service.resolveOfferJump('offer-pdd-empty-ext-http');
+    assert.deepEqual(withEmptyExtHttp, {
+      offerId: 'offer-pdd-empty-ext-http',
+      platform: PlatformCode.PINDUODUO,
+      jumpType: JumpType.H5_LINK,
+      jumpPayload: 'https://mobile.yangkeduo.com/goods.html?goods_id=12345',
+      fallbackUrl: 'https://mobile.yangkeduo.com/goods.html?goods_id=12345',
       source: 'fallback',
     });
 

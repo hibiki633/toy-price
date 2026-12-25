@@ -47,6 +47,14 @@ const MAX_CHART_RETRY = 2;
 const DEFAULT_CHART_EMPTY_TEXT = '暂无走势数据';
 const OFFER_JUMP_CACHE_TTL_MS = 900_000;
 const CLIPBOARD_FAIL_TOAST = '复制失败，请手动复制或检查剪贴板权限';
+const PDD_UNAVAILABLE_TOAST = '该商品暂不可跳转或已下架，请稍后再试';
+
+/** 提取合法的 http(s):// 外部链接，过滤小程序内部相对路径（如 pages/...） */
+function extractHttpUrl(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return /^https?:\/\/[^\s/]+(?:\/\S*)?$/i.test(trimmed) ? trimmed : '';
+}
 
 function getDevicePixelRatio(): number {
   try {
@@ -657,22 +665,20 @@ Page({
   },
 
   copyPddFallback(jumpData: OfferJumpDto | null, originalPayload: string) {
-    const copyText = (
-      jumpData?.fallbackUrl ||
-      jumpData?.jumpPayload ||
-      originalPayload ||
-      ''
-    ).trim();
-    if (!copyText) {
+    const fallbackUrl =
+      extractHttpUrl(jumpData?.fallbackUrl) ||
+      extractHttpUrl(jumpData?.jumpPayload) ||
+      extractHttpUrl(originalPayload);
+    if (!fallbackUrl) {
       wx.showToast({
-        title: '暂无可用的拼多多链接',
+        title: PDD_UNAVAILABLE_TOAST,
         icon: 'none',
       });
       return;
     }
 
     wx.setClipboardData({
-      data: copyText,
+      data: fallbackUrl,
       success() {
         wx.showToast({
           title: '已复制拼多多链接，可粘贴到微信打开',
@@ -706,11 +712,16 @@ Page({
           return;
         }
         if (msg.includes('gesture') || msg.includes('tap')) {
+          const hasFallbackUrl = Boolean(
+            extractHttpUrl(jumpData.fallbackUrl) ||
+            extractHttpUrl(jumpData.jumpPayload) ||
+            extractHttpUrl(originalPayload),
+          );
           wx.showModal({
             title: '前往拼多多',
             content: '已生成拼多多直达链接，是否立即打开？',
             confirmText: '立即前往',
-            cancelText: '复制链接',
+            cancelText: hasFallbackUrl ? '复制链接' : '取消',
             success: (modalRes) => {
               if (this.isUnloaded) return;
               if (modalRes.confirm) {
@@ -726,7 +737,7 @@ Page({
                     this.copyPddFallback(jumpData, originalPayload);
                   },
                 });
-              } else {
+              } else if (hasFallbackUrl) {
                 this.copyPddFallback(jumpData, originalPayload);
               }
             },

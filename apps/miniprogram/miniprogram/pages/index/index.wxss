@@ -59,8 +59,9 @@
 
 .meta-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10rpx;
+  gap: 8rpx 10rpx;
   margin: 8rpx 0;
 }
 

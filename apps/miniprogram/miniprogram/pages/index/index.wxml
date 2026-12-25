@@ -6,7 +6,7 @@
   <view class="tabs-wrap">
     <t-tabs value="{{activeCategory}}" bind:change="onCategoryChange">
       <t-tab-panel label="全部热卖" value="ALL" />
-      <t-tab-panel label="高达模型" value="GUNDAM" />
+      <t-tab-panel label="成品/模型" value="GUNDAM" />
       <t-tab-panel label="盲盒潮玩" value="BLIND_BOX" />
     </t-tabs>
   </view>

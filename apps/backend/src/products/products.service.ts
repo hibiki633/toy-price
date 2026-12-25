@@ -29,6 +29,22 @@ const PDD_OFFER_JUMP_CACHE_PREFIX = 'offer:jump:pdd:';
 const TAOBAO_OFFER_JUMP_CACHE_PREFIX = 'offer:jump:taobao:';
 const OFFER_JUMP_TTL_SECONDS = 1800;
 
+/** 仅允许合法的 http(s):// 外部链接作为可复制的降级兜底 URL */
+function normalizeHttpFallbackUrl(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 线别简称到正式名称的整词同义词展开映射（仅用于 name/series contains，不放宽 modelCode/barcode） */
 const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
   ['mb', Object.freeze(['METAL BUILD'])],
@@ -420,12 +436,14 @@ export class ProductsService {
     jumpPayload: string;
   }): Promise<OfferJumpDto> {
     const externalItemId = listing.externalItemId.trim();
+    const listingFallbackUrl = normalizeHttpFallbackUrl(listing.jumpPayload);
     if (!externalItemId) {
       return {
         offerId: listing.id,
         platform: PlatformCode.PINDUODUO,
         jumpType: listing.jumpType as JumpType,
-        jumpPayload: listing.jumpPayload,
+        jumpPayload: listingFallbackUrl ?? '',
+        ...(listingFallbackUrl ? { fallbackUrl: listingFallbackUrl } : {}),
         source: 'fallback',
       };
     }
@@ -442,7 +460,7 @@ export class ProductsService {
     const cachedPath = cached?.miniProgram?.path?.trim();
     if (cachedAppId && cachedPath) {
       const miniProgram = { appId: cachedAppId, path: cachedPath };
-      const cachedFallbackUrl = cached?.fallbackUrl?.trim();
+      const cachedFallbackUrl = normalizeHttpFallbackUrl(cached?.fallbackUrl);
       return {
         offerId: listing.id,
         platform: PlatformCode.PINDUODUO,
@@ -466,7 +484,7 @@ export class ProductsService {
 
       const liveAppId = promoted?.miniProgram?.appId?.trim();
       const livePath = promoted?.miniProgram?.path?.trim();
-      const liveFallbackUrl = promoted?.fallbackUrl?.trim();
+      const liveFallbackUrl = normalizeHttpFallbackUrl(promoted?.fallbackUrl);
 
       if (liveAppId && livePath) {
         const miniProgram = { appId: liveAppId, path: livePath };
@@ -488,12 +506,13 @@ export class ProductsService {
         };
       }
 
+      const safeFallbackUrl = liveFallbackUrl ?? listingFallbackUrl;
       return {
         offerId: listing.id,
         platform: PlatformCode.PINDUODUO,
         jumpType: listing.jumpType as JumpType,
-        jumpPayload: liveFallbackUrl || listing.jumpPayload,
-        ...(liveFallbackUrl ? { fallbackUrl: liveFallbackUrl } : {}),
+        jumpPayload: safeFallbackUrl ?? '',
+        ...(safeFallbackUrl ? { fallbackUrl: safeFallbackUrl } : {}),
         source: 'fallback',
       };
     });
