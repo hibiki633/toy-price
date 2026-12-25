@@ -2626,4 +2626,357 @@ describe('platform adapters', () => {
     assert.equal(inMemSkipped.stat.status, 'skipped');
     assert.equal(inMemSkipped.stat.errorCode, PDD_CIRCUIT_OPEN_DUO_LIMIT_ERROR_CODE);
   });
+
+  it('normalizes http/uppercase schemes in extractTaobaoPromotionUrl preserving raw query encoding and rejects root-only URLs and removed non-standard hosts', async (t) => {
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createJsonResponse({});
+    };
+
+    const rawQuery = 'e=abc%2Fdef=123&union_lens=track%2Bval_1&empty=';
+    assert.equal(
+      extractTaobaoPromotionUrl(`http://s.click.taobao.com/t?${rawQuery}`),
+      `https://s.click.taobao.com/t?${rawQuery}`,
+    );
+    assert.equal(
+      extractTaobaoPromotionUrl(`HTTP://s.click.taobao.com/t?${rawQuery}`),
+      `https://s.click.taobao.com/t?${rawQuery}`,
+    );
+    assert.equal(
+      extractTaobaoPromotionUrl(`HTTPS://uland.taobao.com/coupon/edetail?${rawQuery}`),
+      `https://uland.taobao.com/coupon/edetail?${rawQuery}`,
+    );
+    assert.equal(
+      extractTaobaoPromotionUrl(`  //s.click.taobao.com/t?${rawQuery}  `),
+      `https://s.click.taobao.com/t?${rawQuery}`,
+    );
+
+    // 核心 4 个官方推广域名放行（含路径或查询参数）
+    for (const validUrl of [
+      'https://s.click.taobao.com/t?e=1',
+      'http://uland.taobao.com/coupon/edetail?e=2',
+      'https://temai.m.taobao.com/cheap.htm?pid=3',
+      'https://ai.m.taobao.com/index.html?pid=4',
+      'https://s.click.taobao.com/?e=query-on-root',
+    ]) {
+      assert.equal(isTaobaoPromotionUrl(validUrl), true, `expected valid promo url: ${validUrl}`);
+    }
+
+    // 空根路径（无 query）拒绝
+    for (const rootOnlyUrl of [
+      'https://s.click.taobao.com/',
+      'https://s.click.taobao.com',
+      'http://s.click.taobao.com/',
+      'https://s.click.taobao.com/?',
+      'https://s.click.taobao.com/#frag',
+      'https://uland.taobao.com/',
+    ]) {
+      assert.equal(
+        extractTaobaoPromotionUrl(rootOnlyUrl),
+        undefined,
+        `expected root-only url rejected: ${rootOnlyUrl}`,
+      );
+    }
+
+    // 已移除的非标准/不兼容 tpwd 域名必须返回 undefined 且直接短路 generatePromotionJump（零 HTTP 调用）
+    const configured = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    for (const removedHostUrl of [
+      'https://click.mz.simba.taobao.com/cc_im?p=123&s=456',
+      'http://click.mz.simba.taobao.com/cc_im?p=123',
+      'https://s.click.tmall.com/t?e=abc',
+      'https://mos.m.taobao.com/union/123',
+      'https://equity.taobao.com/tm?agentId=1',
+      'https://market.m.taobao.com/app/tb-source-app/shop-auction/pages/auction',
+    ]) {
+      assert.equal(extractTaobaoPromotionUrl(removedHostUrl), undefined);
+      assert.equal(isTaobaoPromotionUrl(removedHostUrl), false);
+      assert.equal(await configured.generatePromotionJump(removedHostUrl), null);
+    }
+
+    assert.equal(fetchCalls, 0);
+  });
+
+  it('prefers tpwd-eligible promo URLs in mapTaobaoItemToOffer over non-whitelisted click.mz.simba URLs and upgrades http to https', () => {
+    // 1. publish_info.click_url 为 click.mz.simba.taobao.com 时，优先选取有效的 coupon_share_url (uland.taobao.com) 并升级为 https://
+    const preferUland = mapTaobaoItemToOffer({
+      item_id: '700101',
+      item_basic_info: { title: '万代 RG 自由高达 现货' },
+      price_promotion_info: { final_promotion_price: '168.00' },
+      publish_info: {
+        click_url: 'http://click.mz.simba.taobao.com/cc_im?p=simba123',
+        coupon_share_url: 'http://uland.taobao.com/coupon/edetail?e=raw%2Ftoken=1&src=tb',
+      },
+    });
+    assert.ok(preferUland);
+    assert.equal(
+      preferUland.jumpPayload,
+      'https://uland.taobao.com/coupon/edetail?e=raw%2Ftoken=1&src=tb',
+    );
+
+    // 2. http://s.click.taobao.com/... 归一化为 https://s.click.taobao.com/... 并保留原始编码
+    const httpSClick = mapTaobaoItemToOffer({
+      item_id: '700102',
+      item_basic_info: { title: '万代 MG 自由高达 2.0' },
+      price_promotion_info: { final_promotion_price: '229.00' },
+      publish_info: {
+        click_url: 'http://s.click.taobao.com/t?e=foo%2Fbar=9&k=v',
+      },
+    });
+    assert.ok(httpSClick);
+    assert.equal(httpSClick.jumpPayload, 'https://s.click.taobao.com/t?e=foo%2Fbar=9&k=v');
+
+    // 3. 当所有候选均不通过 extractTaobaoPromotionUrl 时，回退到首个合法普通跳转 URL
+    const fallbackNonPromo = mapTaobaoItemToOffer({
+      item_id: '700103',
+      item_basic_info: { title: '万代 HG 风灵高达' },
+      price_promotion_info: { final_promotion_price: '88.00' },
+      publish_info: {
+        click_url: 'https://click.mz.simba.taobao.com/cc_im?p=only-simba',
+      },
+    });
+    assert.ok(fallbackNonPromo);
+    assert.equal(
+      fallbackNonPromo.jumpPayload,
+      'https://click.mz.simba.taobao.com/cc_im?p=only-simba',
+    );
+  });
+
+  it('uses single URLSearchParams encoding and raw-URL MD5 signature in tpwd.create, and logs only redacted URL metadata on [15/26]', async (t) => {
+    const rawBodies = [];
+    const parsedRequests = [];
+    let mode = 'ok';
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      const bodyStr = String(init?.body ?? '');
+      rawBodies.push(bodyStr);
+      const form = new URLSearchParams(bodyStr);
+      parsedRequests.push(Object.fromEntries(form.entries()));
+
+      if (mode === 'err_15_26') {
+        return createJsonResponse({
+          error_response: {
+            code: 15,
+            msg: 'Remote service error',
+            sub_code: '26',
+            sub_msg: '淘口令生成：链接不符合规范',
+          },
+        });
+      }
+
+      return createJsonResponse({
+        tbk_tpwd_create_response: {
+          data: {
+            model: '07￥ CZ0001 ValidTkl￥ https://m.tb.cn/h.ok',
+          },
+        },
+      });
+    };
+
+    const appSecret = 'SUPER_SECRET_TB_KEY_999';
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: appSecret,
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    const warnLogs = [];
+    taobao.logger.warn = (msg) => warnLogs.push(String(msg));
+
+    const inputHttpUrl =
+      'http://s.click.taobao.com/t?e=SECRET_QUERY_TOKEN%2Fpart=1&union_lens=HIDDEN_LENS_888';
+    const expectedHttpsUrl =
+      'https://s.click.taobao.com/t?e=SECRET_QUERY_TOKEN%2Fpart=1&union_lens=HIDDEN_LENS_888';
+
+    // 1. 成功路径：url 经 URLSearchParams 单次编码（不二次编码），MD5 签名基于未编码的 https:// 原始值计算
+    const jump = await taobao.generatePromotionJump(inputHttpUrl);
+    assert.deepEqual(jump, {
+      copyCode: '07￥ CZ0001 ValidTkl￥ https://m.tb.cn/h.ok',
+      fallbackUrl: expectedHttpsUrl,
+    });
+    assert.equal(rawBodies.length, 1);
+    assert.equal(
+      rawBodies[0].includes(`url=${encodeURIComponent(expectedHttpsUrl).replace(/%20/g, '+')}`),
+      true,
+    );
+    // 确认没有发生二次编码（%2F 单次编码为 %252F，绝不变成 %25252F）
+    assert.equal(rawBodies[0].includes('%252F'), true);
+    assert.equal(rawBodies[0].includes('%25252F'), false);
+    assert.equal(parsedRequests[0].url, expectedHttpsUrl);
+
+    const { sign, ...unsignedParams } = parsedRequests[0];
+    assert.equal(sign, signTaobaoParams(unsignedParams, appSecret));
+
+    // 2. [15/26] 失败路径：返回 null，且 warn 日志仅含脱敏元数据（protocol/host/pathname/urlLength），严禁泄露完整 URL、查询参数值或密钥
+    mode = 'err_15_26';
+    const failedJump = await taobao.generatePromotionJump(inputHttpUrl);
+    assert.equal(failedJump, null);
+    assert.equal(warnLogs.length >= 1, true);
+    const metaLog = warnLogs.find((line) => line.includes('Taobao 淘口令生成失败'));
+    assert.ok(metaLog, `expected redacted failure warn log, got: ${warnLogs.join(' | ')}`);
+    assert.equal(metaLog.includes('sub_code=26'), true);
+    assert.equal(metaLog.includes('protocol=https:'), true);
+    assert.equal(metaLog.includes('host=s.click.taobao.com'), true);
+    assert.equal(metaLog.includes('pathname=/t'), true);
+    assert.equal(metaLog.includes(`urlLength=${expectedHttpsUrl.length}`), true);
+
+    for (const line of warnLogs) {
+      assert.equal(line.includes('SECRET_QUERY_TOKEN'), false);
+      assert.equal(line.includes('HIDDEN_LENS_888'), false);
+      assert.equal(line.includes(appSecret), false);
+      assert.equal(line.includes(expectedHttpsUrl), false);
+    }
+  });
+
+  it('treats upgrade [15/50001] as empty ok result with debug log while preserving error status for other errors and other TOP methods', async (t) => {
+    let responseHandler = async () => createJsonResponse({});
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async (...args) => responseHandler(...args);
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    const debugLogs = [];
+    const warnLogs = [];
+    taobao.logger.debug = (msg) => debugLogs.push(String(msg));
+    taobao.logger.warn = (msg) => warnLogs.push(String(msg));
+
+    // 1. .upgrade 返回 [15/50001] 无结果 -> offers: [], stat.status === 'ok', rawCount === 0, 仅打 debug 日志
+    responseHandler = async () =>
+      createJsonResponse({
+        error_response: {
+          code: 15,
+          msg: 'Remote service error',
+          sub_code: '50001',
+          sub_msg: '无结果',
+        },
+      });
+
+    const emptyRes = await taobao.searchByKeywordWithMeta('极冷门不存在玩具关键词', 10);
+    assert.deepEqual(emptyRes.offers, []);
+    assert.equal(emptyRes.stat.platform, 'TAOBAO');
+    assert.equal(emptyRes.stat.status, 'ok');
+    assert.equal(emptyRes.stat.rawCount, 0);
+    assert.equal(emptyRes.stat.retryCount, 0);
+    assert.equal(emptyRes.stat.errorCode, undefined);
+    assert.equal(warnLogs.length, 0);
+    assert.equal(
+      debugLogs.some((line) => line.includes('[15/50001]')),
+      true,
+    );
+
+    // 2. .upgrade 其他错误码、HTTP 502、超时仍返回 status === 'error'
+    const errorCases = [
+      {
+        label: '15/isv.invalid-parameter',
+        handler: async () =>
+          createJsonResponse({
+            error_response: {
+              code: 15,
+              sub_code: 'isv.invalid-parameter',
+              sub_msg: 'invalid param',
+            },
+          }),
+        expectedCode: 'TAOBAO_15',
+      },
+      {
+        label: 'code 25 invalid signature',
+        handler: async () =>
+          createJsonResponse({
+            error_response: { code: 25, msg: 'Invalid signature' },
+          }),
+        expectedCode: 'TAOBAO_25',
+      },
+      {
+        label: 'code 7 rate limit',
+        handler: async () =>
+          createJsonResponse({
+            error_response: {
+              code: 7,
+              sub_code: 'accesscontrol.limited-by-api-access-count',
+              msg: 'App Call Limited',
+            },
+          }),
+        expectedCode: 'RATE_LIMIT',
+      },
+      {
+        label: 'HTTP 502',
+        handler: async () => createJsonResponse({ message: 'bad gateway' }, 502),
+        expectedCode: 'HTTP_502',
+      },
+      {
+        label: 'timeout',
+        handler: async () => {
+          const timeoutErr = new Error('The operation was aborted due to timeout');
+          timeoutErr.name = 'TimeoutError';
+          throw timeoutErr;
+        },
+        expectedCode: 'TIMEOUT',
+      },
+    ];
+
+    for (const tc of errorCases) {
+      responseHandler = tc.handler;
+      const errRes = await taobao.searchByKeywordWithMeta('自由高达', 10);
+      assert.deepEqual(errRes.offers, [], tc.label);
+      assert.equal(errRes.stat.status, 'error', tc.label);
+      assert.equal(errRes.stat.errorCode, tc.expectedCode, tc.label);
+    }
+
+    // 3. 其他 TOP 方法（item.info.get / tpwd.create）收到 [15/50001] 仍按错误失败处理
+    warnLogs.length = 0;
+    responseHandler = async () =>
+      createJsonResponse({
+        error_response: {
+          code: 15,
+          msg: 'Remote service error',
+          sub_code: '50001',
+          sub_msg: '无结果',
+        },
+      });
+
+    const itemInfoErr = await taobao.fetchByExternalIdWithMeta('654321000');
+    assert.equal(itemInfoErr.status, 'error');
+    assert.equal(itemInfoErr.offer, null);
+    assert.equal(itemInfoErr.errorCode, 'TAOBAO_15');
+
+    const tpwdErr = await taobao.generatePromotionJump('https://s.click.taobao.com/t?e=abc');
+    assert.equal(tpwdErr, null);
+    assert.equal(
+      warnLogs.some((line) => line.includes('taobao.tbk.item.info.get') && line.includes('50001')),
+      true,
+    );
+    assert.equal(
+      warnLogs.some((line) => line.includes('taobao.tbk.tpwd.create') && line.includes('50001')),
+      true,
+    );
+  });
 });

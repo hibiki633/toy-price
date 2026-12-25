@@ -14,6 +14,9 @@ import {
 import { RedisService } from '../dist/redis/redis.service.js';
 import { AdaptersService } from '../dist/adapters/adapters.service.js';
 import { MockAdapter } from '../dist/adapters/mock.adapter.js';
+import { PddAdapter } from '../dist/adapters/pdd.adapter.js';
+import { TaobaoAdapter } from '../dist/adapters/taobao.adapter.js';
+import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
 import { buildSearchKeyword } from '../../../scripts/discover-catalog.mjs';
 
 function createConfig(values = {}) {
@@ -2733,5 +2736,108 @@ describe('SnapshotsService', () => {
       adapters,
     );
     assert.equal(clampedHighService.listingNotFoundOfflineThreshold, 10);
+  });
+
+  it('treats Taobao upgrade [15/50001] empty result as healthy discover run with errors === 0', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          error_response: {
+            code: 15,
+            msg: 'Remote service error',
+            sub_code: '50001',
+            sub_msg: '无结果',
+          },
+        };
+      },
+    });
+
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'p-empty-tb',
+              name: 'SKULLPANDA 极冷门限定盲盒（单盒）',
+              aliases: [],
+              category: 'BLIND_BOX',
+              series: 'SKULLPANDA',
+              modelCode: 'SP-RARE-001',
+              barcode: null,
+              officialPriceCents: 6900,
+              brand: { name: 'POP MART', nameZh: '泡泡玛特' },
+              listings: [],
+              _count: { favorites: 1, priceAlerts: 0 },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+        async findUnique() {
+          return null;
+        },
+        async upsert() {},
+      },
+    };
+    const redis = {
+      async acquireLock() {
+        return true;
+      },
+      async releaseLock() {},
+      async delByPrefix() {
+        return 0;
+      },
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '123456',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+    const taobaoWarnLogs = [];
+    taobao.logger.warn = (msg) => taobaoWarnLogs.push(String(msg));
+
+    const pdd = new PddAdapter(createConfig());
+    const adapters = new AdaptersService(taobao, pdd, new MockAdapter());
+    const offerClassifyService = new OfferClassifyService(prisma, redis, adapters);
+
+    const service = new SnapshotsService(
+      createConfig({
+        SNAPSHOT_SYNC_ENABLED: 'true',
+        SNAPSHOT_DISCOVER_ENABLED: 'true',
+      }),
+      prisma,
+      redis,
+      adapters,
+      undefined,
+      offerClassifyService,
+    );
+
+    const summary = await service.runScheduledSync(new Date('2026-12-25T12:00:00Z'));
+    assert.equal(summary.skipped, false);
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.discoveredMatched, 0);
+    assert.equal(summary.discoveredPersisted, 0);
+    assert.equal(service.getStatus().consecutiveFailures, 0);
+    assert.equal(service.getStatus().failures.byPlatform.TAOBAO?.totalFailures ?? 0, 0);
+    assert.equal(taobaoWarnLogs.length, 0);
   });
 });

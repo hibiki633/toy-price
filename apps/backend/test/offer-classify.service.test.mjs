@@ -658,4 +658,44 @@ describe('OfferClassifyService', () => {
     assert.equal(rows[0].cnyPriceCents, 21200);
     assert.equal(rows[0].jumpPayload, 'https://s.click.taobao.com/t?e=promoD');
   });
+
+  it('overwrites existing click.mz.simba.taobao.com jumpPayload with a fresh https://s.click.taobao.com promo URL on discover', async () => {
+    const harness = makeHarness({
+      existingListings: [
+        {
+          id: 'l-simba-1',
+          productId: 'prod-freedom-2',
+          platform: 'TAOBAO',
+          externalItemId: 'tb-simba-1001',
+          title: '万代拼装模型 MG 1/100 自由高达2.0 正版现货',
+          shopName: '模玩官方旗舰店',
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://click.mz.simba.taobao.com/cc_im?p=legacy_simba_link',
+          lastSyncedAt: new Date('2026-12-24T00:00:00.000Z'),
+        },
+      ],
+      rawOffers: [
+        makeOffer({
+          externalItemId: 'tb-simba-1001',
+          originalPriceAmount: 22500,
+          jumpType: 'H5_LINK',
+          jumpPayload: 'https://s.click.taobao.com/t?e=fresh_promo_token',
+        }),
+      ],
+    });
+
+    const report = await harness.service.discoverAndClassify('MG 自由高达', 5, {
+      now: new Date('2026-12-25T10:00:00.000Z'),
+    });
+
+    assert.equal(report.matched.length, 1);
+    assert.equal(report.matched[0].action, 'updated');
+    assert.equal(report.persistedCount, 1);
+    assert.equal(harness.listingUpserts.length, 1);
+    assert.equal(harness.listingUpserts[0].update.jumpType, 'H5_LINK');
+    assert.equal(
+      harness.listingUpserts[0].update.jumpPayload,
+      'https://s.click.taobao.com/t?e=fresh_promo_token',
+    );
+  });
 });

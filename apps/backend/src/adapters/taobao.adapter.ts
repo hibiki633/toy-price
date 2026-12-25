@@ -25,14 +25,9 @@ const TAOBAO_UPGRADE_DYNAMIC_ID_REGEX =
   /^[A-Za-z0-9][A-Za-z0-9_]{19,39}-([A-Za-z0-9][A-Za-z0-9_]{15,39})$/;
 const TAOBAO_PROMOTION_HOSTS = new Set([
   's.click.taobao.com',
-  's.click.tmall.com',
   'uland.taobao.com',
-  'mos.m.taobao.com',
   'temai.m.taobao.com',
   'ai.m.taobao.com',
-  'equity.taobao.com',
-  'click.mz.simba.taobao.com',
-  'market.m.taobao.com',
 ]);
 
 interface TaobaoItemBasicInfo {
@@ -260,8 +255,9 @@ export function normalizeTaobaoJumpUrl(raw?: string): string | undefined {
 
 /**
  * 提取并校验合法的淘宝联盟官方推广链接（用于 taobao.tbk.tpwd.create）：
- * - 仅放行 s.click.taobao.com / uland.taobao.com 等官方联盟推广域名
- * - 拒绝普通商品详情页（item.taobao.com / detail.tmall.com 等）及含内嵌凭据或非官方域名的链接
+ * - 仅放行 s.click.taobao.com / uland.taobao.com / temai.m.taobao.com / ai.m.taobao.com 核心官方推广域名
+ * - 将 http:// 与大写协议前缀统一归一化为小写 https://，且不经 URL.toString() 重写原始查询参数编码
+ * - 拒绝普通商品详情页、含内嵌凭据链接、非官方域名及无查询参数的空根路径链接（如 https://s.click.taobao.com/）
  */
 export function extractTaobaoPromotionUrl(raw?: string | null): string | undefined {
   if (typeof raw !== 'string') {
@@ -279,9 +275,36 @@ export function extractTaobaoPromotionUrl(raw?: string | null): string | undefin
     if (!TAOBAO_PROMOTION_HOSTS.has(parsed.hostname.toLowerCase())) {
       return undefined;
     }
-    return normalized;
+    if ((parsed.pathname === '' || /^\/+$/.test(parsed.pathname)) && !parsed.search) {
+      return undefined;
+    }
+    return normalized.replace(/^https?:\/\//i, 'https://');
   } catch {
     return undefined;
+  }
+}
+
+function buildRedactedTaobaoUrlMeta(rawUrl: string): {
+  protocol: string;
+  host: string;
+  pathname: string;
+  urlLength: number;
+} {
+  try {
+    const parsed = new URL(rawUrl);
+    return {
+      protocol: parsed.protocol,
+      host: parsed.host,
+      pathname: parsed.pathname,
+      urlLength: rawUrl.length,
+    };
+  } catch {
+    return {
+      protocol: 'invalid',
+      host: 'invalid',
+      pathname: '',
+      urlLength: rawUrl.length,
+    };
   }
 }
 
@@ -439,8 +462,8 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
     finalPriceCents = canApplyCoupon ? Math.max(1, basePriceCents - couponCents) : basePriceCents;
   }
 
-  // .upgrade 推广链优先取 publish_info.click_url，回退 publish_info.coupon_share_url，再兼容扁平字段
-  const normalizedUrl = [
+  // 优先选取通过 extractTaobaoPromotionUrl 校验的官方推广链接，避免非白名单链接遮蔽有效 uland/s.click 推广链
+  const urlCandidates = [
     publishInfo?.click_url,
     publishInfo?.coupon_share_url,
     publishInfo?.item_url,
@@ -449,11 +472,19 @@ export function mapTaobaoItemToOffer(item: TaobaoMaterialItem): NormalizedOffer 
     item.click_url,
     item.item_url,
     item.url,
-  ]
+  ];
+  const promotionUrl = urlCandidates
     .map((candidate) =>
-      typeof candidate === 'string' ? normalizeTaobaoJumpUrl(candidate) : undefined,
+      typeof candidate === 'string' ? extractTaobaoPromotionUrl(candidate) : undefined,
     )
     .find((url): url is string => url !== undefined);
+  const normalizedUrl =
+    promotionUrl ??
+    urlCandidates
+      .map((candidate) =>
+        typeof candidate === 'string' ? normalizeTaobaoJumpUrl(candidate) : undefined,
+      )
+      .find((url): url is string => url !== undefined);
   // 无有效推广 URL 时不再将裸 ID 伪装为 COPY_CODE，仅纯数字 ID 回退标准商品详情页 H5 链接
   const fallbackDetailUrl = /^\d+$/.test(externalItemId)
     ? `https://item.taobao.com/item.htm?id=${externalItemId}`
@@ -609,6 +640,19 @@ export class TaobaoAdapter implements PlatformAdapter {
       };
     }
 
+    if (outcome.emptyResult) {
+      return {
+        offers: [],
+        stat: {
+          platform: this.platform,
+          status: 'ok',
+          rawCount: 0,
+          durationMs,
+          retryCount: 0,
+        },
+      };
+    }
+
     const rawItems = outcome.data?.tbk_dg_material_optional_upgrade_response?.result_list?.map_data;
     const items = Array.isArray(rawItems) ? rawItems : [];
     const offers = items
@@ -695,10 +739,18 @@ export class TaobaoAdapter implements PlatformAdapter {
       return null;
     }
 
-    const data = await this.request('taobao.tbk.tpwd.create', {
+    const outcome = await this.requestWithOutcome('taobao.tbk.tpwd.create', {
       url: promoUrl,
     });
-    const tpwdData = data?.tbk_tpwd_create_response?.data;
+    if (!outcome.ok) {
+      const meta = buildRedactedTaobaoUrlMeta(promoUrl);
+      this.logger.warn(
+        `Taobao 淘口令生成失败 (code=${outcome.errorCode}, sub_code=${outcome.subCode ?? ''}, protocol=${meta.protocol}, host=${meta.host}, pathname=${meta.pathname}, urlLength=${meta.urlLength}): ${outcome.errorMessage}`,
+      );
+      return null;
+    }
+
+    const tpwdData = outcome.data?.tbk_tpwd_create_response?.data;
     if (!isPlainRecord(tpwdData)) {
       return null;
     }
@@ -722,19 +774,12 @@ export class TaobaoAdapter implements PlatformAdapter {
     };
   }
 
-  private async request(
-    method: string,
-    businessParams: Record<string, string>,
-  ): Promise<TaobaoApiResponse | null> {
-    const outcome = await this.requestWithOutcome(method, businessParams);
-    return outcome.ok ? outcome.data : null;
-  }
-
   private async requestWithOutcome(
     method: string,
     businessParams: Record<string, string>,
   ): Promise<
-    { ok: true; data: TaobaoApiResponse } | { ok: false; errorCode: string; errorMessage: string }
+    | { ok: true; data: TaobaoApiResponse; emptyResult?: true }
+    | { ok: false; errorCode: string; errorMessage: string; subCode?: string }
   > {
     const appKey = this.configService.get<string>('TAOBAO_APP_KEY')?.trim() ?? '';
     const appSecret = this.configService.get<string>('TAOBAO_APP_SECRET')?.trim() ?? '';
@@ -782,6 +827,17 @@ export class TaobaoAdapter implements PlatformAdapter {
         const err = payload.error_response;
         const rawMessage = err.sub_msg ?? err.msg ?? '未知错误';
         const errorMessage = sanitizeErrorSummary(rawMessage);
+        const subCode = String(err.sub_code ?? '').trim();
+        if (
+          method === 'taobao.tbk.dg.material.optional.upgrade' &&
+          Number(err.code) === 15 &&
+          subCode === '50001'
+        ) {
+          this.logger.debug(
+            `Taobao API 无匹配结果 (${method}): [${err.code ?? ''}/${subCode}] ${errorMessage}`,
+          );
+          return { ok: true, data: {}, emptyResult: true };
+        }
         const combined = `${err.code ?? ''} ${err.sub_code ?? ''} ${rawMessage}`;
         const errorCode = /rate[_\s-]?limit|qps|flow|限流|频次|频率|accesscontrol\.limited/i.test(
           combined,
@@ -791,9 +847,9 @@ export class TaobaoAdapter implements PlatformAdapter {
             ? `TAOBAO_${err.code}`
             : 'TAOBAO_API_ERROR';
         this.logger.warn(
-          `Taobao API 错误 (${method}): [${err.code ?? ''}/${err.sub_code ?? ''}] ${errorMessage}`,
+          `Taobao API 错误 (${method}): [${err.code ?? ''}/${subCode}] ${errorMessage}`,
         );
-        return { ok: false, errorCode, errorMessage };
+        return { ok: false, errorCode, errorMessage, ...(subCode ? { subCode } : {}) };
       }
       return { ok: true, data: payload };
     } catch (error) {
