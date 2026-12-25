@@ -42,6 +42,44 @@
   color: #64748b;
 }
 
+.error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 48rpx 32rpx;
+  gap: 16rpx;
+}
+
+.error-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.error-desc {
+  font-size: 26rpx;
+  color: #e34d59;
+  line-height: 1.5;
+  margin-bottom: 8rpx;
+  word-break: break-all;
+}
+
+.error-banner {
+  background-color: #fff1f2;
+  border: 1rpx solid #fecdd3;
+  gap: 16rpx;
+}
+
+.error-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #be123c;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
 .fav-item {
   display: flex;
   gap: 20rpx;

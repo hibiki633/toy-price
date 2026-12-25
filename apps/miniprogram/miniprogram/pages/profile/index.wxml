@@ -39,39 +39,75 @@
   <view wx:if="{{loading}}" class="status-tip">加载中...</view>
 
   <block wx:elif="{{activeTab === 'favorites'}}">
-    <t-empty wx:if="{{favorites.length === 0}}" description="还没有收藏的商品" />
-    <view
-      wx:for="{{favorites}}"
-      wx:key="id"
-      class="card fav-item"
-      data-id="{{item.id}}"
-      bindtap="onTapProduct"
-    >
-      <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
-      <view class="fav-info">
-        <view class="fav-title">{{item.name}}</view>
-        <view wx:if="{{item.offerCount > 0}}" class="price-text">¥{{item.lowestPriceText}}</view>
-        <view wx:else class="no-price">暂无在售报价</view>
-      </view>
+    <view wx:if="{{favoritesError && favorites.length === 0}}" class="card error-state">
+      <view class="error-title">收藏列表加载失败</view>
+      <view class="error-desc">{{favoritesError}}</view>
+      <t-button size="small" theme="primary" variant="outline" bind:tap="onRetryLoad">
+        重新加载
+      </t-button>
     </view>
+    <block wx:else>
+      <view wx:if="{{favoritesError}}" class="card error-banner row-between">
+        <view class="error-banner-text">刷新失败：{{favoritesError}}</view>
+        <t-button size="extra-small" theme="primary" variant="outline" bind:tap="onRetryLoad">
+          重试
+        </t-button>
+      </view>
+      <t-empty
+        wx:if="{{favorites.length === 0}}"
+        description="{{loggedIn ? '还没有收藏的商品' : '登录后可查看收藏的商品'}}"
+      />
+      <view
+        wx:for="{{favorites}}"
+        wx:key="id"
+        class="card fav-item"
+        data-id="{{item.id}}"
+        bindtap="onTapProduct"
+      >
+        <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
+        <view class="fav-info">
+          <view class="fav-title">{{item.name}}</view>
+          <view wx:if="{{item.offerCount > 0}}" class="price-text">¥{{item.lowestPriceText}}</view>
+          <view wx:else class="no-price">暂无在售报价</view>
+        </view>
+      </view>
+    </block>
   </block>
 
   <block wx:else>
-    <t-empty wx:if="{{alerts.length === 0}}" description="还没有设置降价提醒" />
-    <view wx:for="{{alerts}}" wx:key="id" class="card row-between">
-      <view class="alert-info" data-id="{{item.productId}}" bindtap="onTapProduct">
-        <view class="fav-title">{{item.productName}}</view>
-        <view class="muted-text">目标价：¥{{item.targetPriceText}}</view>
-      </view>
-      <t-button
-        size="extra-small"
-        theme="danger"
-        variant="outline"
-        data-id="{{item.id}}"
-        bind:tap="onDeleteAlert"
-      >
-        删除
+    <view wx:if="{{alertsError && alerts.length === 0}}" class="card error-state">
+      <view class="error-title">降价提醒加载失败</view>
+      <view class="error-desc">{{alertsError}}</view>
+      <t-button size="small" theme="primary" variant="outline" bind:tap="onRetryLoad">
+        重新加载
       </t-button>
     </view>
+    <block wx:else>
+      <view wx:if="{{alertsError}}" class="card error-banner row-between">
+        <view class="error-banner-text">刷新失败：{{alertsError}}</view>
+        <t-button size="extra-small" theme="primary" variant="outline" bind:tap="onRetryLoad">
+          重试
+        </t-button>
+      </view>
+      <t-empty
+        wx:if="{{alerts.length === 0}}"
+        description="{{loggedIn ? '还没有设置降价提醒' : '登录后可查看降价提醒'}}"
+      />
+      <view wx:for="{{alerts}}" wx:key="id" class="card row-between">
+        <view class="alert-info" data-id="{{item.productId}}" bindtap="onTapProduct">
+          <view class="fav-title">{{item.productName}}</view>
+          <view class="muted-text">目标价：¥{{item.targetPriceText}}</view>
+        </view>
+        <t-button
+          size="extra-small"
+          theme="danger"
+          variant="outline"
+          data-id="{{item.id}}"
+          bind:tap="onDeleteAlert"
+        >
+          删除
+        </t-button>
+      </view>
+    </block>
   </block>
 </view>

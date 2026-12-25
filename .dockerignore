@@ -1,8 +1,43 @@
-node_modules
-dist
-.git
-.env
-.env.*
-coverage
+# 依赖与构建产物（递归排除所有子目录）
+**/node_modules
+**/dist
+**/build
+**/coverage
+**/*.tsbuildinfo
+
+# 版本控制与敏感凭据（递归排除，严禁打入镜像层）
+**/.git
+**/.gitignore
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# 日志、缓存与系统临时文件
 *.log
+**/*.log
+npm-debug.log*
+**/.DS_Store
+**/Thumbs.db
+**/Desktop.ini
+.tmp
+temp
+.vscode
+.idea
+
+# 非后端运行必需的仓库目录与文件
+outbox
+**/outbox
+docs
+tests
 apps/miniprogram
+apps/backend/test
+packages/*/test
+database/seed
+scripts
+infrastructure
+.github
+.agents
+README.md
+eslint.config.mjs
+.prettierrc.json
