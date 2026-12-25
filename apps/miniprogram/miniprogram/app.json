@@ -1,10 +1,5 @@
 {
-  "pages": [
-    "pages/index/index",
-    "pages/search/index",
-    "pages/detail/index",
-    "pages/profile/index"
-  ],
+  "pages": ["pages/index/index", "pages/search/index", "pages/detail/index", "pages/profile/index"],
   "window": {
     "backgroundTextStyle": "dark",
     "navigationBarBackgroundColor": "#ffffff",
@@ -34,6 +29,5 @@
     ]
   },
   "sitemapLocation": "sitemap.json",
-  "style": "v2",
   "lazyCodeLoading": "requiredComponents"
 }

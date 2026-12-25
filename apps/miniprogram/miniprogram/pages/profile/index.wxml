@@ -1,32 +1,32 @@
 <view class="page-container">
   <view class="card profile-header row-between">
-    <view style="display: flex; align-items: center; gap: 20rpx;">
+    <view class="profile-user">
       <view class="avatar">玩</view>
-      <view>
+      <view class="profile-meta">
         <view class="nickname">{{loggedIn ? (user.nickname || '玩具玩家') : '未登录'}}</view>
-        <view class="muted-text">
+        <view class="muted-text profile-desc">
           {{loggedIn ? '已连接微信账号，可同步收藏与提醒' : '登录后可收藏商品并设置降价提醒'}}
         </view>
       </view>
     </view>
     <t-button
       wx:if="{{!loggedIn}}"
+      class="profile-action-btn-wrap"
+      t-class="profile-action-btn"
       size="small"
       theme="primary"
       loading="{{loggingIn}}"
       disabled="{{loggingIn}}"
       bind:tap="onLogin"
-    >
-      一键登录
-    </t-button>
+    >一键登录</t-button>
     <t-button
       wx:else
+      class="profile-action-btn-wrap"
+      t-class="profile-action-btn"
       size="small"
       variant="outline"
       bind:tap="onLogout"
-    >
-      退出
-    </t-button>
+    >退出</t-button>
   </view>
 
   <view class="tabs-wrap">

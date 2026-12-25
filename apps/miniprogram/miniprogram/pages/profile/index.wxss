@@ -9,6 +9,19 @@
   gap: 20rpx;
 }
 
+.profile-user {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.profile-meta {
+  flex: 1;
+  min-width: 0;
+}
+
 .avatar {
   width: 96rpx;
   height: 96rpx;
@@ -20,6 +33,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .nickname {
@@ -27,6 +41,42 @@
   font-weight: 600;
   color: #0f172a;
   margin-bottom: 6rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-desc {
+  line-height: 1.4;
+}
+
+.profile-action-btn-wrap {
+  flex-shrink: 0;
+}
+
+.profile-action-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  width: auto !important;
+  min-width: 112rpx;
+  height: 64rpx !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 24rpx !important;
+  font-size: 26rpx !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  box-sizing: border-box;
+}
+
+.profile-action-btn .t-button__content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  line-height: 1;
 }
 
 .tabs-wrap {
