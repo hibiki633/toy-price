@@ -8,7 +8,8 @@ import {
 import { clearAuth, getAccessToken } from './auth-storage';
 import type { ApiResponse } from './types';
 
-const REQUEST_TIMEOUT_MS = 10000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const TIMEOUT_ERROR_MESSAGE = '服务唤醒中，请稍后下拉重试';
 
 export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
@@ -16,12 +17,28 @@ export interface RequestOptions {
   url: string;
   method?: RequestMethod;
   data?: Record<string, unknown>;
+  /** 请求超时时间（毫秒），默认 30000ms，支持调用方按需覆盖 */
+  timeout?: number;
   /** 是否自动携带 Authorization 令牌并按登录态过期处理 401（默认 true） */
   withAuth?: boolean;
   /** 非 2xx 或业务失败无 message 时的兜底错误前缀（默认 '请求失败'） */
   fallbackErrorPrefix?: string;
   /** 网络/通道调用失败且无 errMsg 时的兜底文案 */
   networkErrorMessage?: string;
+}
+
+function isTimeoutMessage(message: string): boolean {
+  return /timeout|timed\s*out|time\s*out/i.test(message);
+}
+
+function formatTransportErrorMessage(errMsg: unknown, fallback: string): string {
+  if (typeof errMsg === 'string') {
+    const trimmed = errMsg.trim();
+    if (trimmed) {
+      return isTimeoutMessage(trimmed) ? TIMEOUT_ERROR_MESSAGE : trimmed;
+    }
+  }
+  return fallback;
 }
 
 function normalizeRelativePath(url: string): string {
@@ -116,6 +133,10 @@ export function request<T>(options: RequestOptions): Promise<T> {
   const method: RequestMethod = options.method ?? 'GET';
   const withAuth = options.withAuth ?? true;
   const fallbackErrorPrefix = options.fallbackErrorPrefix ?? '请求失败';
+  const timeout =
+    typeof options.timeout === 'number' && Number.isFinite(options.timeout) && options.timeout > 0
+      ? options.timeout
+      : DEFAULT_REQUEST_TIMEOUT_MS;
 
   const header: Record<string, string> = {
     'content-type': 'application/json',
@@ -148,7 +169,7 @@ export function request<T>(options: RequestOptions): Promise<T> {
           method,
           ...(method !== 'GET' && options.data !== undefined ? { data: options.data } : {}),
           header: cloudHeader,
-          timeout: REQUEST_TIMEOUT_MS,
+          timeout,
           success(res) {
             handleTransportResponse<T>(
               res.statusCode,
@@ -160,11 +181,15 @@ export function request<T>(options: RequestOptions): Promise<T> {
             );
           },
           fail(err) {
-            reject(new Error(err?.errMsg || networkFallback));
+            reject(new Error(formatTransportErrorMessage(err?.errMsg, networkFallback)));
           },
         });
       } catch (err) {
-        reject(err instanceof Error ? err : new Error(networkFallback));
+        const message =
+          err instanceof Error
+            ? formatTransportErrorMessage(err.message, networkFallback)
+            : networkFallback;
+        reject(new Error(message));
       }
     });
   }
@@ -180,7 +205,7 @@ export function request<T>(options: RequestOptions): Promise<T> {
       method,
       data: options.data,
       header,
-      timeout: REQUEST_TIMEOUT_MS,
+      timeout,
       success(res) {
         handleTransportResponse<T>(
           res.statusCode,
@@ -192,7 +217,7 @@ export function request<T>(options: RequestOptions): Promise<T> {
         );
       },
       fail(err) {
-        reject(new Error(err.errMsg || networkFallback));
+        reject(new Error(formatTransportErrorMessage(err?.errMsg, networkFallback)));
       },
     });
   });
