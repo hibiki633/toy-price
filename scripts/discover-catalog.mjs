@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_API_URL = 'http://127.0.0.1:3000/api/v1';
 const DEFAULT_LIMIT = 10;
 const DEFAULT_DELAY_MS = 400;
+export const DEFAULT_MAX_PAGES = 3;
+export const DEFAULT_EMPTY_PAGE_STOP = 1;
+export const DEFAULT_PAGE_DELAY_MS = 1000;
 const MAX_SKU_LIMIT = 2000;
 const MAX_OFFSET = 100_000;
 export const DEFAULT_PDD_CONSERVATIVE_LIMIT = 10;
@@ -58,9 +61,19 @@ export const DISCOVER_HELP_TEXT = [
   '  --only-empty               仅处理当前无有效报价的 SKU（offerCount=0 或最低价为空）',
   '  --series <name1,name2>     按系列/分类/名称过滤（逗号分隔，大小写不敏感，如 MGSD,PG,MR魂,MB）',
   '  --keyword <text>           仅检索单个关键词（不传则遍历全部标准商品）',
+  '  --target-valid-per-platform <1..50>  启用按平台动态翻页早停，每平台目标有效命中条数',
+  '  --max-pages <1..5>         启用动态翻页时每平台最大翻页数（默认 3）',
+  '  --empty-page-stop <1..3>   连续无新增目标有效命中的早停页数阈值（默认 1）',
+  '  --max-raw-per-platform <1..200>      单平台累计上游原始条目上限（默认 maxPages * 单页条数）',
+  '  --page-delay-ms <0..10000> 同平台翻页间隔毫秒数（默认 1000；PDD 保留 500ms 下限）',
+  '  --top-up-existing          扣除库内现有在售目标报价数补齐差额（已满则跳过上游请求）',
+  '  --target-overrides <path>  按 SKU/系列覆盖动态分页参数的 JSON 配置文件路径',
   '  --api-url <url>            后端 API 根地址（默认 http://127.0.0.1:3000/api/v1）',
   '  -v, --verbose              输出每条报价的匹配/过滤/未命中明细（便于排查）',
   '  -h, --help                 显示此帮助信息',
+  '',
+  '动态分页配置覆盖优先级（--target-overrides）:',
+  '  byProductId > byKeyword > bySeries > default > CLI 选项',
   '',
   '按平台限流与延迟优先级说明:',
   '  1. 淘宝条数: --taobao-limit > --limit（默认 10）。',
@@ -222,6 +235,17 @@ export function parseArgs(argv) {
     series: [],
     apiUrl: DEFAULT_API_URL,
     keyword: '',
+    targetValidPerPlatform: undefined,
+    maxPages: DEFAULT_MAX_PAGES,
+    maxPagesExplicit: false,
+    emptyPageStop: DEFAULT_EMPTY_PAGE_STOP,
+    emptyPageStopExplicit: false,
+    maxRawPerPlatform: undefined,
+    pageDelayMs: DEFAULT_PAGE_DELAY_MS,
+    pageDelayMsExplicit: false,
+    topUpExisting: false,
+    topUpExistingExplicit: false,
+    targetOverrides: undefined,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -291,18 +315,79 @@ export function parseArgs(argv) {
     } else if (token === '--offset') {
       options.offset = parseBoundedInt(argv[++i], 0, MAX_OFFSET, '--offset');
     } else if (token.startsWith('--offset=')) {
-      options.offset = parseBoundedInt(
-        token.slice('--offset='.length),
-        0,
-        MAX_OFFSET,
-        '--offset',
-      );
+      options.offset = parseBoundedInt(token.slice('--offset='.length), 0, MAX_OFFSET, '--offset');
     } else if (token === '--only-empty') {
       options.onlyEmpty = true;
     } else if (token === '--series') {
       options.series.push(...parseSeriesList(argv[++i], '--series'));
     } else if (token.startsWith('--series=')) {
       options.series.push(...parseSeriesList(token.slice('--series='.length), '--series'));
+    } else if (token === '--target-valid-per-platform') {
+      options.targetValidPerPlatform = parseBoundedInt(
+        argv[++i],
+        1,
+        50,
+        '--target-valid-per-platform',
+      );
+    } else if (token.startsWith('--target-valid-per-platform=')) {
+      options.targetValidPerPlatform = parseBoundedInt(
+        token.slice('--target-valid-per-platform='.length),
+        1,
+        50,
+        '--target-valid-per-platform',
+      );
+    } else if (token === '--max-pages') {
+      options.maxPages = parseBoundedInt(argv[++i], 1, 5, '--max-pages');
+      options.maxPagesExplicit = true;
+    } else if (token.startsWith('--max-pages=')) {
+      options.maxPages = parseBoundedInt(token.slice('--max-pages='.length), 1, 5, '--max-pages');
+      options.maxPagesExplicit = true;
+    } else if (token === '--empty-page-stop') {
+      options.emptyPageStop = parseBoundedInt(argv[++i], 1, 3, '--empty-page-stop');
+      options.emptyPageStopExplicit = true;
+    } else if (token.startsWith('--empty-page-stop=')) {
+      options.emptyPageStop = parseBoundedInt(
+        token.slice('--empty-page-stop='.length),
+        1,
+        3,
+        '--empty-page-stop',
+      );
+      options.emptyPageStopExplicit = true;
+    } else if (token === '--max-raw-per-platform') {
+      options.maxRawPerPlatform = parseBoundedInt(argv[++i], 1, 200, '--max-raw-per-platform');
+    } else if (token.startsWith('--max-raw-per-platform=')) {
+      options.maxRawPerPlatform = parseBoundedInt(
+        token.slice('--max-raw-per-platform='.length),
+        1,
+        200,
+        '--max-raw-per-platform',
+      );
+    } else if (token === '--page-delay-ms') {
+      options.pageDelayMs = parseBoundedInt(argv[++i], 0, 10_000, '--page-delay-ms');
+      options.pageDelayMsExplicit = true;
+    } else if (token.startsWith('--page-delay-ms=')) {
+      options.pageDelayMs = parseBoundedInt(
+        token.slice('--page-delay-ms='.length),
+        0,
+        10_000,
+        '--page-delay-ms',
+      );
+      options.pageDelayMsExplicit = true;
+    } else if (token === '--top-up-existing') {
+      options.topUpExisting = true;
+      options.topUpExistingExplicit = true;
+    } else if (token === '--target-overrides') {
+      const value = argv[++i];
+      if (!value || !String(value).trim()) {
+        throw new Error('参数 --target-overrides 缺少配置文件路径');
+      }
+      options.targetOverrides = String(value).trim();
+    } else if (token.startsWith('--target-overrides=')) {
+      const value = token.slice('--target-overrides='.length).trim();
+      if (!value) {
+        throw new Error('参数 --target-overrides 缺少配置文件路径');
+      }
+      options.targetOverrides = value;
     } else if (token === '--api-url' && argv[i + 1]) {
       options.apiUrl = argv[++i].trim();
     } else if (token.startsWith('--api-url=')) {
@@ -316,6 +401,236 @@ export function parseArgs(argv) {
 
   options.apiUrl = (options.apiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   return options;
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateOverrideEntry(raw, label) {
+  if (!isPlainObject(raw)) {
+    throw new Error(`--target-overrides 配置项 ${label} 必须为 JSON 对象`);
+  }
+  const entry = {};
+  if (raw.targetValidPerPlatform !== undefined) {
+    entry.targetValidPerPlatform = parseBoundedInt(
+      raw.targetValidPerPlatform,
+      1,
+      50,
+      `${label}.targetValidPerPlatform`,
+    );
+  }
+  if (raw.maxPages !== undefined) {
+    entry.maxPages = parseBoundedInt(raw.maxPages, 1, 5, `${label}.maxPages`);
+  }
+  if (raw.emptyPageStop !== undefined) {
+    entry.emptyPageStop = parseBoundedInt(raw.emptyPageStop, 1, 3, `${label}.emptyPageStop`);
+  }
+  if (raw.maxRawPerPlatform !== undefined) {
+    entry.maxRawPerPlatform = parseBoundedInt(
+      raw.maxRawPerPlatform,
+      1,
+      200,
+      `${label}.maxRawPerPlatform`,
+    );
+  }
+  if (raw.pageDelayMs !== undefined) {
+    entry.pageDelayMs = parseBoundedInt(raw.pageDelayMs, 0, 10_000, `${label}.pageDelayMs`);
+  }
+  if (raw.topUpExisting !== undefined) {
+    if (typeof raw.topUpExisting !== 'boolean') {
+      throw new Error(`--target-overrides 配置项 ${label}.topUpExisting 必须为布尔值`);
+    }
+    entry.topUpExisting = raw.topUpExisting;
+  }
+  return entry;
+}
+
+function validateOverrideMap(raw, sectionName) {
+  if (raw === undefined) {
+    return {};
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error(`--target-overrides 配置节 ${sectionName} 必须为 JSON 对象`);
+  }
+  const result = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const trimmedKey = key.trim();
+    if (!trimmedKey) {
+      continue;
+    }
+    result[trimmedKey] = validateOverrideEntry(value, `${sectionName}.${trimmedKey}`);
+  }
+  return result;
+}
+
+/**
+ * 校验并标准化 --target-overrides 配置对象（支持 default / bySeries / byProductId / byKeyword）
+ */
+export function normalizeTargetOverridesConfig(raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error('--target-overrides 配置文件根节点必须为 JSON 对象');
+  }
+  return {
+    default: raw.default !== undefined ? validateOverrideEntry(raw.default, 'default') : undefined,
+    bySeries: validateOverrideMap(raw.bySeries, 'bySeries'),
+    byProductId: validateOverrideMap(raw.byProductId, 'byProductId'),
+    byKeyword: validateOverrideMap(raw.byKeyword, 'byKeyword'),
+  };
+}
+
+/**
+ * 从磁盘读取并校验 --target-overrides JSON 配置文件
+ */
+export function loadTargetOverrides(filePath) {
+  const resolvedPath = resolve(process.cwd(), filePath);
+  if (!existsSync(resolvedPath)) {
+    throw new Error(`找不到 --target-overrides 配置文件: ${filePath}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`解析 --target-overrides JSON 失败: ${sanitizeCliError(error)}`, {
+      cause: error,
+    });
+  }
+  return normalizeTargetOverridesConfig(parsed);
+}
+
+function findSeriesOverride(bySeries, productItem, target) {
+  if (!bySeries || Object.keys(bySeries).length === 0) {
+    return undefined;
+  }
+  const normalizedProductSeries = normalizeLookupText(productItem?.series);
+  if (normalizedProductSeries) {
+    for (const [key, entry] of Object.entries(bySeries)) {
+      if (normalizeLookupText(key) === normalizedProductSeries) {
+        return entry;
+      }
+    }
+  }
+  const candidateItem = productItem ?? {
+    name: target?.name,
+    series: target?.series,
+  };
+  const sortedEntries = Object.entries(bySeries).sort((a, b) => b[0].length - a[0].length);
+  for (const [key, entry] of sortedEntries) {
+    if (matchesSeriesFilter(candidateItem, [key])) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+function findKeywordOverride(byKeyword, keyword) {
+  if (!byKeyword || !keyword) {
+    return undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(byKeyword, keyword)) {
+    return byKeyword[keyword];
+  }
+  const normalizedKw = normalizeLookupText(keyword);
+  if (!normalizedKw) {
+    return undefined;
+  }
+  for (const [key, entry] of Object.entries(byKeyword)) {
+    if (normalizeLookupText(key) === normalizedKw) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+function applyPaginationLayer(acc, layer) {
+  if (!layer) {
+    return;
+  }
+  if (layer.targetValidPerPlatform !== undefined) {
+    acc.targetValidPerPlatform = layer.targetValidPerPlatform;
+  }
+  if (layer.maxPages !== undefined) {
+    acc.maxPages = layer.maxPages;
+  }
+  if (layer.emptyPageStop !== undefined) {
+    acc.emptyPageStop = layer.emptyPageStop;
+  }
+  if (layer.maxRawPerPlatform !== undefined) {
+    acc.maxRawPerPlatform = layer.maxRawPerPlatform;
+  }
+  if (layer.pageDelayMs !== undefined) {
+    acc.pageDelayMs = layer.pageDelayMs;
+  }
+  if (layer.topUpExisting !== undefined) {
+    acc.topUpExisting = layer.topUpExisting;
+  }
+}
+
+/**
+ * 解析单个目标最终生效的动态分页参数（无 targetValidPerPlatform 时返回 null）
+ * 优先级：byProductId > byKeyword > bySeries > default > CLI 选项
+ */
+export function resolveTargetPaginationConfig(target, cliOptions, overrides, productItem) {
+  const acc = {
+    targetValidPerPlatform: undefined,
+    maxPages: undefined,
+    emptyPageStop: undefined,
+    maxRawPerPlatform: undefined,
+    pageDelayMs: undefined,
+    topUpExisting: undefined,
+  };
+
+  // 1. CLI 选项（最低优先级）
+  if (cliOptions) {
+    applyPaginationLayer(acc, {
+      targetValidPerPlatform: cliOptions.targetValidPerPlatform,
+      maxPages:
+        cliOptions.maxPages !== undefined && cliOptions.maxPagesExplicit !== false
+          ? cliOptions.maxPages
+          : undefined,
+      emptyPageStop:
+        cliOptions.emptyPageStop !== undefined && cliOptions.emptyPageStopExplicit !== false
+          ? cliOptions.emptyPageStop
+          : undefined,
+      maxRawPerPlatform: cliOptions.maxRawPerPlatform,
+      pageDelayMs:
+        cliOptions.pageDelayMs !== undefined && cliOptions.pageDelayMsExplicit !== false
+          ? cliOptions.pageDelayMs
+          : undefined,
+      topUpExisting:
+        cliOptions.topUpExisting !== undefined && cliOptions.topUpExistingExplicit !== false
+          ? cliOptions.topUpExisting
+          : undefined,
+    });
+  }
+
+  // 2. default -> bySeries -> byKeyword -> byProductId（逐层向上覆盖）
+  if (overrides) {
+    applyPaginationLayer(acc, overrides.default);
+    applyPaginationLayer(acc, findSeriesOverride(overrides.bySeries, productItem, target));
+    applyPaginationLayer(acc, findKeywordOverride(overrides.byKeyword, target?.keyword));
+    const productId = normalizeProductId(target?.targetProductId);
+    if (
+      productId &&
+      overrides.byProductId &&
+      Object.prototype.hasOwnProperty.call(overrides.byProductId, productId)
+    ) {
+      applyPaginationLayer(acc, overrides.byProductId[productId]);
+    }
+  }
+
+  if (acc.targetValidPerPlatform === undefined) {
+    return null;
+  }
+
+  return {
+    targetValidPerPlatform: acc.targetValidPerPlatform,
+    maxPages: acc.maxPages ?? DEFAULT_MAX_PAGES,
+    emptyPageStop: acc.emptyPageStop ?? DEFAULT_EMPTY_PAGE_STOP,
+    ...(acc.maxRawPerPlatform !== undefined ? { maxRawPerPlatform: acc.maxRawPerPlatform } : {}),
+    pageDelayMs: acc.pageDelayMs ?? DEFAULT_PAGE_DELAY_MS,
+    topUpExisting: acc.topUpExisting ?? false,
+  };
 }
 
 /**
@@ -432,17 +747,40 @@ async function fetchAllProducts(apiUrl) {
   return allItems;
 }
 
+export function buildDiscoverRequestBody(keyword, limit, apply, requestOptions = {}) {
+  return {
+    keyword,
+    limitPerPlatform: limit,
+    dryRun: !apply,
+    ...(requestOptions?.limitByPlatform ? { limitByPlatform: requestOptions.limitByPlatform } : {}),
+    ...(requestOptions?.targetProductId !== undefined
+      ? { targetProductId: requestOptions.targetProductId }
+      : {}),
+    ...(requestOptions?.targetValidPerPlatform !== undefined
+      ? { targetValidPerPlatform: requestOptions.targetValidPerPlatform }
+      : {}),
+    ...(requestOptions?.maxPages !== undefined ? { maxPages: requestOptions.maxPages } : {}),
+    ...(requestOptions?.emptyPageStop !== undefined
+      ? { emptyPageStop: requestOptions.emptyPageStop }
+      : {}),
+    ...(requestOptions?.maxRawPerPlatform !== undefined
+      ? { maxRawPerPlatform: requestOptions.maxRawPerPlatform }
+      : {}),
+    ...(requestOptions?.pageDelayMs !== undefined
+      ? { pageDelayMs: requestOptions.pageDelayMs }
+      : {}),
+    ...(requestOptions?.topUpExisting !== undefined
+      ? { topUpExisting: requestOptions.topUpExisting }
+      : {}),
+  };
+}
+
 async function discoverKeyword(apiUrl, adminToken, keyword, limit, apply, requestOptions = {}) {
   const headers = {
     'content-type': 'application/json',
     ...(adminToken ? { 'x-admin-token': adminToken } : {}),
   };
-  const body = {
-    keyword,
-    limitPerPlatform: limit,
-    dryRun: !apply,
-    ...(requestOptions?.limitByPlatform ? { limitByPlatform: requestOptions.limitByPlatform } : {}),
-  };
+  const body = buildDiscoverRequestBody(keyword, limit, apply, requestOptions);
   return fetchJson(`${apiUrl}/matching/discover`, {
     method: 'POST',
     headers,
@@ -592,8 +930,7 @@ export function isEmptyOfferProduct(item) {
   if (typeof item.listingCount === 'number' && Number.isFinite(item.listingCount)) {
     return item.listingCount <= 0;
   }
-  const lowest =
-    item.lowestCnyPriceCents ?? item.lowestPriceCents ?? item.lowestPrice ?? null;
+  const lowest = item.lowestCnyPriceCents ?? item.lowestPriceCents ?? item.lowestPrice ?? null;
   return lowest === null || lowest === undefined;
 }
 
@@ -633,8 +970,7 @@ export function selectCatalogTargets(products, options = {}) {
   const safeProducts = Array.isArray(products) ? products : [];
   const onlyEmpty = Boolean(options?.onlyEmpty);
   const series = Array.isArray(options?.series) ? options.series : [];
-  const offset =
-    Number.isInteger(options?.offset) && options.offset > 0 ? options.offset : 0;
+  const offset = Number.isInteger(options?.offset) && options.offset > 0 ? options.offset : 0;
   const maxSkus =
     Number.isInteger(options?.maxSkus) && options.maxSkus > 0 ? options.maxSkus : undefined;
 
@@ -940,10 +1276,43 @@ export function formatByPlatformSummary(byPlatformTotals) {
   return lines;
 }
 
-export function formatDiscoverRow(target, breakdown, byPlatform) {
+/**
+ * 格式化动态分页模式下的按平台分页进度摘要：
+ * 例如 TAOBAO=2p/20raw/5valid(target_reached), PDD=3p/30raw/3valid(max_pages_reached)
+ */
+export function formatPaginationStatusInline(paginationByPlatform) {
+  const keys = getOrderedPlatformKeys(paginationByPlatform);
+  if (keys.length === 0) {
+    return '';
+  }
+
+  return keys
+    .map((key) => {
+      const stat = paginationByPlatform[key];
+      const label = PLATFORM_SHORT_LABELS[key] ?? key;
+      const pages = Number(stat?.pagesFetched ?? 0);
+      const raw = Number(stat?.upstreamRawTotal ?? 0);
+      const valid = Number(stat?.newValidTargetCount ?? 0);
+      const existing = Number(stat?.existingTargetCount ?? 0);
+      const validPart = existing > 0 ? `${existing}+${valid}valid` : `${valid}valid`;
+      const stopReason = stat?.stopReason || 'unknown';
+      const stopLabel =
+        (stopReason === 'rate_limit_or_circuit' || stopReason === 'error') && stat?.errorCode
+          ? `${stopReason}:${stat.errorCode}`
+          : stopReason;
+      return `${label}=${pages}p/${raw}raw/${validPart}(${stopLabel})`;
+    })
+    .join(', ');
+}
+
+export function formatDiscoverRow(target, breakdown, byPlatform, paginationByPlatform) {
   const targetCol = breakdown.targetResolved ? String(breakdown.targetMatched) : 'unknown';
   const crossCol = breakdown.targetResolved ? String(breakdown.crossMatched) : 'unknown';
   const base = `${target.name} | ${target.keyword} | ${breakdown.input} | ${breakdown.matched} | ${targetCol} | ${crossCol} | ${breakdown.persisted} | ${breakdown.coversUpdated}`;
+  const inlinePagination = formatPaginationStatusInline(paginationByPlatform);
+  if (inlinePagination) {
+    return `${base} | ${inlinePagination}`;
+  }
   const inlinePlatforms = formatPlatformStatusInline(byPlatform);
   return inlinePlatforms ? `${base} | ${inlinePlatforms}` : base;
 }
@@ -1108,20 +1477,43 @@ export async function runDiscover(options, deps = {}) {
   }
 
   const effective = resolveEffectivePlatformConfig(options);
+  const loadedOverrides =
+    deps.targetOverrides ??
+    (options.targetOverrides ? loadTargetOverrides(options.targetOverrides) : null);
+  const paginationConfiguredGlobally =
+    options.targetValidPerPlatform !== undefined || loadedOverrides !== null;
 
-  log(
-    `[db:discover] 启动模式=${modeLabel} apiUrl=${options.apiUrl} limit=${effective.limit} taobaoLimit=${effective.taobaoLimit} pddLimit=${effective.pddLimit} delay=${effective.effectiveDelay}ms`,
-  );
+  const startupBase = `[db:discover] 启动模式=${modeLabel} apiUrl=${options.apiUrl} limit=${effective.limit} taobaoLimit=${effective.taobaoLimit} pddLimit=${effective.pddLimit} delay=${effective.effectiveDelay}ms`;
+  if (paginationConfiguredGlobally) {
+    const targetValidLabel =
+      options.targetValidPerPlatform !== undefined
+        ? String(options.targetValidPerPlatform)
+        : 'overrides';
+    const maxPagesLabel = options.maxPages ?? DEFAULT_MAX_PAGES;
+    const emptyStopLabel = options.emptyPageStop ?? DEFAULT_EMPTY_PAGE_STOP;
+    const pageDelayLabel = options.pageDelayMs ?? DEFAULT_PAGE_DELAY_MS;
+    const topUpSuffix = options.topUpExisting ? ' topUpExisting=true' : '';
+    const overridesSuffix = options.targetOverrides ? ` overrides=${options.targetOverrides}` : '';
+    log(
+      `${startupBase} targetValid=${targetValidLabel} maxPages=${maxPagesLabel} emptyPageStop=${emptyStopLabel} pageDelay=${pageDelayLabel}ms${topUpSuffix}${overridesSuffix}`,
+    );
+  } else {
+    log(startupBase);
+  }
 
   let targets;
   const productNameById = new Map();
+  const productById = new Map();
   const indexProducts = (products) => {
     if (!Array.isArray(products)) return;
     for (const item of products) {
       const id = normalizeProductId(item?.id);
       const name = typeof item?.name === 'string' ? item.name.trim() : '';
-      if (id && name) {
-        productNameById.set(id, name);
+      if (id) {
+        productById.set(id, item);
+        if (name) {
+          productNameById.set(id, name);
+        }
       }
     }
   };
@@ -1154,15 +1546,29 @@ export async function runDiscover(options, deps = {}) {
         targetStatus: resolved.reason,
       },
     ];
+
+    const singleTarget = targets[0];
+    const singleProduct = singleTarget.targetProductId
+      ? productById.get(singleTarget.targetProductId)
+      : undefined;
+    const singlePagination = resolveTargetPaginationConfig(
+      singleTarget,
+      options,
+      loadedOverrides,
+      singleProduct,
+    );
+    if (singlePagination && !normalizeProductId(singleTarget.targetProductId)) {
+      throw new Error(
+        `启用动态分页 (--target-valid-per-platform) 时必须唯一解析目标商品 ID，但关键词 "${keyword}" 未能唯一匹配标准商品 (reason=${singleTarget.targetStatus})`,
+      );
+    }
   } else {
     const products = await fetchProducts(options.apiUrl);
     indexProducts(products);
     const selection = selectCatalogTargets(products, options);
     targets = selection.targets;
     const seriesLabel =
-      Array.isArray(options.series) && options.series.length > 0
-        ? options.series.join(',')
-        : 'ALL';
+      Array.isArray(options.series) && options.series.length > 0 ? options.series.join(',') : 'ALL';
     log(
       `[db:discover] 目标筛选: fetched=${selection.totalFetched} matched=${selection.matchedProducts} targets=${selection.totalTargets} selected=${targets.length} onlyEmpty=${Boolean(options.onlyEmpty)} series=${seriesLabel} offset=${selection.offset} maxSkus=${selection.maxSkus ?? 'ALL'}`,
     );
@@ -1201,6 +1607,41 @@ export async function runDiscover(options, deps = {}) {
 
   for (let i = 0; i < targets.length; i += 1) {
     const target = targets[i];
+    const targetProduct = target.targetProductId
+      ? productById.get(target.targetProductId)
+      : undefined;
+    const targetPagination = resolveTargetPaginationConfig(
+      target,
+      options,
+      loadedOverrides,
+      targetProduct,
+    );
+
+    if (targetPagination && !normalizeProductId(target.targetProductId)) {
+      totals.failed += 1;
+      logError(
+        `${target.name} | ${target.keyword} | ERROR: 动态分页要求唯一 targetProductId，跳过未唯一解析目标 (status=${target.targetStatus})`,
+      );
+      continue;
+    }
+
+    const requestOptions = targetPagination
+      ? {
+          ...(effective.limitByPlatform ? { limitByPlatform: effective.limitByPlatform } : {}),
+          targetProductId: target.targetProductId,
+          targetValidPerPlatform: targetPagination.targetValidPerPlatform,
+          maxPages: targetPagination.maxPages,
+          emptyPageStop: targetPagination.emptyPageStop,
+          ...(targetPagination.maxRawPerPlatform !== undefined
+            ? { maxRawPerPlatform: targetPagination.maxRawPerPlatform }
+            : {}),
+          pageDelayMs: targetPagination.pageDelayMs,
+          topUpExisting: targetPagination.topUpExisting,
+        }
+      : effective.limitByPlatform
+        ? { limitByPlatform: effective.limitByPlatform }
+        : undefined;
+
     try {
       const report = await discoverFn(
         options.apiUrl,
@@ -1208,7 +1649,7 @@ export async function runDiscover(options, deps = {}) {
         target.keyword,
         effective.limit,
         options.apply,
-        effective.limitByPlatform ? { limitByPlatform: effective.limitByPlatform } : undefined,
+        requestOptions,
       );
       const breakdown = classifyMatchBreakdown(report, target.targetProductId);
 
@@ -1228,7 +1669,7 @@ export async function runDiscover(options, deps = {}) {
         accumulateByPlatform(totals.byPlatform, report.byPlatform);
       }
 
-      log(formatDiscoverRow(target, breakdown, report?.byPlatform));
+      log(formatDiscoverRow(target, breakdown, report?.byPlatform, report?.paginationByPlatform));
       if (options.verbose) {
         for (const detailLine of formatVerboseDetails(report, productNameById)) {
           log(detailLine);

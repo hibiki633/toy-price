@@ -7,6 +7,7 @@ import { RedisService } from '../redis/redis.service';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
   AdapterFetchResult,
+  AdapterSearchOptions,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -93,6 +94,9 @@ interface PddApiResponse {
   error_response?: PddErrorResponse;
   goods_search_response?: {
     goods_list?: PddGoodsItem[];
+    list_id?: string;
+    search_id?: string;
+    total_count?: number | string;
   };
   goods_detail_response?: {
     goods_details?: PddGoodsItem[];
@@ -592,12 +596,20 @@ export class PddAdapter implements PlatformAdapter, OnModuleInit {
     };
   }
 
-  async searchByKeyword(keyword: string, limit = 10): Promise<NormalizedOffer[]> {
-    const result = await this.searchByKeywordWithMeta(keyword, limit);
+  async searchByKeyword(
+    keyword: string,
+    limit = 10,
+    options?: AdapterSearchOptions,
+  ): Promise<NormalizedOffer[]> {
+    const result = await this.searchByKeywordWithMeta(keyword, limit, options);
     return result.offers;
   }
 
-  async searchByKeywordWithMeta(keyword: string, limit = 10): Promise<AdapterSearchResult> {
+  async searchByKeywordWithMeta(
+    keyword: string,
+    limit = 10,
+    options?: AdapterSearchOptions,
+  ): Promise<AdapterSearchResult> {
     const startedAtMs = this.nowFn();
     const normalizedKeyword = keyword.trim();
     if (!normalizedKeyword) {
@@ -662,15 +674,25 @@ export class PddAdapter implements PlatformAdapter, OnModuleInit {
       };
     }
 
+    const page =
+      options?.page !== undefined && Number.isFinite(options.page) && Math.trunc(options.page) >= 1
+        ? Math.trunc(options.page)
+        : 1;
+    const requestListId =
+      typeof options?.listId === 'string' && options.listId.trim()
+        ? options.listId.trim()
+        : undefined;
+    // 拼多多 pdd.ddk.goods.search 要求 page_size 取值范围为 10-100
+    const effectivePageSize = Math.min(Math.max(safeLimit, 10), 100);
     const pid = this.configService.get<string>('PDD_PID')?.trim();
     const customParameters =
       this.configService.get<string>('PDD_CUSTOM_PARAMETERS')?.trim() ||
       DEFAULT_PDD_CUSTOM_PARAMETERS;
     const businessParams: Record<string, string> = {
       keyword: normalizedKeyword,
-      page: '1',
-      // 拼多多 pdd.ddk.goods.search 要求 page_size 取值范围为 10-100
-      page_size: String(Math.min(Math.max(safeLimit, 10), 100)),
+      page: String(page),
+      page_size: String(effectivePageSize),
+      ...(requestListId ? { list_id: requestListId } : {}),
       ...(pid ? { pid, custom_parameters: customParameters } : {}),
     };
 
@@ -694,7 +716,35 @@ export class PddAdapter implements PlatformAdapter, OnModuleInit {
       };
     }
 
-    const items = outcome.data?.goods_search_response?.goods_list ?? [];
+    const searchResp = outcome.data?.goods_search_response;
+    const items = Array.isArray(searchResp?.goods_list) ? searchResp.goods_list : [];
+    const upstreamRawCount = items.length;
+    const responseListId =
+      typeof searchResp?.list_id === 'string' && searchResp.list_id.trim()
+        ? searchResp.list_id.trim()
+        : undefined;
+    const responseSearchId =
+      typeof searchResp?.search_id === 'string' && searchResp.search_id.trim()
+        ? searchResp.search_id.trim()
+        : undefined;
+    const rawTotalCount = searchResp?.total_count;
+    let totalCount: number | undefined;
+    if (typeof rawTotalCount === 'number' && Number.isFinite(rawTotalCount) && rawTotalCount >= 0) {
+      totalCount = Math.trunc(rawTotalCount);
+    } else if (typeof rawTotalCount === 'string' && rawTotalCount.trim() !== '') {
+      const parsedTotal = Number(rawTotalCount.trim());
+      if (Number.isFinite(parsedTotal) && parsedTotal >= 0) {
+        totalCount = Math.trunc(parsedTotal);
+      }
+    }
+
+    let hasMore: boolean | undefined;
+    if (upstreamRawCount === 0) {
+      hasMore = false;
+    } else if (totalCount !== undefined && totalCount > 0) {
+      hasMore = page * effectivePageSize < totalCount;
+    }
+
     const offers = items
       .map(mapPddItemToOffer)
       .filter((offer): offer is NormalizedOffer => offer !== null)
@@ -706,6 +756,11 @@ export class PddAdapter implements PlatformAdapter, OnModuleInit {
         platform: this.platform,
         status: 'ok',
         rawCount: offers.length,
+        upstreamRawCount,
+        ...(responseListId ? { listId: responseListId } : {}),
+        ...(responseSearchId ? { searchId: responseSearchId } : {}),
+        ...(totalCount !== undefined ? { totalCount } : {}),
+        ...(hasMore !== undefined ? { hasMore } : {}),
         durationMs,
         retryCount: outcome.retryCount,
       },

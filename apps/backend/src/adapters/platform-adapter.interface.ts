@@ -39,6 +39,14 @@ export interface AdapterFetchResult {
   errorMessage?: string;
 }
 
+/** 单平台关键词检索分页/游标选项 */
+export interface AdapterSearchOptions {
+  /** 页码（从 1 开始，默认 1） */
+  page?: number;
+  /** 拼多多分页游标 list_id（由第 1 页返回并在第 2+ 页透传） */
+  listId?: string;
+}
+
 /** 单平台关键词检索可观测元数据 */
 export interface PlatformSearchStat {
   platform: PlatformCode;
@@ -48,6 +56,16 @@ export interface PlatformSearchStat {
   retryCount: number;
   errorCode?: string;
   errorMessage?: string;
+  /** 上游 API 原始返回条目数（执行预售/价格映射过滤之前） */
+  upstreamRawCount?: number;
+  /** 拼多多分页游标 list_id */
+  listId?: string;
+  /** 拼多多搜索标识 search_id */
+  searchId?: string;
+  /** 拼多多上游返回总条数 total_count */
+  totalCount?: number;
+  /** 当可确定时指示上游是否还有下一页 */
+  hasMore?: boolean;
 }
 
 /** 适配器带可观测统计的关键词检索结果 */
@@ -71,8 +89,16 @@ export interface SearchAllRawResult {
 export interface PlatformAdapter {
   readonly platform: PlatformCode;
   readonly isConfigured: boolean;
-  searchByKeyword(keyword: string, limit?: number): Promise<NormalizedOffer[]>;
-  searchByKeywordWithMeta?(keyword: string, limit?: number): Promise<AdapterSearchResult>;
+  searchByKeyword(
+    keyword: string,
+    limit?: number,
+    options?: AdapterSearchOptions,
+  ): Promise<NormalizedOffer[]>;
+  searchByKeywordWithMeta?(
+    keyword: string,
+    limit?: number,
+    options?: AdapterSearchOptions,
+  ): Promise<AdapterSearchResult>;
   fetchByExternalId(externalItemId: string): Promise<NormalizedOffer | null>;
   fetchByExternalIdWithMeta?(externalItemId: string): Promise<AdapterFetchResult>;
   generatePromotionJump?(target: string): Promise<OfferPromotionJump | null>;

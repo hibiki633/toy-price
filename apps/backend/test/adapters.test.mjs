@@ -3191,4 +3191,197 @@ describe('platform adapters', () => {
       assert.equal(line.includes('tb-obs-key'), false);
     }
   });
+
+  it('forwards Taobao page_no and distinguishes [15/50001] empty from all-presale filtered page via upstreamRawCount', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let callIndex = 0;
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      callIndex += 1;
+
+      if (callIndex === 1) {
+        // 第 1 页：全预售，upstreamRawCount = 2, offers = []
+        return createJsonResponse({
+          tbk_dg_material_optional_upgrade_response: {
+            result_list: {
+              map_data: [
+                {
+                  item_id: 'tb-pre-1',
+                  item_basic_info: { title: '万代 MGSD 00R 预售1' },
+                  price_promotion_info: { final_promotion_price: '240.00' },
+                  presale_info: { presale_deposit: '50' },
+                },
+                {
+                  item_id: 'tb-pre-2',
+                  item_basic_info: { title: '万代 MGSD 00R 预售2' },
+                  price_promotion_info: { final_promotion_price: '245.00' },
+                  presale_info: { presale_tail_start_time: '2027-01-15 00:00:00' },
+                },
+              ],
+            },
+          },
+        });
+      }
+
+      if (callIndex === 2) {
+        // 第 2 页：2 条原始中 1 条有效、1 条预售
+        return createJsonResponse({
+          tbk_dg_material_optional_upgrade_response: {
+            result_list: {
+              map_data: [
+                {
+                  item_id: 'tb-ok-2',
+                  item_basic_info: { title: '万代 MGSD 00R 现货' },
+                  price_promotion_info: { final_promotion_price: '249.00' },
+                  publish_info: { click_url: 'https://s.click.taobao.com/p2' },
+                },
+                {
+                  item_id: 'tb-pre-3',
+                  item_basic_info: { title: '万代 MGSD 00R 定金' },
+                  price_promotion_info: { final_promotion_price: '30.00' },
+                  presale_info: { presale_deposit: '30' },
+                },
+              ],
+            },
+          },
+        });
+      }
+
+      // 第 3 页：[15/50001] 上游空结果
+      return createJsonResponse({
+        error_response: {
+          code: 15,
+          msg: 'Remote service error',
+          sub_code: '50001',
+          sub_msg: '无结果',
+        },
+      });
+    };
+
+    const taobao = new TaobaoAdapter(
+      createConfig({
+        TAOBAO_APP_KEY: 'tb-key',
+        TAOBAO_APP_SECRET: 'tb-secret',
+        TAOBAO_ADZONE_ID: '12345',
+        TAOBAO_API_URL: 'https://mock.taobao.test/router',
+      }),
+    );
+
+    const p1 = await taobao.searchByKeywordWithMeta('MGSD 00 raiser', 10);
+    assert.equal(requests[0].page_no, '1');
+    assert.equal(p1.offers.length, 0);
+    assert.equal(p1.stat.status, 'ok');
+    assert.equal(p1.stat.rawCount, 0);
+    assert.equal(p1.stat.upstreamRawCount, 2);
+    assert.equal(p1.stat.hasMore, undefined);
+
+    const p2 = await taobao.searchByKeywordWithMeta('MGSD 00 raiser', 10, { page: 2 });
+    assert.equal(requests[1].page_no, '2');
+    assert.equal(p2.offers.length, 1);
+    assert.equal(p2.stat.rawCount, 1);
+    assert.equal(p2.stat.upstreamRawCount, 2);
+    assert.equal(p2.stat.hasMore, undefined);
+
+    const p3 = await taobao.searchByKeywordWithMeta('MGSD 00 raiser', 10, { page: 3 });
+    assert.equal(requests[2].page_no, '3');
+    assert.equal(p3.offers.length, 0);
+    assert.equal(p3.stat.status, 'ok');
+    assert.equal(p3.stat.rawCount, 0);
+    assert.equal(p3.stat.upstreamRawCount, 0);
+    assert.equal(p3.stat.hasMore, false);
+  });
+
+  it('forwards PDD page and list_id, extracts list_id/search_id/total_count/upstreamRawCount/hasMore, and works via AdaptersService.searchPlatformRawWithStats', async (t) => {
+    const requests = [];
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    let callIndex = 0;
+    globalThis.fetch = async (_url, init) => {
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      requests.push(Object.fromEntries(form.entries()));
+      callIndex += 1;
+
+      if (callIndex === 1) {
+        return createJsonResponse({
+          goods_search_response: {
+            list_id: 'pdd-list-cursor-001',
+            search_id: 'pdd-search-id-001',
+            total_count: 15,
+            goods_list: [
+              {
+                goods_sign: 'gs-1',
+                goods_name: '万代 MG 自由高达 2.0',
+                min_group_price: 22900,
+              },
+              {
+                goods_sign: 'gs-invalid-price',
+                goods_name: '无效0元商品',
+                min_group_price: 0,
+              },
+            ],
+          },
+        });
+      }
+
+      return createJsonResponse({
+        goods_search_response: {
+          list_id: 'pdd-list-cursor-001',
+          search_id: 'pdd-search-id-002',
+          total_count: 15,
+          goods_list: [
+            {
+              goods_sign: 'gs-2',
+              goods_name: '万代 MG 自由高达 2.0 现货',
+              min_group_price: 23500,
+            },
+          ],
+        },
+      });
+    };
+
+    const pdd = new PddAdapter(
+      createConfig({
+        PDD_CLIENT_ID: 'pdd-id',
+        PDD_CLIENT_SECRET: 'pdd-secret',
+        PDD_API_URL: 'https://mock.pdd.test/router',
+        PDD_MIN_INTERVAL_MS: '0',
+      }),
+    );
+    const service = new AdaptersService(new TaobaoAdapter(createConfig()), pdd, new MockAdapter());
+
+    const page1 = await service.searchPlatformRawWithStats('PINDUODUO', 'MG 自由高达', 10, {
+      page: 1,
+    });
+    assert.equal(requests[0].page, '1');
+    assert.equal(requests[0].list_id, undefined);
+    assert.equal(page1.offers.length, 1);
+    assert.equal(page1.stat.rawCount, 1);
+    assert.equal(page1.stat.upstreamRawCount, 2);
+    assert.equal(page1.stat.listId, 'pdd-list-cursor-001');
+    assert.equal(page1.stat.searchId, 'pdd-search-id-001');
+    assert.equal(page1.stat.totalCount, 15);
+    assert.equal(page1.stat.hasMore, true);
+
+    const page2 = await service.searchPlatformRawWithStats('PINDUODUO', 'MG 自由高达', 10, {
+      page: 2,
+      listId: page1.stat.listId,
+    });
+    assert.equal(requests[1].page, '2');
+    assert.equal(requests[1].list_id, 'pdd-list-cursor-001');
+    assert.equal(page2.offers.length, 1);
+    assert.equal(page2.stat.rawCount, 1);
+    assert.equal(page2.stat.upstreamRawCount, 1);
+    assert.equal(page2.stat.totalCount, 15);
+    // page 2 * page_size 10 = 20 >= total_count 15 -> hasMore = false
+    assert.equal(page2.stat.hasMore, false);
+  });
 });

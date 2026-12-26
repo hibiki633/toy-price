@@ -1,23 +1,34 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
 import {
+  DEFAULT_EMPTY_PAGE_STOP,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_DELAY_MS,
   DEFAULT_PDD_CONSERVATIVE_DELAY_MS,
   DEFAULT_PDD_CONSERVATIVE_LIMIT,
   DISCOVER_HELP_TEXT,
   DISCOVER_TABLE_HEADER,
   accumulateByPlatform,
   buildCatalogTargets,
+  buildDiscoverRequestBody,
   classifyMatchBreakdown,
   formatByPlatformSummary,
   formatDiscoverRow,
   formatDiscoverSummary,
+  formatPaginationStatusInline,
   formatPlatformStatusInline,
   formatVerboseDetails,
   isEmptyOfferProduct,
+  loadTargetOverrides,
   matchesSeriesFilter,
+  normalizeTargetOverridesConfig,
   parseArgs,
   resolveEffectivePlatformConfig,
+  resolveTargetPaginationConfig,
   resolveTargetProduct,
   runDiscover,
   sanitizeCliError,
@@ -1242,5 +1253,339 @@ describe('discover-catalog --verbose / -v option and detail formatting', () => {
       quietLogs.some((line) => line.includes('status=FILTERED') || line.includes('status=MATCHED')),
       false,
     );
+  });
+});
+
+describe('discover-catalog dynamic pagination flags, overrides, payload forwarding, and formatting', () => {
+  it('parses all dynamic pagination CLI flags and documents them in DISCOVER_HELP_TEXT', () => {
+    const defaults = parseArgs([]);
+    assert.equal(defaults.targetValidPerPlatform, undefined);
+    assert.equal(defaults.maxPages, DEFAULT_MAX_PAGES);
+    assert.equal(defaults.maxPagesExplicit, false);
+    assert.equal(defaults.emptyPageStop, DEFAULT_EMPTY_PAGE_STOP);
+    assert.equal(defaults.emptyPageStopExplicit, false);
+    assert.equal(defaults.maxRawPerPlatform, undefined);
+    assert.equal(defaults.pageDelayMs, DEFAULT_PAGE_DELAY_MS);
+    assert.equal(defaults.pageDelayMsExplicit, false);
+    assert.equal(defaults.topUpExisting, false);
+    assert.equal(defaults.topUpExistingExplicit, false);
+    assert.equal(defaults.targetOverrides, undefined);
+
+    const parsed = parseArgs([
+      '--series',
+      'MGSD',
+      '--target-valid-per-platform',
+      '5',
+      '--max-pages=4',
+      '--empty-page-stop',
+      '2',
+      '--max-raw-per-platform=60',
+      '--page-delay-ms',
+      '1200',
+      '--top-up-existing',
+      '--target-overrides=config/overrides.json',
+    ]);
+    assert.equal(parsed.targetValidPerPlatform, 5);
+    assert.equal(parsed.maxPages, 4);
+    assert.equal(parsed.maxPagesExplicit, true);
+    assert.equal(parsed.emptyPageStop, 2);
+    assert.equal(parsed.emptyPageStopExplicit, true);
+    assert.equal(parsed.maxRawPerPlatform, 60);
+    assert.equal(parsed.pageDelayMs, 1200);
+    assert.equal(parsed.pageDelayMsExplicit, true);
+    assert.equal(parsed.topUpExisting, true);
+    assert.equal(parsed.topUpExistingExplicit, true);
+    assert.equal(parsed.targetOverrides, 'config/overrides.json');
+
+    assert.throws(() => parseArgs(['--target-valid-per-platform', '0']));
+    assert.throws(() => parseArgs(['--max-pages', '6']));
+    assert.throws(() => parseArgs(['--empty-page-stop', '4']));
+    assert.throws(() => parseArgs(['--max-raw-per-platform', '201']));
+    assert.throws(() => parseArgs(['--page-delay-ms', '10001']));
+    assert.throws(() => parseArgs(['--target-overrides=']));
+
+    assert.match(DISCOVER_HELP_TEXT, /--target-valid-per-platform/);
+    assert.match(DISCOVER_HELP_TEXT, /--max-pages/);
+    assert.match(DISCOVER_HELP_TEXT, /--empty-page-stop/);
+    assert.match(DISCOVER_HELP_TEXT, /--max-raw-per-platform/);
+    assert.match(DISCOVER_HELP_TEXT, /--page-delay-ms/);
+    assert.match(DISCOVER_HELP_TEXT, /--top-up-existing/);
+    assert.match(DISCOVER_HELP_TEXT, /--target-overrides/);
+    assert.match(DISCOVER_HELP_TEXT, /byProductId > byKeyword > bySeries > default > CLI/);
+  });
+
+  it('enforces --target-overrides priority order: byProductId > byKeyword > bySeries > default > CLI', () => {
+    const cli = parseArgs([
+      '--target-valid-per-platform',
+      '2',
+      '--max-pages',
+      '2',
+      '--empty-page-stop',
+      '1',
+      '--page-delay-ms',
+      '800',
+    ]);
+    const overrides = normalizeTargetOverridesConfig({
+      default: { targetValidPerPlatform: 3, maxPages: 3 },
+      bySeries: {
+        MGSD: { targetValidPerPlatform: 4, emptyPageStop: 2 },
+      },
+      byKeyword: {
+        'MGSD 00 raiser': { targetValidPerPlatform: 6, maxRawPerPlatform: 40 },
+      },
+      byProductId: {
+        'prod-mgsd-00r': { targetValidPerPlatform: 8, topUpExisting: true },
+      },
+    });
+
+    // 1. CLI only (no overrides)
+    const cliOnly = resolveTargetPaginationConfig(
+      { name: 'RG 自由高达', keyword: 'RG 自由高达', targetProductId: 'prod-rg' },
+      cli,
+      null,
+      { id: 'prod-rg', series: 'RG' },
+    );
+    assert.deepEqual(cliOnly, {
+      targetValidPerPlatform: 2,
+      maxPages: 2,
+      emptyPageStop: 1,
+      pageDelayMs: 800,
+      topUpExisting: false,
+    });
+
+    // 2. default beats CLI
+    const withDefault = resolveTargetPaginationConfig(
+      { name: 'RG 自由高达', keyword: 'RG 自由高达', targetProductId: 'prod-rg' },
+      cli,
+      overrides,
+      { id: 'prod-rg', series: 'RG' },
+    );
+    assert.equal(withDefault.targetValidPerPlatform, 3);
+    assert.equal(withDefault.maxPages, 3);
+    assert.equal(withDefault.pageDelayMs, 800);
+
+    // 3. bySeries beats default
+    const withSeries = resolveTargetPaginationConfig(
+      { name: 'MGSD 自由高达', keyword: 'MGSD 自由高达', targetProductId: 'prod-mgsd-freedom' },
+      cli,
+      overrides,
+      { id: 'prod-mgsd-freedom', series: 'MGSD' },
+    );
+    assert.equal(withSeries.targetValidPerPlatform, 4);
+    assert.equal(withSeries.emptyPageStop, 2);
+    assert.equal(withSeries.maxPages, 3);
+
+    // 4. byKeyword beats bySeries
+    const withKeyword = resolveTargetPaginationConfig(
+      { name: 'MGSD 00 raiser', keyword: 'MGSD 00 raiser', targetProductId: 'prod-other' },
+      cli,
+      overrides,
+      { id: 'prod-other', series: 'MGSD' },
+    );
+    assert.equal(withKeyword.targetValidPerPlatform, 6);
+    assert.equal(withKeyword.maxRawPerPlatform, 40);
+    assert.equal(withKeyword.emptyPageStop, 2);
+
+    // 5. byProductId beats byKeyword
+    const withProductId = resolveTargetPaginationConfig(
+      { name: 'MGSD 00 raiser', keyword: 'MGSD 00 raiser', targetProductId: 'prod-mgsd-00r' },
+      cli,
+      overrides,
+      { id: 'prod-mgsd-00r', series: 'MGSD' },
+    );
+    assert.equal(withProductId.targetValidPerPlatform, 8);
+    assert.equal(withProductId.topUpExisting, true);
+    assert.equal(withProductId.maxRawPerPlatform, 40);
+
+    // 6. Loading JSON file from disk via loadTargetOverrides
+    const dir = mkdtempSync(join(tmpdir(), 'discover-overrides-'));
+    try {
+      const filePath = join(dir, 'overrides.json');
+      writeFileSync(
+        filePath,
+        JSON.stringify({ default: { targetValidPerPlatform: 5, topUpExisting: true } }),
+        'utf8',
+      );
+      const loaded = loadTargetOverrides(filePath);
+      assert.equal(loaded.default.targetValidPerPlatform, 5);
+      assert.equal(loaded.default.topUpExisting, true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards targetProductId and pagination params in request payload and formats pagination inline summary without altering quiet default stdout', async () => {
+    const bodyNoPagination = buildDiscoverRequestBody('MG 自由高达', 10, false, {});
+    assert.deepEqual(bodyNoPagination, {
+      keyword: 'MG 自由高达',
+      limitPerPlatform: 10,
+      dryRun: true,
+    });
+
+    const bodyWithPagination = buildDiscoverRequestBody('MGSD 00 raiser', 10, true, {
+      targetProductId: 'prod-mgsd-00r',
+      targetValidPerPlatform: 5,
+      maxPages: 3,
+      emptyPageStop: 1,
+      pageDelayMs: 1200,
+      topUpExisting: true,
+    });
+    assert.deepEqual(bodyWithPagination, {
+      keyword: 'MGSD 00 raiser',
+      limitPerPlatform: 10,
+      dryRun: false,
+      targetProductId: 'prod-mgsd-00r',
+      targetValidPerPlatform: 5,
+      maxPages: 3,
+      emptyPageStop: 1,
+      pageDelayMs: 1200,
+      topUpExisting: true,
+    });
+
+    const inlineSummary = formatPaginationStatusInline({
+      TAOBAO: {
+        platform: 'TAOBAO',
+        pagesFetched: 2,
+        upstreamRawTotal: 20,
+        dedupedUniqueTotal: 18,
+        existingTargetCount: 0,
+        newValidTargetCount: 5,
+        stopReason: 'target_reached',
+      },
+      PINDUODUO: {
+        platform: 'PINDUODUO',
+        pagesFetched: 3,
+        upstreamRawTotal: 30,
+        dedupedUniqueTotal: 25,
+        existingTargetCount: 0,
+        newValidTargetCount: 3,
+        stopReason: 'max_pages_reached',
+      },
+    });
+    assert.equal(
+      inlineSummary,
+      'TAOBAO=2p/20raw/5valid(target_reached), PDD=3p/30raw/3valid(max_pages_reached)',
+    );
+
+    const discoverCalls = [];
+    const logs = [];
+    await runDiscover(
+      parseArgs([
+        '--series',
+        'MGSD',
+        '--target-valid-per-platform',
+        '5',
+        '--max-pages',
+        '3',
+        '--empty-page-stop',
+        '1',
+        '--page-delay-ms',
+        '1200',
+        '--delay',
+        '0',
+      ]),
+      {
+        adminToken: 'tok',
+        fetchAllProducts: async () => [
+          { id: 'prod-mgsd-00r', name: 'MGSD 00 raiser', series: 'MGSD' },
+        ],
+        discoverKeyword: async (_apiUrl, _token, keyword, limit, apply, requestOptions) => {
+          discoverCalls.push({ keyword, limit, apply, requestOptions });
+          return {
+            totalInput: 43,
+            matched: [makeMatchedEntry('prod-mgsd-00r', 'TAOBAO:1')],
+            persistedCount: 0,
+            coversUpdated: 0,
+            byPlatform: {
+              TAOBAO: {
+                platform: 'TAOBAO',
+                status: 'ok',
+                rawCount: 18,
+                durationMs: 100,
+                retryCount: 0,
+              },
+              PINDUODUO: {
+                platform: 'PINDUODUO',
+                status: 'ok',
+                rawCount: 25,
+                durationMs: 200,
+                retryCount: 0,
+              },
+            },
+            paginationByPlatform: {
+              TAOBAO: {
+                platform: 'TAOBAO',
+                pagesFetched: 2,
+                upstreamRawTotal: 20,
+                dedupedUniqueTotal: 18,
+                existingTargetCount: 0,
+                newValidTargetCount: 5,
+                stopReason: 'target_reached',
+              },
+              PINDUODUO: {
+                platform: 'PINDUODUO',
+                pagesFetched: 3,
+                upstreamRawTotal: 30,
+                dedupedUniqueTotal: 25,
+                existingTargetCount: 0,
+                newValidTargetCount: 3,
+                stopReason: 'max_pages_reached',
+              },
+            },
+          };
+        },
+        log: (line) => logs.push(line),
+        warn: () => {},
+        error: () => {},
+      },
+    );
+
+    assert.equal(discoverCalls.length, 1);
+    assert.deepEqual(discoverCalls[0].requestOptions, {
+      targetProductId: 'prod-mgsd-00r',
+      targetValidPerPlatform: 5,
+      maxPages: 3,
+      emptyPageStop: 1,
+      pageDelayMs: 1200,
+      topUpExisting: false,
+    });
+    assert.ok(
+      logs.some((line) =>
+        line.includes(
+          'TAOBAO=2p/20raw/5valid(target_reached), PDD=3p/30raw/3valid(max_pages_reached)',
+        ),
+      ),
+    );
+  });
+
+  it('fails loudly before calling /discover when --target-valid-per-platform is combined with unresolvable --keyword', async () => {
+    let discoverCalled = false;
+
+    await assert.rejects(
+      () =>
+        runDiscover(
+          parseArgs([
+            '--keyword=不存在的自由文本关键词',
+            '--target-valid-per-platform=5',
+            '--delay=0',
+          ]),
+          {
+            adminToken: 'tok',
+            fetchAllProducts: async () => [
+              { id: 'prod-mgsd-00r', name: 'MGSD 00 raiser', series: 'MGSD' },
+            ],
+            discoverKeyword: async () => {
+              discoverCalled = true;
+              return {};
+            },
+            log: () => {},
+            warn: () => {},
+            error: () => {},
+          },
+        ),
+      /target-valid-per-platform|唯一解析目标商品 ID/,
+    );
+
+    assert.equal(discoverCalled, false);
   });
 });

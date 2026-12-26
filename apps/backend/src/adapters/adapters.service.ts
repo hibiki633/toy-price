@@ -7,6 +7,7 @@ import { filterAndDedupeOffers, type OfferFilterOptions } from './offer-filter';
 import { PddAdapter } from './pdd.adapter';
 import type {
   AdapterFetchResult,
+  AdapterSearchOptions,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -168,6 +169,113 @@ export class AdaptersService {
   }
 
   /**
+   * 按单平台执行一次原始关键词检索（支持分页 page / 拼多多游标 listId，并返回上游分页元数据）
+   */
+  async searchPlatformRawWithStats(
+    platform: PlatformCode,
+    keyword: string,
+    limit = 5,
+    options?: AdapterSearchOptions,
+  ): Promise<AdapterSearchResult> {
+    const adapter = this.adapters.get(platform);
+    if (!adapter || !adapter.isConfigured) {
+      return {
+        offers: [],
+        stat: {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'NOT_CONFIGURED',
+        },
+      };
+    }
+
+    const effectiveLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+    if (effectiveLimit <= 0) {
+      return {
+        offers: [],
+        stat: {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'LIMIT_ZERO',
+        },
+      };
+    }
+
+    const startedAtMs = Date.now();
+    try {
+      const value: AdapterSearchResult =
+        typeof adapter.searchByKeywordWithMeta === 'function'
+          ? await adapter.searchByKeywordWithMeta(keyword, effectiveLimit, options)
+          : await adapter.searchByKeyword(keyword, effectiveLimit, options).then((offers) => ({
+              offers,
+              stat: {
+                platform,
+                status: 'ok' as const,
+                rawCount: offers.length,
+                upstreamRawCount: offers.length,
+                durationMs: Math.max(0, Date.now() - startedAtMs),
+                retryCount: 0,
+              },
+            }));
+
+      const platformOffers = Array.isArray(value.offers) ? value.offers : [];
+      const rawStat = value.stat;
+      const sanitizedMessage = rawStat.errorMessage
+        ? sanitizeErrorSummary(rawStat.errorMessage)
+        : undefined;
+      return {
+        offers: platformOffers,
+        stat: {
+          platform,
+          status: rawStat.status,
+          rawCount: Number.isFinite(rawStat.rawCount) ? rawStat.rawCount : platformOffers.length,
+          durationMs: Number.isFinite(rawStat.durationMs)
+            ? Math.max(0, rawStat.durationMs)
+            : Math.max(0, Date.now() - startedAtMs),
+          retryCount: Number.isFinite(rawStat.retryCount) ? Math.max(0, rawStat.retryCount) : 0,
+          ...(rawStat.errorCode ? { errorCode: rawStat.errorCode } : {}),
+          ...(sanitizedMessage ? { errorMessage: sanitizedMessage } : {}),
+          ...(typeof rawStat.upstreamRawCount === 'number' &&
+          Number.isFinite(rawStat.upstreamRawCount)
+            ? { upstreamRawCount: rawStat.upstreamRawCount }
+            : {}),
+          ...(rawStat.listId ? { listId: rawStat.listId } : {}),
+          ...(rawStat.searchId ? { searchId: rawStat.searchId } : {}),
+          ...(typeof rawStat.totalCount === 'number' && Number.isFinite(rawStat.totalCount)
+            ? { totalCount: rawStat.totalCount }
+            : {}),
+          ...(typeof rawStat.hasMore === 'boolean' ? { hasMore: rawStat.hasMore } : {}),
+        },
+      };
+    } catch (error) {
+      const durationMs = Math.max(0, Date.now() - startedAtMs);
+      const errorCode = inferAdapterErrorCode(error);
+      const errorMessage = sanitizeErrorSummary(error);
+      this.logger.warn(
+        `平台 ${platform} 检索失败 code=${errorCode} durationMs=${durationMs}: ${errorMessage}`,
+      );
+      return {
+        offers: [],
+        stat: {
+          platform,
+          status: 'error',
+          rawCount: 0,
+          durationMs,
+          retryCount: 0,
+          errorCode,
+          errorMessage,
+        },
+      };
+    }
+  }
+
+  /**
    * 并行检索已配置平台原始报价并返回按平台可观测统计（不执行 L0 过滤；单平台失败不影响其他平台；均未配置时回退 MockAdapter）
    */
   async searchAllRawWithStats(
@@ -280,6 +388,16 @@ export class AdaptersService {
           retryCount: Number.isFinite(rawStat.retryCount) ? Math.max(0, rawStat.retryCount) : 0,
           ...(rawStat.errorCode ? { errorCode: rawStat.errorCode } : {}),
           ...(sanitizedMessage ? { errorMessage: sanitizedMessage } : {}),
+          ...(typeof rawStat.upstreamRawCount === 'number' &&
+          Number.isFinite(rawStat.upstreamRawCount)
+            ? { upstreamRawCount: rawStat.upstreamRawCount }
+            : {}),
+          ...(rawStat.listId ? { listId: rawStat.listId } : {}),
+          ...(rawStat.searchId ? { searchId: rawStat.searchId } : {}),
+          ...(typeof rawStat.totalCount === 'number' && Number.isFinite(rawStat.totalCount)
+            ? { totalCount: rawStat.totalCount }
+            : {}),
+          ...(typeof rawStat.hasMore === 'boolean' ? { hasMore: rawStat.hasMore } : {}),
         };
       } else {
         const durationMs = Math.max(0, Date.now() - startedAtMs);

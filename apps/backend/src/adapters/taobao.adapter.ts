@@ -7,6 +7,7 @@ import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeHttpImageUrl } from './image-url.util';
 import type {
   AdapterFetchResult,
+  AdapterSearchOptions,
   AdapterSearchResult,
   NormalizedOffer,
   OfferPromotionJump,
@@ -556,12 +557,20 @@ export class TaobaoAdapter implements PlatformAdapter {
     return Boolean(key && secret && adzoneId);
   }
 
-  async searchByKeyword(keyword: string, limit = 10): Promise<NormalizedOffer[]> {
-    const result = await this.searchByKeywordWithMeta(keyword, limit);
+  async searchByKeyword(
+    keyword: string,
+    limit = 10,
+    options?: AdapterSearchOptions,
+  ): Promise<NormalizedOffer[]> {
+    const result = await this.searchByKeywordWithMeta(keyword, limit, options);
     return result.offers;
   }
 
-  async searchByKeywordWithMeta(keyword: string, limit = 10): Promise<AdapterSearchResult> {
+  async searchByKeywordWithMeta(
+    keyword: string,
+    limit = 10,
+    options?: AdapterSearchOptions,
+  ): Promise<AdapterSearchResult> {
     const startedAtMs = Date.now();
     const normalizedKeyword = typeof keyword === 'string' ? keyword.trim() : '';
     if (!normalizedKeyword) {
@@ -619,11 +628,15 @@ export class TaobaoAdapter implements PlatformAdapter {
       };
     }
 
+    const page =
+      options?.page !== undefined && Number.isFinite(options.page) && Math.trunc(options.page) >= 1
+        ? Math.trunc(options.page)
+        : 1;
     const adzoneId = this.configService.get<string>('TAOBAO_ADZONE_ID')?.trim() ?? '';
     const businessParams: Record<string, string> = {
       q: normalizedKeyword,
       page_size: String(Math.min(Math.max(safeLimit, 1), 100)),
-      page_no: '1',
+      page_no: String(page),
       adzone_id: adzoneId,
       platform: '2',
     };
@@ -655,6 +668,8 @@ export class TaobaoAdapter implements PlatformAdapter {
           platform: this.platform,
           status: 'ok',
           rawCount: 0,
+          upstreamRawCount: 0,
+          hasMore: false,
           durationMs,
           retryCount: 0,
         },
@@ -663,15 +678,16 @@ export class TaobaoAdapter implements PlatformAdapter {
 
     const rawItems = outcome.data?.tbk_dg_material_optional_upgrade_response?.result_list?.map_data;
     const items = Array.isArray(rawItems) ? rawItems : [];
+    const upstreamRawCount = items.length;
     const offers = items
       .map(mapTaobaoItemToOffer)
       .filter((offer): offer is NormalizedOffer => offer !== null)
       .slice(0, safeLimit);
 
-    if (items.length > 0 && offers.length === 0) {
+    if (upstreamRawCount > 0 && offers.length === 0) {
       const safeKeyword = sanitizeErrorSummary(normalizedKeyword);
       this.logger.log(
-        `Taobao 检索结果已全部被映射过滤 reason=FILTERED_ALL_PRESALE_OR_PRICE keyword=${JSON.stringify(safeKeyword)} upstreamCount=${items.length} mappedCount=0`,
+        `Taobao 检索结果已全部被映射过滤 reason=FILTERED_ALL_PRESALE_OR_PRICE keyword=${JSON.stringify(safeKeyword)} upstreamCount=${upstreamRawCount} mappedCount=0`,
       );
     }
 
@@ -681,6 +697,8 @@ export class TaobaoAdapter implements PlatformAdapter {
         platform: this.platform,
         status: 'ok',
         rawCount: offers.length,
+        upstreamRawCount,
+        ...(upstreamRawCount === 0 ? { hasMore: false } : {}),
         durationMs,
         retryCount: 0,
       },

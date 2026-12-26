@@ -26,6 +26,15 @@ export class MatchingController {
       allowRebind: dto.allowRebind === true,
       writeSnapshots: dto.writeSnapshots !== false,
       ...(dto.limitByPlatform ? { limitByPlatform: dto.limitByPlatform } : {}),
+      ...(dto.targetProductId !== undefined ? { targetProductId: dto.targetProductId } : {}),
+      ...(dto.targetValidPerPlatform !== undefined
+        ? { targetValidPerPlatform: dto.targetValidPerPlatform }
+        : {}),
+      ...(dto.maxPages !== undefined ? { maxPages: dto.maxPages } : {}),
+      ...(dto.emptyPageStop !== undefined ? { emptyPageStop: dto.emptyPageStop } : {}),
+      ...(dto.maxRawPerPlatform !== undefined ? { maxRawPerPlatform: dto.maxRawPerPlatform } : {}),
+      ...(dto.pageDelayMs !== undefined ? { pageDelayMs: dto.pageDelayMs } : {}),
+      ...(dto.topUpExisting !== undefined ? { topUpExisting: dto.topUpExisting } : {}),
     });
   }
 

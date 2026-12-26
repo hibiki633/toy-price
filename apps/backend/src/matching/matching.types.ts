@@ -257,6 +257,30 @@ export interface ClassifiedOfferEntry {
     | 'dry_run';
 }
 
+export type DiscoverPaginationStopReason =
+  | 'already_satisfied'
+  | 'target_reached'
+  | 'rate_limit_or_circuit'
+  | 'error'
+  | 'upstream_exhausted'
+  | 'duplicate_tail'
+  | 'empty_page_stop'
+  | 'max_raw_reached'
+  | 'max_pages_reached'
+  | 'skipped';
+
+export interface PlatformPaginationStat {
+  readonly platform: PlatformCode;
+  readonly pagesFetched: number;
+  readonly upstreamRawTotal: number;
+  readonly dedupedUniqueTotal: number;
+  readonly existingTargetCount: number;
+  readonly newValidTargetCount: number;
+  readonly stopReason: DiscoverPaginationStopReason;
+  readonly listIdUsed?: boolean;
+  readonly errorCode?: string;
+}
+
 export interface ClassifyReport {
   readonly totalInput: number;
   readonly matched: readonly ClassifiedOfferEntry[];
@@ -268,6 +292,7 @@ export interface ClassifyReport {
   readonly coversUpdated?: number;
   readonly warnings: readonly string[];
   readonly byPlatform?: Partial<Record<PlatformCode, PlatformSearchStat>>;
+  readonly paginationByPlatform?: Partial<Record<PlatformCode, PlatformPaginationStat>>;
 }
 
 export interface TaobaoBackfillProductInput {

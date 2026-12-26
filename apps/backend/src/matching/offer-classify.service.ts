@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { JumpType, PlatformCode, type CurrencyCode } from '@toy-price/api-types';
 import { convertToCnyCents } from '@toy-price/shared';
 import { AdaptersService } from '../adapters/adapters.service';
@@ -8,7 +8,12 @@ import {
   normalizeOfferTitle,
   type OfferFilterOptions,
 } from '../adapters/offer-filter';
-import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+import type {
+  AdapterSearchOptions,
+  AdapterSearchResult,
+  NormalizedOffer,
+  PlatformSearchStat,
+} from '../adapters/platform-adapter.interface';
 import {
   extractTaobaoPromotionUrl,
   extractTaobaoStableItemId,
@@ -18,6 +23,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { sanitizeErrorSummary } from '../common/error-sanitize.util';
 import { normalizeSnapshotDate } from '../common/snapshot-date.util';
+import {
+  DEFAULT_PAGINATION_EMPTY_PAGE_STOP,
+  DEFAULT_PAGINATION_MAX_PAGES,
+  DEFAULT_PAGINATION_PAGE_DELAY_MS,
+  paginateSinglePlatform,
+} from './discover-pagination';
 import {
   type BackfillTaobaoPromoItem,
   type BackfillTaobaoPromoOptions,
@@ -29,6 +40,7 @@ import {
   type MatchPolicy,
   type OfferCategory,
   type OfferSignals,
+  type PlatformPaginationStat,
   type ProductMatchProjection,
   type ProductSignals,
   type ScoredCandidate,
@@ -168,6 +180,55 @@ export interface ClassifyBatchOptions {
   policyOverrides?: Partial<MatchPolicy>;
   filterOptions?: OfferFilterOptions;
   limitByPlatform?: Partial<Record<PlatformCode, number>>;
+  /** 目标商品 ID（启用 targetValidPerPlatform 时必填） */
+  targetProductId?: string;
+  /** 每平台目标有效命中数（1..50；设置后启用按平台动态翻页早停） */
+  targetValidPerPlatform?: number;
+  /** 每平台最大翻页数（1..5，默认 3） */
+  maxPages?: number;
+  /** 连续无新增有效目标命中的早停阈值（1..3，默认 1） */
+  emptyPageStop?: number;
+  /** 单平台累计上游原始条目上限（1..200，默认 maxPages * 单页条数） */
+  maxRawPerPlatform?: number;
+  /** 同平台翻页间隔毫秒数（0..10000，默认 1000） */
+  pageDelayMs?: number;
+  /** 是否扣除库内现有在售目标报价数补齐差额（默认 false） */
+  topUpExisting?: boolean;
+  /** 可注入休眠函数（便于离线单测验证翻页节流） */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DISCOVER_PAGINATION_PLATFORMS: readonly PlatformCode[] = [
+  PlatformCode.TAOBAO,
+  PlatformCode.PINDUODUO,
+];
+
+function validateBoundedIntOption(
+  value: number | undefined,
+  min: number,
+  max: number,
+  fieldName: string,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < min || value > max) {
+    throw new BadRequestException(`${fieldName} 必须为 ${min} 到 ${max} 之间的整数`);
+  }
+  return value;
+}
+
+function resolvePlatformPageSize(
+  platform: PlatformCode,
+  defaultLimit: number,
+  limitByPlatform?: Partial<Record<PlatformCode, number>>,
+): number {
+  const override = limitByPlatform?.[platform];
+  const candidate = override !== undefined ? override : defaultLimit;
+  if (!Number.isFinite(candidate)) {
+    return Math.max(0, Math.floor(defaultLimit));
+  }
+  return Math.max(0, Math.floor(candidate));
 }
 
 function computeMedian(values: readonly number[]): number | null {
@@ -416,13 +477,18 @@ export class OfferClassifyService {
   }
 
   /**
-   * 按关键词检索各平台并立即进行自动归类（附带按平台可观测统计 byPlatform）
+   * 按关键词检索各平台并立即进行自动归类（附带按平台可观测统计 byPlatform；
+   * 传入 targetValidPerPlatform 时启用按平台独立动态分页与有效目标早停）
    */
   async discoverAndClassify(
     keyword: string,
     limitPerPlatform = 5,
     options: ClassifyBatchOptions = {},
   ): Promise<ClassifyReport> {
+    if (options.targetValidPerPlatform !== undefined) {
+      return this.discoverAndClassifyPaginated(keyword, limitPerPlatform, options);
+    }
+
     const searchOptions = options.limitByPlatform
       ? { limitByPlatform: options.limitByPlatform }
       : undefined;
@@ -444,6 +510,233 @@ export class OfferClassifyService {
       ? await this.adaptersService.searchAllRaw(keyword, limitPerPlatform, searchOptions)
       : await this.adaptersService.searchAllRaw(keyword, limitPerPlatform);
     return this.classifyOffers(offers, options);
+  }
+
+  private async countExistingInStockByPlatform(
+    targetProductId: string,
+    platforms: readonly PlatformCode[],
+  ): Promise<Map<PlatformCode, number>> {
+    const counts = new Map<PlatformCode, number>();
+    for (const platform of platforms) {
+      counts.set(platform, 0);
+    }
+
+    if (typeof this.prisma.platformListing.count === 'function') {
+      const perPlatform = await Promise.all(
+        platforms.map((platform) =>
+          this.prisma.platformListing.count({
+            where: {
+              productId: targetProductId,
+              platform,
+              inStock: true,
+            },
+          }),
+        ),
+      );
+      platforms.forEach((platform, idx) => {
+        const value = perPlatform[idx];
+        counts.set(platform, Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0);
+      });
+      return counts;
+    }
+
+    const rows = await this.prisma.platformListing.findMany({
+      where: {
+        productId: targetProductId,
+        inStock: true,
+      },
+      select: {
+        productId: true,
+        platform: true,
+        inStock: true,
+      },
+    });
+    for (const row of rows) {
+      const record = row as { productId?: string; platform?: string; inStock?: boolean };
+      if (record.productId && record.productId !== targetProductId) {
+        continue;
+      }
+      if (record.inStock === false) {
+        continue;
+      }
+      const platform = record.platform as PlatformCode | undefined;
+      if (platform && counts.has(platform)) {
+        counts.set(platform, (counts.get(platform) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  private async fetchPlatformPageForPagination(
+    platform: PlatformCode,
+    keyword: string,
+    limit: number,
+    searchOptions: AdapterSearchOptions,
+  ): Promise<AdapterSearchResult> {
+    if (typeof this.adaptersService.searchPlatformRawWithStats === 'function') {
+      return this.adaptersService.searchPlatformRawWithStats(
+        platform,
+        keyword,
+        limit,
+        searchOptions,
+      );
+    }
+    const adapter =
+      typeof this.adaptersService.getAdapter === 'function'
+        ? this.adaptersService.getAdapter(platform)
+        : undefined;
+    if (!adapter || !adapter.isConfigured) {
+      return {
+        offers: [],
+        stat: {
+          platform,
+          status: 'skipped',
+          rawCount: 0,
+          durationMs: 0,
+          retryCount: 0,
+          errorCode: 'NOT_CONFIGURED',
+        },
+      };
+    }
+    if (typeof adapter.searchByKeywordWithMeta === 'function') {
+      return adapter.searchByKeywordWithMeta(keyword, limit, searchOptions);
+    }
+    const offers = await adapter.searchByKeyword(keyword, limit, searchOptions);
+    return {
+      offers,
+      stat: {
+        platform,
+        status: 'ok',
+        rawCount: offers.length,
+        upstreamRawCount: offers.length,
+        durationMs: 0,
+        retryCount: 0,
+      },
+    };
+  }
+
+  private async discoverAndClassifyPaginated(
+    keyword: string,
+    limitPerPlatform: number,
+    options: ClassifyBatchOptions,
+  ): Promise<ClassifyReport> {
+    const targetProductId =
+      typeof options.targetProductId === 'string' ? options.targetProductId.trim() : '';
+    if (!targetProductId) {
+      throw new BadRequestException(
+        '指定 targetValidPerPlatform 动态分页时必须提供非空 targetProductId',
+      );
+    }
+
+    const targetValidPerPlatform = validateBoundedIntOption(
+      options.targetValidPerPlatform,
+      1,
+      50,
+      'targetValidPerPlatform',
+    )!;
+    const maxPages =
+      validateBoundedIntOption(options.maxPages, 1, 5, 'maxPages') ?? DEFAULT_PAGINATION_MAX_PAGES;
+    const emptyPageStop =
+      validateBoundedIntOption(options.emptyPageStop, 1, 3, 'emptyPageStop') ??
+      DEFAULT_PAGINATION_EMPTY_PAGE_STOP;
+    const maxRawPerPlatform = validateBoundedIntOption(
+      options.maxRawPerPlatform,
+      1,
+      200,
+      'maxRawPerPlatform',
+    );
+    const pageDelayMs =
+      validateBoundedIntOption(options.pageDelayMs, 0, 10_000, 'pageDelayMs') ??
+      DEFAULT_PAGINATION_PAGE_DELAY_MS;
+    const topUpExisting = options.topUpExisting === true;
+    const sleep = options.sleep ?? defaultSleep;
+
+    const now = options.now ?? new Date();
+    const policy = createMatchPolicy(options.policyOverrides);
+    const pool = await this.loadProductSignals(now.getTime());
+    const productById = new Map<string, ProductSignals>(pool.map((p) => [p.productId, p]));
+    const categoryCounts = new Map<OfferCategory, number>();
+    for (const product of pool) {
+      categoryCounts.set(product.category, (categoryCounts.get(product.category) ?? 0) + 1);
+    }
+    const historicalMedianByProduct = await this.loadHistoricalMedians([targetProductId]);
+    const existingCountsByPlatform = topUpExisting
+      ? await this.countExistingInStockByPlatform(targetProductId, DISCOVER_PAGINATION_PLATFORMS)
+      : new Map<PlatformCode, number>();
+
+    const evalContext = {
+      targetProductId,
+      productPool: pool,
+      productById,
+      categoryCounts,
+      historicalMedianByProduct,
+      policy,
+      filterOptions: options.filterOptions,
+    };
+
+    // 各平台独立并行翻页：淘宝早停不影响拼多多，反之亦然
+    const platformResults = await Promise.all(
+      DISCOVER_PAGINATION_PLATFORMS.map((platform) => {
+        const pageSize = resolvePlatformPageSize(
+          platform,
+          limitPerPlatform,
+          options.limitByPlatform,
+        );
+        return paginateSinglePlatform({
+          platform,
+          keyword,
+          pageSize,
+          targetValidPerPlatform,
+          maxPages,
+          emptyPageStop,
+          maxRawPerPlatform,
+          pageDelayMs,
+          topUpExisting,
+          existingTargetCount: existingCountsByPlatform.get(platform) ?? 0,
+          evalContext,
+          fetchPage: (p, kw, lim, searchOpts) =>
+            this.fetchPlatformPageForPagination(p, kw, lim, searchOpts),
+          sleep,
+        });
+      }),
+    );
+
+    const combinedOffers: NormalizedOffer[] = [];
+    const byPlatform: Partial<Record<PlatformCode, PlatformSearchStat>> = {};
+    const paginationByPlatform: Partial<Record<PlatformCode, PlatformPaginationStat>> = {};
+
+    for (const result of platformResults) {
+      combinedOffers.push(...result.offers);
+      byPlatform[result.stat.platform] = result.stat;
+      paginationByPlatform[result.pagination.platform] = result.pagination;
+    }
+
+    // 所有平台翻页结束后对合并去重池统一执行一次权威分类与落库，确保跨平台价格中位数一致且无重复写库
+    const report = await this.classifyOffers(combinedOffers, options);
+
+    const finalValidByPlatform = new Map<PlatformCode, number>();
+    for (const entry of report.matched) {
+      if (entry.classification.productId === targetProductId) {
+        const platform = entry.offer.platform;
+        finalValidByPlatform.set(platform, (finalValidByPlatform.get(platform) ?? 0) + 1);
+      }
+    }
+
+    for (const platform of DISCOVER_PAGINATION_PLATFORMS) {
+      const stat = paginationByPlatform[platform];
+      if (stat) {
+        paginationByPlatform[platform] = {
+          ...stat,
+          newValidTargetCount: finalValidByPlatform.get(platform) ?? 0,
+        };
+      }
+    }
+
+    return {
+      ...report,
+      byPlatform,
+      paginationByPlatform,
+    };
   }
 
   /**
