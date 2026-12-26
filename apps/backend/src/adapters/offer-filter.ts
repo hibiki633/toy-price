@@ -38,10 +38,81 @@ interface TitleBlacklistRule {
   safePrefixes?: string[];
   /** 若标题包含这些整体白名单表达，则豁免当前规则（仅放无语义冲突的明确表达） */
   safeContains?: string[];
+  /** 若判定为官方万代独立扩展包/原装灯组，放行至 L2 由 EXPANSION_PACK 硬隔离处理 */
+  allowOfficialExpansion?: (normalized: string, idx: number, matchLength: number) => boolean;
 }
 
 const NEGATED_PREFIX_PATTERN = /[不无没非另单]$/;
 const STANDALONE_SUFFIX_PATTERN = /^(?:另拍|另售|单拍|单卖|单出|补拍|专拍)/;
+const OFFICIAL_BANDAI_BRAND_REGEX = /(?<![非无不])(?:万代|BANDAI)/i;
+const OFFICIAL_BANDAI_GRADE_REGEX =
+  /(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|MR魂|METAL\s*BUILD|ROBOT\s*(?:魂|SPIRITS)|R魂|GFFMC|超合金魂?|(?<![A-Z0-9])(?:PG(?:\s*UNLEASHED|U|\d{2})?|MGEX|MGSD|MG\d{0,2}|RG\d{0,2}|HG(?:UC|CE|IBO|TWFM|\d{2})?|FM|RE\s*[/-]?\s*100|MB|SHF)(?![A-Z0-9]))/i;
+const OFFICIAL_LED_PREFIX_REGEX = /(?:原装|官方|专用|万代)\s*(?:LED\s*)?$/i;
+
+function isOfficialBandaiExpansionLed(
+  normalized: string,
+  idx: number,
+  matchLength: number,
+): boolean {
+  if (
+    !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
+    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized)
+  ) {
+    return false;
+  }
+  const afterKeyword = normalized.slice(idx + matchLength, idx + matchLength + 4).trim();
+  if (STANDALONE_SUFFIX_PATTERN.test(afterKeyword)) {
+    return false;
+  }
+  const lookback = normalized.slice(Math.max(0, idx - 12), idx);
+  const match = OFFICIAL_LED_PREFIX_REGEX.exec(lookback);
+  if (!match) {
+    return false;
+  }
+  const beforePrefix = lookback.slice(0, match.index).trimEnd();
+  return !NEGATED_PREFIX_PATTERN.test(beforePrefix);
+}
+
+function isOfficialBandaiExpansionParts(
+  normalized: string,
+  idx: number,
+  matchLength: number,
+): boolean {
+  if (
+    !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
+    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized)
+  ) {
+    return false;
+  }
+  const afterImmediate = normalized.slice(idx + matchLength, idx + matchLength + 2);
+  const beforeImmediate = normalized.slice(Math.max(0, idx - 2), idx);
+  const isExpansionPhrase =
+    afterImmediate.startsWith('包') ||
+    afterImmediate.startsWith('套装') ||
+    beforeImmediate.endsWith('扩展') ||
+    beforeImmediate.endsWith('扩张') ||
+    beforeImmediate.endsWith('选配');
+  if (!isExpansionPhrase) {
+    return false;
+  }
+  const suffixStart = afterImmediate.startsWith('套装')
+    ? idx + matchLength + 2
+    : afterImmediate.startsWith('包')
+      ? idx + matchLength + 1
+      : idx + matchLength;
+  const afterPhrase = normalized.slice(suffixStart, suffixStart + 4).trim();
+  if (STANDALONE_SUFFIX_PATTERN.test(afterPhrase)) {
+    return false;
+  }
+  const beforeStart =
+    beforeImmediate.endsWith('扩展') ||
+    beforeImmediate.endsWith('扩张') ||
+    beforeImmediate.endsWith('选配')
+      ? Math.max(0, idx - 2)
+      : idx;
+  const beforePhrase = normalized.slice(Math.max(0, beforeStart - 2), beforeStart).trimEnd();
+  return !/[另单拆散补替]$/.test(beforePhrase);
+}
 
 const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   {
@@ -94,8 +165,58 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     reason: 'service_link:shipping',
     safeContains: ['免邮费', '含邮费', '包邮费'],
   },
+  // 盗版 / 第三方翻模与第三方灯组/配件品牌（优先于配件/支架规则，确保盗版附赠组合稳定拦为 bootleg:*）
+  { keyword: '国产', reason: 'bootleg:domestic', safeContains: ['非国产'] },
+  { keyword: '祖国版', reason: 'bootleg:zuguo' },
+  { keyword: '翻模', reason: 'bootleg:recast', safeContains: ['非翻模'] },
+  { keyword: '高仿', reason: 'bootleg:imitation', safeContains: ['非高仿'] },
+  { keyword: '盗版', reason: 'bootleg:pirated', safeContains: ['非盗版', '拒绝盗版'] },
+  { keyword: '厂货', reason: 'bootleg:factory_bulk', safeContains: ['非厂货'] },
+  { keyword: '散货', reason: 'bootleg:bulk_goods', safeContains: ['非散货'] },
+  {
+    pattern: /(?<![A-Z0-9])KO(?![A-Z0-9])/gi,
+    reason: 'bootleg:ko',
+    safeContains: ['非KO', '不是KO'],
+  },
+  { keyword: '高高', reason: 'bootleg:gaogao', safeContains: ['非高高'] },
+  {
+    pattern: /(?<![A-Z0-9-])GL(?![A-Z0-9-])/gi,
+    reason: 'bootleg:third_party_gl',
+    safeContains: ['非GL', '不是GL'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])SUPA(?![A-Z0-9])/gi,
+    reason: 'bootleg:supa',
+    safeContains: ['非SUPA'],
+  },
+  { keyword: '大班', reason: 'bootleg:daban', safeContains: ['非大班'] },
+  { keyword: '星辉模玩', reason: 'bootleg:xinghui', safeContains: ['非星辉模玩'] },
+  {
+    pattern: /(?<![正成新景精商产藏赠单饰出绝极奖物限])品高(?!达|敢|度|质|级|端|清|配|仿|价)/g,
+    reason: 'bootleg:pingao',
+    safeContains: ['非品高'],
+  },
+  { keyword: '妹牌', reason: 'bootleg:third_party_led', safeContains: ['非妹牌'] },
+  {
+    pattern: /(?<![A-Z0-9])UA牌/gi,
+    reason: 'bootleg:third_party_led',
+    safeContains: ['非UA牌'],
+  },
+  {
+    keyword: '雪焰',
+    reason: 'bootleg:third_party_accessory',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非雪焰'],
+  },
+  { keyword: '终极修复版', reason: 'bootleg:remold', safeContains: ['非终极修复版'] },
+  {
+    pattern: /(?<!能天使(?:高达)?|EXIA\s*)修复版/gi,
+    reason: 'bootleg:remold',
+    safeContains: ['非修复版'],
+  },
   { keyword: '差价', reason: 'service_link:price_diff' },
   { keyword: '空盒', reason: 'non_body:empty_box' },
+  { keyword: '机箱摆件', reason: 'non_body:display_item', safeContains: ['非机箱摆件'] },
   { keyword: '说明书', reason: 'non_body:manual', safePrefixes: ['含', '带', '附', '送', '有'] },
   {
     keyword: '水贴',
@@ -106,6 +227,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '灯组',
     reason: 'accessory:led',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    allowOfficialExpansion: isOfficialBandaiExpansionLed,
   },
   {
     keyword: '展示盒',
@@ -121,6 +243,16 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '支架',
     reason: 'accessory:stand',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safeContains: [
+      '无支架',
+      '不含支架',
+      '不带支架',
+      '没有支架',
+      '未含支架',
+      '未配支架',
+      '无配支架',
+      '不配支架',
+    ],
   },
   {
     keyword: '地台',
@@ -128,6 +260,13 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
   },
   { keyword: '散件', reason: 'non_body:parts' },
+  {
+    keyword: '板件',
+    reason: 'non_body:parts',
+    safeContains: ['全新板件', '未拆板件', '完整板件', '全板件'],
+  },
+  { keyword: '报编号', reason: 'non_body:parts' },
+  { keyword: '非整盒', reason: 'non_body:parts' },
   {
     keyword: '零件',
     reason: 'non_body:parts',
@@ -137,27 +276,23 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '配件',
     reason: 'accessory:parts',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
-  },
-  // 盗版 / 第三方翻模类
-  { keyword: '国产', reason: 'bootleg:domestic', safeContains: ['非国产'] },
-  { keyword: '祖国版', reason: 'bootleg:zuguo' },
-  { keyword: '翻模', reason: 'bootleg:recast', safeContains: ['非翻模'] },
-  { keyword: '高仿', reason: 'bootleg:imitation', safeContains: ['非高仿'] },
-  { keyword: '盗版', reason: 'bootleg:pirated', safeContains: ['非盗版', '拒绝盗版'] },
-  { keyword: '厂货', reason: 'bootleg:factory_bulk', safeContains: ['非厂货'] },
-  { keyword: '散货', reason: 'bootleg:bulk_goods', safeContains: ['非散货'] },
-  {
-    pattern: /(?<![A-Z0-9])KO(?![A-Z0-9])/gi,
-    reason: 'bootleg:ko',
-    safeContains: ['非KO', '不是KO'],
+    allowOfficialExpansion: isOfficialBandaiExpansionParts,
   },
   // 改色 / 板喷 / 定制类
   { keyword: '改色', reason: 'custom:repaint', safeContains: ['非改色'] },
   { keyword: '板喷', reason: 'custom:pre_painted', safeContains: ['非板喷'] },
+  { keyword: '钣喷', reason: 'custom:pre_painted', safeContains: ['非钣喷'] },
   { keyword: '重涂', reason: 'custom:repaint', safeContains: ['非重涂'] },
   { keyword: '喷涂版', reason: 'custom:painted' },
   { keyword: '改件', reason: 'custom:conversion_kit' },
   { keyword: '改造件', reason: 'custom:conversion_kit' },
+  { keyword: '蚀刻片', reason: 'custom:conversion_kit', safeContains: ['非蚀刻片'] },
+  { keyword: '专用改造', reason: 'custom:conversion_kit', safeContains: ['非专用改造'] },
+  { keyword: '细节改造', reason: 'custom:conversion_kit', safeContains: ['非细节改造'] },
+  { keyword: '金属补品', reason: 'custom:conversion_kit', safeContains: ['非金属补品'] },
+  { keyword: '金属细节', reason: 'custom:conversion_kit', safeContains: ['非金属细节'] },
+  { keyword: '金属喷口', reason: 'custom:conversion_kit', safeContains: ['非金属喷口'] },
+  { keyword: '树脂件', reason: 'custom:conversion_kit', safeContains: ['非树脂件'] },
   { keyword: '代工', reason: 'custom:commission', safeContains: ['非代工'] },
   {
     pattern: /(?<!万)代拼装?/g,
@@ -165,6 +300,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safeContains: ['非代拼', '非代拼装', '不是代拼'],
   },
   { keyword: '免拼装', reason: 'custom:commission', safeContains: ['非免拼装'] },
+  { keyword: '免拼成品', reason: 'custom:commission', safeContains: ['非免拼成品'] },
   // 补件 / 缺件 / 非全新类
   {
     keyword: '补件',
@@ -294,6 +430,10 @@ function isSafeOccurrence(
   matchLength: number,
 ): boolean {
   if (isCoveredBySafeContains(normalized, rule, idx, matchLength)) {
+    return true;
+  }
+
+  if (rule.allowOfficialExpansion?.(normalized, idx, matchLength)) {
     return true;
   }
 

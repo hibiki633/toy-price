@@ -812,6 +812,7 @@ export class OfferClassifyService {
             effectiveMedian,
             isSpecialProductSignals(topProduct),
             policy,
+            topProduct,
           )
         : 'ok';
 

@@ -738,4 +738,95 @@ describe('OfferClassifyService', () => {
       'https://s.click.taobao.com/t?e=fresh_sclick_token',
     );
   });
+
+  it('guards single-offer low-price MGSD deposit leak without officialPriceCents or historical median (143 #11)', async () => {
+    const listingUpserts = [];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return [
+            {
+              id: 'prod-mgsd-00r',
+              name: 'MGSD 00 raiser',
+              aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'MGSD' } },
+              category: 'GUNDAM',
+              series: 'MGSD',
+              modelCode: 'GN-0000+GNR-010',
+              barcode: null,
+              officialPriceCents: null,
+              coverUrl: 'https://cdn.example.com/mgsd-00r.jpg',
+              brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+            },
+          ];
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+        async upsert(args) {
+          listingUpserts.push(args);
+          return args.create;
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+        async findUnique() {
+          return null;
+        },
+        async upsert(args) {
+          return args.create;
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    // 40.00 CNY 疑似定金单条报价（同批其余均为定金被 L0 滤除）应被拦截为 AMBIGUOUS / price_suspicious
+    const leakReport = await service.classifyOffers([
+      makeOffer({
+        externalItemId: 'tb-mgsd-00r-40',
+        title: '万代 MGSD 高达OOR 00 Raiser 00R 双零强化模组 拼装模型',
+        originalPriceAmount: 4000,
+      }),
+      makeOffer({
+        externalItemId: 'tb-mgsd-00r-deposit',
+        title: '万代 MGSD 00 Raiser 定金 预定',
+        originalPriceAmount: 2000,
+      }),
+    ]);
+
+    assert.equal(leakReport.rejected.length, 1);
+    assert.equal(leakReport.matched.length, 0);
+    assert.equal(leakReport.ambiguous.length, 1);
+    assert.equal(leakReport.ambiguous[0].classification.reason, 'price_suspicious');
+    assert.equal(leakReport.persistedCount, 0);
+    assert.equal(listingUpserts.length, 0);
+
+    // 正常价格（240.00 CNY）的 MGSD 00 Raiser 正常 MATCHED 并落库
+    const normalReport = await service.classifyOffers([
+      makeOffer({
+        externalItemId: 'tb-mgsd-00r-normal',
+        title: '万代 MGSD 高达OOR 00 Raiser 00R 双零强化模组 拼装模型',
+        originalPriceAmount: 24000,
+      }),
+    ]);
+
+    assert.equal(normalReport.matched.length, 1);
+    assert.equal(normalReport.matched[0].classification.productId, 'prod-mgsd-00r');
+    assert.equal(normalReport.persistedCount, 1);
+    assert.equal(listingUpserts.length, 1);
+  });
 });

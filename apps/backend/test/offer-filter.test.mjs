@@ -274,4 +274,74 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('万代 RG 自由高达 现货 附带支架'), null);
     assert.equal(checkOfferTitle('万代 RG 自由高达 现货 附赠水贴'), null);
   });
+
+  it('blocks display items, 钣喷 typo, bootleg/third-party brands, and etching conversion kits while allowing negated stands and official expansions (143)', () => {
+    // Item 3: 免拼成品 / 机箱摆件 / 钣喷 / 第三方盗版与灯组 / 终极修复版
+    assert.equal(
+      checkOfferTitle('免拼成品高达模型MGSD矮星炮白雪姬巨爪玄武巴巴托斯机箱摆件礼物'),
+      'non_body:display_item',
+    );
+    assert.equal(checkOfferTitle('免拼成品 高达模型 MGSD 巴巴托斯'), 'custom:commission');
+    assert.equal(checkOfferTitle('万代 MG 自由高达2.0 钣喷 拼装模型'), 'custom:pre_painted');
+    assert.equal(checkOfferTitle('老艺术家高高 MGSD 自由高达 拼装模型'), 'bootleg:gaogao');
+    assert.equal(
+      checkOfferTitle('高高新品 MGSD命运高达 拼装模型 带光翼带水贴支架'),
+      'bootleg:gaogao',
+    );
+    assert.equal(checkOfferTitle('SUPA MGSD命运高达 带光翼带水贴支架'), 'bootleg:supa');
+    assert.equal(checkOfferTitle('新厂GL MGSD 自由高达 拼装模型'), 'bootleg:third_party_gl');
+    assert.equal(checkOfferTitle('GL MGSD 巴巴托斯 拼装模型'), 'bootleg:third_party_gl');
+    assert.equal(checkOfferTitle('大班 PG 1/60 独角兽高达 拼装模型'), 'bootleg:daban');
+    assert.equal(checkOfferTitle('星辉模玩 MGSD 自由高达'), 'bootleg:xinghui');
+    assert.equal(checkOfferTitle('品高 MGSD 巴巴托斯 拼装模型'), 'bootleg:pingao');
+    assert.equal(checkOfferTitle('妹牌灯组 PG 独角兽 LED'), 'bootleg:third_party_led');
+    assert.equal(checkOfferTitle('UA牌 LED灯组 PG 独角兽'), 'bootleg:third_party_led');
+    assert.equal(checkOfferTitle('雪焰 PG 独角兽 水贴 改件'), 'bootleg:third_party_accessory');
+    assert.equal(checkOfferTitle('MGSD 巴巴托斯 终极修复版 拼装模型'), 'bootleg:remold');
+    assert.equal(checkOfferTitle('MGSD 自由高达 修复版 拼装模型'), 'bootleg:remold');
+
+    // Item 3 负向保护：正品高达 / 成品高达 / GLITTER / GLOSS / GL-01 / 能天使修复型 绝不误杀
+    assert.equal(checkOfferTitle('万代正品高达拼装模型 RG 1/144 自由高达'), null);
+    assert.equal(checkOfferTitle('万代新品高达模型 MGSD 巴巴托斯 现货'), null);
+    assert.equal(checkOfferTitle('万代 SHF 迪迦奥特曼 GLITTER 闪耀型'), null);
+    assert.equal(checkOfferTitle('BANDAI RG 1/144 沙扎比 GLOSS INJECTION'), null);
+    assert.equal(checkOfferTitle('万代 HG 1/144 GL-01 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 1/144 能天使高达 修复型IV'), null);
+    assert.equal(checkOfferTitle('万代 METAL BUILD 能天使修复版 现货'), null);
+
+    // Item 4: 无支架 / 不含支架 放行，单独支架与 SUPA/高高带水贴支架仍严格拦截
+    assert.equal(
+      checkOfferTitle('【万代】正版 基地限定 MGSD 自由高达 彩色透明版 无支架 拼装模型'),
+      null,
+    );
+    assert.equal(checkOfferTitle('万代 MGSD 自由高达 不含支架 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 MGSD 自由高达 不带支架 现货'), null);
+    assert.equal(checkOfferTitle('无支架 支架另拍 RG 自由高达'), 'accessory:stand');
+    assert.equal(checkOfferTitle('高达模型 通用透明支架'), 'accessory:stand');
+
+    // Item 9: 官方万代扩展包/原装LED放行进入 L2，同时严格拦截散件/板件/报编号/非整盒与第三方灯组
+    assert.equal(checkOfferTitle('现货 万代 PGU ν高达 牛高达 RX-93 原装LED灯组 拼装模型'), null);
+    assert.equal(
+      checkOfferTitle('【万代】 PB限定 PG 1/60 神圣 完美独角兽高达 RX-0 配件包 不含本体'),
+      null,
+    );
+    assert.equal(
+      checkOfferTitle('【万代】 PG 1/60 独角兽3号机 菲尼克斯NT扩张组件 高达模型配件包'),
+      null,
+    );
+    assert.equal(checkOfferTitle('万代 PG 独角兽 拆卖板件 报编号'), 'non_body:parts');
+    assert.equal(checkOfferTitle('万代 RG 自由高达 补件 报编号 非整盒'), 'non_body:parts');
+    assert.equal(checkOfferTitle('PG 独角兽 配件包 无品牌'), 'accessory:parts');
+    assert.equal(checkOfferTitle('万代 PG 独角兽 配件 另拍'), 'accessory:parts');
+    assert.equal(checkOfferTitle('大班 PG 1/60 完美独角兽 配件包'), 'bootleg:daban');
+
+    // Item 12: 蚀刻片 / 专用改造 / 细节改造 / 金属补品 进入 L0 custom:conversion_kit
+    assert.equal(
+      checkOfferTitle('包邮 TAS沉迷者 MGSD自由高达 ZGMF-X10A 专用改造 高精度蚀刻片'),
+      'custom:conversion_kit',
+    );
+    assert.equal(checkOfferTitle('MGSD 巴巴托斯 高精度蚀刻片 现货'), 'custom:conversion_kit');
+    assert.equal(checkOfferTitle('RG 沙扎比 金属喷口 金属细节 补品'), 'custom:conversion_kit');
+    assert.equal(checkOfferTitle('万代 METAL BUILD 强袭自由 合金骨架 现货'), null);
+  });
 });

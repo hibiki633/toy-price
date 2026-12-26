@@ -1,6 +1,6 @@
 import type { BlindBoxSpec, Grade, GundamFlag, Scale } from './matching.types';
 
-/** 高达品牌词典（含第三方品牌，按长度/精确度排序） */
+/** 高达品牌词典（含第三方与非万代成品品牌，按长度/精确度排序；非万代品牌置于 BANDAI 之前确保硬隔离） */
 export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> = [
   { key: 'DABAN', patterns: ['大班', 'DABAN'] },
   { key: 'LONGTAOZI', patterns: ['龙桃子', 'LONGTAOZI'] },
@@ -9,8 +9,23 @@ export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: reado
   { key: 'MOTOR_NUCLEAR', patterns: ['摩动核', '魔动核'] },
   { key: 'KUKU', patterns: ['库库'] },
   { key: 'XINGDONG', patterns: ['星动'] },
+  { key: 'SEGA', patterns: ['SEGA', '世嘉'] },
+  { key: 'KAIYODO', patterns: ['海洋堂', 'KAIYODO'] },
+  { key: 'SENTINEL', patterns: ['千值练', 'SENTINEL'] },
   { key: 'BANDAI', patterns: ['BANDAI SPIRITS', 'BANDAI', '万代南梦宫', '万代'] },
 ];
+
+/** 前置否定品牌/第三方灯组修饰词（在品牌与特征提取前遮罩，防止“非万代”“非海洋堂”“非kosmos”误提为正向品牌） */
+export const NEGATED_BRAND_REGEX =
+  /(?:非|不是)\s*(?:万代南梦宫|万代|BANDAI\s*SPIRITS|BANDAI|SEGA|世嘉|海洋堂|KAIYODO|千值练|SENTINEL|KOSMOS)(?![A-Z0-9])/gi;
+
+/** 显式否定万代声明（若未识别出其他具体品牌，则映射为 NON_BANDAI 触发品牌硬隔离） */
+export const NEGATED_BANDAI_REGEX =
+  /(?:非|不是)\s*(?:万代南梦宫|万代|BANDAI(?:\s*SPIRITS)?)(?![A-Z0-9])/i;
+
+/** 前置否定 PGU 声明（如“非pgu”：仅排除 PGU/Ver.2.0，不误伤 PG 1.0） */
+export const NEGATED_PGU_REGEX =
+  /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/gi;
 
 /** 高达/成品线别与固定比例映射 */
 export const GRADE_DEFAULT_SCALE: Readonly<Record<Grade, Scale | null>> = {
@@ -104,6 +119,62 @@ export const NEGATED_GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp
     grade: 'SHF',
     regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?(?:S\.?H\.?\s*FIGUARTS|SHF(?![A-Z0-9]))/gi,
   },
+  {
+    grade: 'MGEX',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?MGEX(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'MGSD',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?MGSD(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'HGUC',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?HGUC(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'HGCE',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?HGCE(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'HGIBO',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?HGIBO(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'HGTWFM',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?HGTWFM(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'RE100',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?RE\s*[/-]?\s*100(?![0-9])/gi,
+  },
+  {
+    grade: 'PG',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?PG(?!(?:\s*UNLEASHED|U|[A-Z0-9]))/gi,
+  },
+  {
+    grade: 'MG',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?MG(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'RG',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?RG(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'HG',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?HG(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'FM',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?FM(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'EG',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?EG(?![A-Z0-9])/gi,
+  },
+  {
+    grade: 'SD',
+    regex: /(?:非|不是)\s*(?:万代\s*|BANDAI\s*)?SD(?![A-Z0-9])/gi,
+  },
 ];
 
 /** 景品 / 一番赏 / 眼镜厂等非成品可动线识别正则 */
@@ -144,11 +215,8 @@ export const GUNDAM_VERSION_PATTERNS: ReadonlyArray<{ version: string; regex: Re
   },
 ];
 
-/** 高达工艺/限定标记（不对称时触发 Hard Veto） */
-export const GUNDAM_ASYMMETRIC_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFlag>([
-  'LIMITED',
-  'PB',
-  'GUNDAM_BASE',
+/** 高达物理工艺/材质标记（任何时候均要求严格对称，绝不混配） */
+export const GUNDAM_FINISH_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFlag>([
   'PLATED',
   'CLEAR_COLOR',
   'TITANIUM',
@@ -156,18 +224,35 @@ export const GUNDAM_ASYMMETRIC_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFl
   'GLOW',
 ]);
 
+/** 高达渠道限定标记（普通版严格对称隔离；当目标 SKU 已具备工艺/联名/扩展包专属特征且未显式标渠道时，兼容报价附带的渠道限定说明） */
+export const GUNDAM_CHANNEL_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFlag>([
+  'LIMITED',
+  'PB',
+  'GUNDAM_BASE',
+]);
+
+/** 高达工艺/限定标记（不对称时触发 Hard Veto） */
+export const GUNDAM_ASYMMETRIC_FLAGS: ReadonlySet<GundamFlag> = new Set<GundamFlag>([
+  ...GUNDAM_CHANNEL_FLAGS,
+  ...GUNDAM_FINISH_FLAGS,
+]);
+
 export const GUNDAM_FLAG_PATTERNS: ReadonlyArray<{
   flag: GundamFlag;
   regex: RegExp;
   negateRegex?: RegExp;
 }> = [
-  { flag: 'GUNDAM_BASE', regex: /高达基地|GUNDAM\s*BASE|基地限定/gi },
-  { flag: 'PB', regex: /(?<![A-Z0-9])PB(?![A-Z0-9])|魂限|魂商店|网络限定|PREMIUM\s*BANDAI/gi },
+  { flag: 'GUNDAM_BASE', regex: /高达基地限定|基地限定|高达基地|GUNDAM\s*BASE(?:\s*LIMITED)?/gi },
+  {
+    flag: 'PB',
+    regex:
+      /(?<![A-Z0-9])PB\s*限定|(?<![A-Z0-9])PB(?![A-Z0-9])|魂限定?|魂商店(?:限定)?|网络限定|PREMIUM\s*BANDAI(?:\s*LIMITED)?/gi,
+  },
   { flag: 'LIMITED', regex: /限定/, negateRegex: /非限定|非基地限定/ },
   {
     flag: 'PLATED',
     regex:
-      /电镀(?:涂层)?|镀金|镀银|电镜(?:红|金|银|蓝|色|版|涂装)?|特殊涂层|特别涂层|铁血涂层|偏光涂层|(?<![A-Z0-9])(?:EXTRA\s*FINISH|MECHANICAL\s*CORE\s*PLATING|(?:GOLD|SILVER|CHROME|SPECIAL)\s*COATING|PLATED)(?![A-Z0-9])/gi,
+      /电镀(?:涂层|配色)?|镀金|镀银|电镜(?:红|金|银|蓝|色|版|涂装)?|特殊涂层|特别涂层|铁血(?:配色)?涂层|偏光涂层|(?<![A-Z0-9])(?:EXTRA\s*FINISH|MECHANICAL\s*CORE\s*PLATING|(?:GOLD|SILVER|CHROME|SPECIAL|FULL\s*COLOR)\s*COATING|PLATED)(?![A-Z0-9])/gi,
   },
   {
     flag: 'CLEAR_COLOR',
@@ -381,19 +466,27 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       /选配套装/g,
       /改造套装/g,
       /装甲套装/g,
+      /彩透装甲/g,
+      /透明外甲/g,
+      /透明装甲/g,
       /炮击\/?剑装背包/g,
       /闪电背包/g,
       /高能米加粒子(?:发射器|炮)/g,
       /超绝米加发射器/g,
       /LED发光组件/gi,
       /(?<![A-Z0-9])LED(?![A-Z0-9])/gi,
+      /原装灯组/g,
+      /官方灯组/g,
+      /专用灯组/g,
       /武装装甲/g,
       /豪华特典/g,
       /用配件/g,
       /扩展包/g,
       /扩展单元/g,
       /膨胀单元/g,
+      /扩张组件/g,
       /扩展组件/g,
+      /扩张配件/g,
       /扩展配件/g,
       /配件包/g,
       /武装包/g,
@@ -493,13 +586,13 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'PLATED',
     patterns: [
-      /(?<![非无不])电镀(?:涂层|质感|版|色|金|银)?/g,
+      /(?<![非无不])电镀(?:涂层|配色|质感|版|色|金|银)?/g,
       /(?<![非无不])电镜(?:红|金|银|蓝|色|版|涂装)?/g,
       /(?<![非无不])镀[金银]/g,
-      /(?<![非无不])(?:特殊|特别|铁血|偏光)涂层/g,
+      /(?<![非无不])(?:特殊|特别|铁血(?:配色)?|偏光)涂层/g,
       /(?<![A-Z0-9])EXTRA\s*FINISH(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])MECHANICAL\s*CORE\s*PLATING(?![A-Z0-9])/gi,
-      /(?<![A-Z0-9])(?:GOLD|SILVER|CHROME|SPECIAL)\s*COATING(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])(?:GOLD|SILVER|CHROME|SPECIAL|FULL\s*COLOR)\s*COATING(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])PLATED(?![A-Z0-9])/gi,
     ],
   },
@@ -731,7 +824,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'MIGHTY_STRIKE_FREEDOM',
     patterns: [
-      /非凡强袭自由(?:(?:高|敢)达)?/g,
+      /非凡(?:强袭|突击)自由(?:(?:高|敢)达)?/g,
       /非凡强自/g,
       /MIGHTY\s*STRIKE\s*FREEDOM/gi,
       /(?<![A-Z0-9])ZGMF\/A-262PD-P(?![A-Z0-9])/gi,
@@ -740,7 +833,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'STRIKE_FREEDOM',
     patterns: [
-      /强袭自由(?:(?:高|敢)达)?/g,
+      /(?:强袭|突击)自由(?:(?:高|敢)达)?/g,
       /STRIKE\s*FREEDOM/gi,
       /(?<![A-Z0-9])ZGMF-X20A(?![A-Z0-9])/gi,
     ],
@@ -764,9 +857,9 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'FREEDOM',
     patterns: [
-      /自由(?:高|敢)达/g,
+      /(?<!突击|强袭|非凡|飞升)自由(?:高|敢)达/g,
       /(?:MG|RG|MGSD)自由/gi,
-      /自由2\.0/g,
+      /(?<!突击|强袭|非凡|飞升)自由2\.0/g,
       /FREEDOM\s*GUNDAM/gi,
       /(?<![A-Z0-9])ZGMF-X10A(?![A-Z0-9])/gi,
     ],
@@ -840,7 +933,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'BANSHEE',
     patterns: [
-      /独角兽(?:高|敢)达?\s*[2二]号机(?:\s*报丧女妖)?/g,
+      /独角兽(?:(?:高|敢)达)?\s*[2二]号机(?:\s*报丧女妖)?/gi,
       /报丧女妖/g,
       /BANSHEE/gi,
       /(?<![A-Z0-9])RX-0\[N\](?![A-Z0-9])/gi,
@@ -849,7 +942,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'PHENEX',
     patterns: [
-      /独角兽(?:高|敢)达?\s*[3三]号机(?:\s*(?:菲尼克斯|PHENEX))?/gi,
+      /独角兽(?:(?:高|敢)达)?\s*[3三]号机(?:\s*(?:菲尼克斯|PHENEX))?/gi,
       /菲尼克斯/g,
       /(?<![A-Z0-9])PHENEX(?![A-Z0-9])/gi,
     ],
@@ -1092,20 +1185,22 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'GP01FB',
     patterns: [
-      /(?:高|敢)达试[做作]1号机\s*全方位推进型/g,
+      /(?:(?:高|敢)达)?试[做作][1一]号机\s*(?:全方位推进型|(?<![A-Z0-9])FB(?![A-Z0-9]))/gi,
       /全方位推进型/g,
-      /(?<![A-Z0-9])RX-78GP01\/?FB(?![A-Z0-9])/gi,
-      /(?<![A-Z0-9])GP01\/?FB(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX[\s-]?78\s*GP01\s*[/／]?\s*FB(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GP01\s*[/／]?\s*FB(?![A-Z0-9])/gi,
     ],
   },
   {
     key: 'GP01',
     patterns: [
-      /(?:高|敢)达试[做作]1号机\s*玉帘/g,
+      /(?:(?:高|敢)达)?试[做作][1一]号机\s*玉帘/g,
       /玉帘/g,
-      /(?<![A-Z0-9])RX-78GP01(?!\/?FB|[A-Z0-9])/gi,
-      /(?<![A-Z0-9])GP01(?!\/?FB|[A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX[\s-]?78\s*GP01(?!\s*[/／]?\s*FB|[A-Z0-9])/gi,
+      /(?<![A-Z0-9])GP01(?!\s*[/／]?\s*FB|[A-Z0-9])/gi,
     ],
+    fallbackPatterns: [/(?:(?:高|敢)达)?试[做作][1一]号机/g],
+    fallbackExcludeKeys: ['GP01FB'],
   },
   {
     key: 'GUNDAM_GROUND',
@@ -1131,7 +1226,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'CHAR_ZAKU_II',
     patterns: [
-      /夏亚专用扎古(?:\s*(?:II|Ⅱ|2))?/gi,
+      /夏亚专用红?扎古(?:\s*(?:II|Ⅱ|2))?/gi,
       /电镀红扎古/g,
       /红扎古/g,
       /指挥官型扎古.*夏亚/gi,
@@ -1140,13 +1235,12 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'ZAKU_II',
-    patterns: [
-      /量产型?扎古(?:\s*(?:II|Ⅱ|2))?/gi,
-      /绿扎古/g,
+    patterns: [/量产型?扎古(?:\s*(?:II|Ⅱ|2))?/gi, /绿扎古/g, /(?<![A-Z0-9])MS-06F?(?![A-Z0-9])/gi],
+    fallbackPatterns: [
       /扎古(?:\s*(?:II|Ⅱ|2))?/gi,
-      /(?<![A-Z0-9])ZAKU(?:\s*(?:II|2))?(?![A-Z0-9])/gi,
-      /(?<![A-Z0-9])MS-06F?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ZAKU(?:\s*(?:II|Ⅱ|2))?(?![A-Z0-9])/gi,
     ],
+    fallbackExcludeKeys: ['CHAR_ZAKU_II', 'JOHNNY_RIDDEN_ZAKU'],
   },
   {
     key: 'IMPULSE',
@@ -1158,8 +1252,19 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     ],
   },
   {
+    key: 'RX78_3',
+    patterns: [
+      /(?<![A-Z0-9])RX[\s-]?78[\s-]?3(?![0-9A-Z])/gi,
+      /(?<![A-Z0-9])G-?3\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])G3(?=\s*EXTRA\s*FINISH)/gi,
+    ],
+  },
+  {
     key: 'RX78_2',
-    patterns: [/元祖(?:高|敢)达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
+    patterns: [
+      /元祖(?:\s*(?:PGU|PG|MG|RG|HG|EG))?\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])RX[\s-]?78[\s-]?2(?![0-9A-Z])/gi,
+    ],
   },
 ];
 
@@ -1304,6 +1409,14 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'GODZILLA',
     patterns: [/哥斯拉/g, /(?<![A-Z0-9])GODZILLA(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'YAMATO',
+    patterns: [/(?<![A-Z0-9])YAMATO(?![A-Z0-9])/gi, /宇宙战舰大和号/g, /大和号/g],
+  },
+  {
+    key: 'MILLENNIUM_FALCON',
+    patterns: [/千年隼/g, /(?<![A-Z0-9])MILLENNIUM\s*FALCON(?![A-Z0-9])/gi],
   },
 ];
 
@@ -1651,13 +1764,129 @@ export const GUNDAM_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
 
 /** 高达作品线词典 */
 export const GUNDAM_WORK_SERIES: ReadonlyArray<{ key: string; regex: RegExp }> = [
-  { key: 'UC', regex: /(?<![A-Z0-9])UC(?![A-Z0-9])|逆袭的夏亚|独角兽|0079|0083/gi },
+  { key: 'UC', regex: /(?<![A-Z0-9])UC(?![A-Z0-9])|逆袭的夏亚|独角兽|0079|0083|0096/gi },
   { key: 'SEED', regex: /(?<![A-Z0-9])SEED(?![A-Z0-9])|DESTINY/gi },
   { key: '00', regex: /机动战士高达00|高达00/gi },
   { key: 'IBO', regex: /铁血的奥尔芬斯|(?<![A-Z0-9])IBO(?![A-Z0-9])/gi },
   { key: 'W', regex: /无尽的华尔兹|(?<![A-Z0-9])EW(?![A-Z0-9])/gi },
   { key: 'WITCH', regex: /水星的魔女|(?<![A-Z0-9])TWFM(?![A-Z0-9])/gi },
 ];
+
+/** 明确作品副标题语境（如“独角兽高达0096”），与同作品其他机体共现时不当作竞争机体 */
+export const GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX =
+  /独角兽(?:(?:高|敢)达)?\s*(?:UC\s*)?0096|(?<![A-Z0-9])UC\s*0096\s*独角兽(?:(?:高|敢)达)?/gi;
+
+/** 扩展包/独立武装/原装灯组变体键集合（用于 L2 隔离与 L4 价格下限分档） */
+export const EXPANSION_VARIANT_KEYS: ReadonlySet<string> = new Set([
+  'EXPANSION_PACK',
+  'DOUBLE_FIN_FUNNEL',
+  'DOUBLE_FIN_FUNNEL_SET',
+  'HYPER_MEGA_BAZOOKA',
+  'FLIGHT_UNIT',
+  'WINGS_OF_LIGHT',
+]);
+
+/** 裸机体简称多款合集检测词典（长词优先、严防单款复合名/副标题误报；命中 >= 3 个不同机体即触发 title_internal_conflict） */
+export const BARE_MS_SHORT_NAME_PATTERNS: readonly AliasCanonicalEntry[] = [
+  { key: 'MIGHTY_STRIKE_FREEDOM', patterns: [/非凡(?:强袭|突击)自由/g, /非凡强自/g] },
+  { key: 'STRIKE_FREEDOM', patterns: [/(?:强袭|突击)自由/g, /强自/g] },
+  { key: 'RISING_FREEDOM', patterns: [/飞升自由/g] },
+  { key: 'INFINITE_JUSTICE', patterns: [/无限正义/g] },
+  { key: 'IMMORTAL_JUSTICE', patterns: [/不朽正义/g] },
+  { key: 'DESTINY_IMPULSE', patterns: [/命运脉冲/g] },
+  { key: 'BUILD_STRIKE', patterns: [/创制强袭/g] },
+  { key: 'STRIKE_ROUGE', patterns: [/嫣红强袭/g] },
+  { key: 'STRIKE_NOIR', patterns: [/漆黑强袭/g] },
+  { key: 'PERFECT_STRIKE', patterns: [/完美强袭/g] },
+  { key: 'ASTRAEA', patterns: [/正义女神/g] },
+  { key: 'WING_ZERO', patterns: [/飞翼(?:(?:高|敢)达)?零式/g, /零式飞翼/g, /掉毛/g] },
+  { key: 'HI_NU', patterns: [/海牛/g] },
+  { key: 'NU_GUNDAM', patterns: [/牛(?:高|敢)达/g, /[νΝ]\s*(?:高|敢)达/g] },
+  { key: 'BANSHEE', patterns: [/独角兽(?:(?:高|敢)达)?\s*[2二]号机/g, /报丧女妖/g] },
+  { key: 'PHENEX', patterns: [/独角兽(?:(?:高|敢)达)?\s*[3三]号机/g, /菲尼克斯/g] },
+  { key: 'UNICORN', patterns: [/独角兽/g] },
+  { key: 'RED_FRAME', patterns: [/红(?:色)?异端/g, /异端(?:(?:高|敢)达)?红色机/g] },
+  { key: 'BLUE_FRAME', patterns: [/蓝(?:色)?异端/g, /异端(?:(?:高|敢)达)?蓝色机/g] },
+  { key: 'GOLD_FRAME', patterns: [/金(?:色)?异端/g, /异端(?:(?:高|敢)达)?金色机/g] },
+  { key: 'ASTRAY', patterns: [/异端/g] },
+  { key: 'STRIKE', patterns: [/强袭/g] },
+  { key: 'FREEDOM', patterns: [/自由/g] },
+  { key: 'DESTINY', patterns: [/命运(?!女神)/g] },
+  { key: 'JUSTICE', patterns: [/正义(?!女神)/g] },
+  { key: 'WING_GUNDAM', patterns: [/飞翼/g] },
+  { key: 'EPHION', patterns: [/艾比安/g] },
+  { key: 'TALLGEESE', patterns: [/托鲁基斯/g, /多鲁基斯/g] },
+  { key: 'SAZABI', patterns: [/沙扎比/g] },
+  { key: 'SINANJU', patterns: [/新安洲/g] },
+  { key: 'KSHATRIYA', patterns: [/刹帝利/g] },
+  { key: 'ZEONG', patterns: [/吉翁号/g] },
+  { key: 'RX78_2', patterns: [/元祖/g] },
+  { key: 'ZAKU', patterns: [/红扎古/g, /绿扎古/g, /扎古/g] },
+  { key: 'SHINING_GUNDAM', patterns: [/闪光/g] },
+  { key: 'GOD_GUNDAM', patterns: [/(?<![死邪雷战火魔龙女])神(?:高|敢)达/g] },
+  { key: 'IMPULSE', patterns: [/脉冲/g] },
+  { key: 'EXIA', patterns: [/能天使/g] },
+  { key: 'DYNAMES', patterns: [/力天使/g] },
+  { key: 'BARBATOS', patterns: [/巴巴托斯/g] },
+  { key: 'AERIAL', patterns: [/风灵/g] },
+  { key: 'CALIBARN', patterns: [/异灵/g] },
+  { key: 'AKATSUKI', patterns: [/拂晓/g] },
+  { key: 'CROSSBONE', patterns: [/海盗(?:高|敢)达/g] },
+  { key: 'ZETA', patterns: [/(?<![A-Z0-9])Z(?:高|敢)达/gi] },
+  { key: 'ZZ_GUNDAM', patterns: [/(?<![A-Z0-9])ZZ(?:高|敢)达/gi] },
+  { key: 'OO_QANT', patterns: [/量子型\s*00/gi] },
+  { key: 'OO_RAISER', patterns: [/00强化模组/g, /双零强化/g, /(?<![A-Z0-9])00R(?![A-Z0-9])/gi] },
+];
+
+/** 高达/成品各线别本体最低合理价下限（人民币分，无官方价与历史中位数时防单条定金/假货漏网） */
+export const GUNDAM_GRADE_MIN_PRICE_CENTS: Readonly<Record<Grade, number>> = {
+  PG: 30_000,
+  MGEX: 35_000,
+  METAL_BUILD: 40_000,
+  GFFMC: 35_000,
+  SOUL_OF_CHOGOKIN: 25_000,
+  CHOGOKIN: 20_000,
+  METAL_ROBOT_SPIRITS: 22_000,
+  MGSD: 10_000,
+  MG: 8_000,
+  FM: 7_500,
+  RE100: 7_500,
+  RG: 6_500,
+  ROBOT_SPIRITS: 8_000,
+  SHF: 8_000,
+  HG: 2_500,
+  HGUC: 2_500,
+  HGCE: 2_500,
+  HGIBO: 2_500,
+  HGTWFM: 2_500,
+  EG: 1_500,
+  SD: 1_500,
+};
+
+/** 独立扩展包/LED 组件最低合理价下限（人民币分，避免误杀合法平价配件包） */
+export const GUNDAM_EXPANSION_MIN_PRICE_CENTS: Readonly<Partial<Record<Grade, number>>> = {
+  PG: 10_000,
+  METAL_BUILD: 10_000,
+  METAL_ROBOT_SPIRITS: 8_000,
+  MGEX: 5_000,
+  MG: 4_000,
+  MGSD: 4_000,
+  RG: 3_000,
+  HG: 1_500,
+  HGUC: 1_500,
+  HGCE: 1_500,
+  HGIBO: 1_500,
+  HGTWFM: 1_500,
+};
+
+/** 盲盒常见规格最低合理价下限（人民币分，无官方价时兜底防定金漏网） */
+export const BLINDBOX_SPEC_MIN_PRICE_CENTS: Readonly<Partial<Record<BlindBoxSpec, number>>> = {
+  MEGA_1000: 150_000,
+  MEGA_400: 30_000,
+  CASE: 50_000,
+  BOX_SET: 15_000,
+  SINGLE_BOX: 2_000,
+};
 
 /** 盲盒品牌词典 */
 export const BLINDBOX_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: readonly string[] }> =

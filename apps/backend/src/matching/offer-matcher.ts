@@ -2,10 +2,13 @@ import { normalizeOfferTitle } from '../adapters/offer-filter';
 import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
 import {
   type AliasCanonicalEntry,
+  BARE_MS_SHORT_NAME_PATTERNS,
   BLINDBOX_BRAND_PATTERNS,
   BLINDBOX_IP_PATTERNS,
   BLINDBOX_NON_TOY_REGEX,
+  BLINDBOX_SPEC_MIN_PRICE_CENTS,
   BLINDBOX_SPEC_PATTERNS,
+  EXPANSION_VARIANT_KEYS,
   EXPLICIT_COLLAB_MARKER_REGEX,
   GRADE_DEFAULT_SCALE,
   GRADE_PATTERNS,
@@ -13,14 +16,22 @@ import {
   GUNDAM_ASYMMETRIC_FLAGS,
   GUNDAM_BRAND_PATTERNS,
   GUNDAM_BUNDLE_PATTERNS,
+  GUNDAM_CHANNEL_FLAGS,
   GUNDAM_COLLAB_PATTERNS,
+  GUNDAM_EXPANSION_MIN_PRICE_CENTS,
+  GUNDAM_FINISH_FLAGS,
   GUNDAM_FLAG_PATTERNS,
+  GUNDAM_GRADE_MIN_PRICE_CENTS,
   GUNDAM_MS_ALIAS_CANONICAL,
+  GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX,
   GUNDAM_VARIANT_PATTERNS,
   GUNDAM_VERSION_PATTERNS,
   GUNDAM_WORK_SERIES,
   MODEL_CODE_FALSE_POSITIVES,
+  NEGATED_BANDAI_REGEX,
+  NEGATED_BRAND_REGEX,
   NEGATED_GRADE_PATTERNS,
+  NEGATED_PGU_REGEX,
   PRIZE_FIGURE_REGEX,
   SERIES_NOISE_PATTERNS,
   TOKUSATSU_KAIJU_PATTERNS,
@@ -152,9 +163,39 @@ function matchBrandKey(
 }
 
 const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
+const PGU_RX78_2_CONTEXT_REGEX = /(?<![A-Z0-9])RX[\s-]?78[\s-]?2(?![0-9A-Z])|元祖/i;
+const MGSD_GRADE_TOKEN_REGEX = /(?<![A-Z0-9])MGSD(?![A-Z0-9])/i;
+const MGSD_MULTI_GRADE_CHOICE_REGEX =
+  /(?:(?<![A-Z0-9])MG\s*[/／+＋、,，]\s*MGSD|MGSD\s*[/／+＋、,，]\s*(?:MG|SD)|(?<![A-Z0-9])SD\s*[/／+＋、,，]\s*MGSD)(?![A-Z0-9])/i;
+const MGSD_REDUNDANT_MG_REGEX = /(?<![A-Z0-9])MG(?=\s+MGSD(?![A-Z0-9]))/gi;
+const MGSD_MASTER_GRADE_REGEX = /MASTER\s*GRADE/gi;
+const MGSD_REDUNDANT_SD_REGEX =
+  /(?<![/／+＋、,，和与及A-Z0-9])SD(?=\s*(?:Q版|BB|高达|敢达|拼装|模型|系列))/gi;
 const GUNDAM_MS_ALIAS_KEY_SET: ReadonlySet<string> = new Set(
   GUNDAM_MS_ALIAS_CANONICAL.map((entry) => entry.key),
 );
+
+function isExpansionVariantKey(variantKey: string | null | undefined): boolean {
+  if (!variantKey) return false;
+  return variantKey.split('+').some((part) => EXPANSION_VARIANT_KEYS.has(part));
+}
+
+function maskAllMatches(text: string, regex: RegExp): { masked: string; matched: boolean } {
+  regex.lastIndex = 0;
+  let work = text;
+  let matched = false;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(work)) !== null) {
+    if (match[0].length === 0) {
+      regex.lastIndex += 1;
+      continue;
+    }
+    matched = true;
+    work = maskSpan(work, match.index, match[0].length);
+    regex.lastIndex = match.index + match[0].length;
+  }
+  return { masked: work, matched };
+}
 
 /**
  * 通用两阶段 canonical 词典提取（长词优先全量遮罩 + 条件兜底）
@@ -257,7 +298,10 @@ export function parseGundamSignals(title: string): GundamSignals {
   const normalized = normalizeOfferTitle(title);
   const upper = normalized.toUpperCase();
 
-  const brandKey = matchBrandKey(upper, GUNDAM_BRAND_PATTERNS);
+  // 先遮罩“非万代 / 非海洋堂 / 非kosmos”等否定品牌声明，防止误提为正向品牌
+  const { masked: brandWork } = maskAllMatches(upper, NEGATED_BRAND_REGEX);
+  const matchedBrand = matchBrandKey(brandWork, GUNDAM_BRAND_PATTERNS);
+  const brandKey = matchedBrand ?? (NEGATED_BANDAI_REGEX.test(upper) ? 'NON_BANDAI' : null);
 
   // 1. 先全量提取并遮罩版本号（同步遮罩 gradeWork 与 codeWork，避免 PGU2.0/MG2.0/RG2.0/HG1.0 紧贴数字阻塞线别边界，同时识别多版本混写冲突）
   const versions: string[] = [];
@@ -277,13 +321,25 @@ export function parseGundamSignals(title: string): GundamSignals {
       entry.regex.lastIndex = match.index + match[0].length;
     }
   }
+
+  // 先遮罩“非PGU / 非PG UNLEASHED”（仅否定 PGU/Ver.2.0，避免被误提为正向 PGU 或否定掉 PG 1.0）
+  const negatedPguResult = maskAllMatches(gradeWork, NEGATED_PGU_REGEX);
+  gradeWork = negatedPguResult.masked;
+
   const uniqueVersions = uniqueOrdered(versions);
   let version: string | null = uniqueVersions[0] ?? null;
-  if (!version && PGU_DEFAULT_VERSION_REGEX.test(gradeWork)) {
+  // 仅对 RX-78-2 / 元祖 语境下的 PGU 默认推导 Ver.2.0（区分 PG 1.0 与 PGU 2.0，避免误伤 PGU ν高达 LED 等无 1.0 对照的商品）
+  if (
+    !version &&
+    PGU_DEFAULT_VERSION_REGEX.test(gradeWork) &&
+    PGU_RX78_2_CONTEXT_REGEX.test(upper)
+  ) {
     version = 'Ver.2.0';
+  } else if (!version && negatedPguResult.matched && PGU_RX78_2_CONTEXT_REGEX.test(upper)) {
+    version = 'Ver.1.0';
   }
 
-  // 2. 先检测并遮罩前置否定线别（如“非ROBOT魂”“非 RO魂”“非 万代 ROBOT魂”），再提取正向线别
+  // 2. 先检测并遮罩前置否定线别（如“非ROBOT魂”“非PG”“非MG”），再提取正向线别
   const negatedGrades: Grade[] = [];
   for (const { grade, regex } of NEGATED_GRADE_PATTERNS) {
     regex.lastIndex = 0;
@@ -295,6 +351,28 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
   const uniqueNegatedGrades = uniqueOrdered(negatedGrades);
+
+  // 先提取合拍词与比例，辅助判定 MGSD 冗余线别吸收条件
+  const bundleTerms = extractBundleTerms(normalized);
+  const scales: Scale[] = [];
+  const scaleRegex = /1\s*[/／:：]\s*(12|48|60|72|100|144)(?!\d)/g;
+  let scaleMatch: RegExpExecArray | null;
+  while ((scaleMatch = scaleRegex.exec(gradeWork)) !== null) {
+    scales.push(`1/${scaleMatch[1]}` as Scale);
+  }
+  const uniqueScales = uniqueOrdered(scales);
+
+  // 当标题明确含 MGSD 且无多款合集/1/100 跨线别语义时，吸收紧邻 MG、MASTER GRADE 与描述性 SD
+  if (
+    MGSD_GRADE_TOKEN_REGEX.test(gradeWork) &&
+    bundleTerms.length === 0 &&
+    !uniqueScales.includes('1/100') &&
+    !MGSD_MULTI_GRADE_CHOICE_REGEX.test(gradeWork)
+  ) {
+    gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_MG_REGEX).masked;
+    gradeWork = maskAllMatches(gradeWork, MGSD_MASTER_GRADE_REGEX).masked;
+    gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_SD_REGEX).masked;
+  }
 
   const grades: Grade[] = [];
   for (const { grade, regex } of GRADE_PATTERNS) {
@@ -308,16 +386,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   }
   const uniqueGrades = uniqueOrdered(grades);
 
-  // 3. 提取比例
-  const scales: Scale[] = [];
-  const scaleRegex = /1\s*[/／:：]\s*(12|48|60|72|100|144)(?!\d)/g;
-  let scaleMatch: RegExpExecArray | null;
-  while ((scaleMatch = scaleRegex.exec(gradeWork)) !== null) {
-    scales.push(`1/${scaleMatch[1]}` as Scale);
-  }
-  const uniqueScales = uniqueOrdered(scales);
-
-  // 4. 提取机体型号与变体（RX-93-v2 / RX-93ff / RX-93 / RX-78-2）
+  // 4. 提取机体型号与变体（RX-93-v2 / RX-93ff / RX-93 / RX-78-2 / RX-78-3）
   const modelFamilies: string[] = [];
   const modelVariants: string[] = [];
 
@@ -336,6 +405,15 @@ export function parseGundamSignals(title: string): GundamSignals {
     modelVariants.push('ff');
     codeWork = maskSpan(codeWork, ffMatch.index, ffMatch[0].length);
     ffCodeRegex.lastIndex = ffMatch.index + ffMatch[0].length;
+  }
+
+  // 兼容空格/缺连字符写法（如 RX78 2、RX 78 2、RX78-2）
+  const rx78SpaceRegex = /(?<![A-Z0-9])RX[\s-]?78[\s-]?([23])(?![0-9A-Z])/g;
+  let rx78Match: RegExpExecArray | null;
+  while ((rx78Match = rx78SpaceRegex.exec(codeWork)) !== null) {
+    modelFamilies.push(`RX-78-${rx78Match[1]}`);
+    codeWork = maskSpan(codeWork, rx78Match.index, rx78Match[0].length);
+    rx78SpaceRegex.lastIndex = rx78Match.index + rx78Match[0].length;
   }
 
   const genericCodeRegex = /(?<![A-Z0-9])([A-Z]{1,5}(?:-[A-Z0-9]{1,5}){1,2})(?![A-Z0-9])/g;
@@ -389,20 +467,25 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
-  // 7. 提取装备/修复/衍生变体键、联名/特殊涂装键、怪兽/合拍标记与景品线标志
+  // 7. 提取装备/修复/衍生变体键、联名/特殊涂装键、怪兽标记与景品线标志
   const variantKey = extractVariantKey(normalized);
   const collabKey = extractCollabKey(normalized);
   const kaijuKeys = extractKaijuKeys(normalized);
-  const bundleTerms = extractBundleTerms(normalized);
   const isPrizeFigure = PRIZE_FIGURE_REGEX.test(normalized);
 
-  // 8. 提取机体/角色别名 canonical 键，并豁免合法“机体 + 驾驶员”共现以及显式联名联动涂装角色
+  // 8. 提取机体/角色别名 canonical 键，豁免合法“机体 + 驾驶员”共现、显式联名角色以及明确作品副标题（如“独角兽高达0096”）
   const rawAliases = extractAliasKeys(normalized);
   let resolvedAliases = rawAliases;
-  if (rawAliases.length > 1 && !uniqueGrades.includes('SHF')) {
+  if (resolvedAliases.length > 1 && resolvedAliases.includes('UNICORN')) {
+    const subtitleMasked = maskAllMatches(normalized, GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX);
+    if (subtitleMasked.matched && !/独角兽|UNICORN/i.test(subtitleMasked.masked)) {
+      resolvedAliases = resolvedAliases.filter((key) => key !== 'UNICORN');
+    }
+  }
+  if (resolvedAliases.length > 1 && !uniqueGrades.includes('SHF')) {
     const allowedPilots = new Set<string>();
     let hasMsAlias = false;
-    for (const key of rawAliases) {
+    for (const key of resolvedAliases) {
       if (GUNDAM_MS_ALIAS_KEY_SET.has(key)) {
         hasMsAlias = true;
       }
@@ -415,23 +498,28 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
     const suppressMikuAsCollab =
       hasMsAlias &&
-      rawAliases.includes('ANIME_MIKU') &&
+      resolvedAliases.includes('ANIME_MIKU') &&
       EXPLICIT_COLLAB_MARKER_REGEX.test(normalized);
     if (allowedPilots.size > 0 || suppressMikuAsCollab) {
-      resolvedAliases = rawAliases.filter(
+      resolvedAliases = resolvedAliases.filter(
         (key) => !allowedPilots.has(key) && !(suppressMikuAsCollab && key === 'ANIME_MIKU'),
       );
     }
   }
   const uniqueAliases = uniqueOrdered(resolvedAliases);
 
-  // 9. 标题自检
+  // 9. 标题自检（含 >=3 个不同裸机体简称的多款/合集链接防护）
   const internalConflicts: string[] = [];
   if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
   if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
   if (uniqueVersions.length > 1) internalConflicts.push('multi_version');
   if (uniqueFamilies.length > 1 || uniqueAliases.length > 1) {
     internalConflicts.push('multi_model');
+  }
+  const bareMsSource = maskAllMatches(normalized, GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX).masked;
+  const bareMsKeys = extractCanonicalKeys(bareMsSource, BARE_MS_SHORT_NAME_PATTERNS);
+  if (bareMsKeys.length >= 3) {
+    internalConflicts.push('multi_kit_bundle');
   }
   if (uniqueGrades.length === 1 && uniqueScales.length === 1) {
     const expectedScale = GRADE_DEFAULT_SCALE[uniqueGrades[0]];
@@ -933,8 +1021,23 @@ export function evaluateCandidate(
 
     const offerAsym = og.flags.filter((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
     const prodAsym = pg.flags.filter((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
-    if (!sameStringSet(offerAsym, prodAsym)) {
+    const offerFinish = offerAsym.filter((f) => GUNDAM_FINISH_FLAGS.has(f));
+    const prodFinish = prodAsym.filter((f) => GUNDAM_FINISH_FLAGS.has(f));
+    const offerChannel = offerAsym.filter((f) => GUNDAM_CHANNEL_FLAGS.has(f));
+    const prodChannel = prodAsym.filter((f) => GUNDAM_CHANNEL_FLAGS.has(f));
+
+    // 物理工艺/材质标记（电镀/彩透/钛合金/金属色/夜光）始终严格对称
+    if (!sameStringSet(offerFinish, prodFinish)) {
       hardVetoes.push('flag_asymmetry');
+    } else if (!sameStringSet(offerChannel, prodChannel)) {
+      // 若目标 SKU 已具备工艺/联名/扩展包专属特征且目录名未标注渠道，允许报价附带基地限定/PB限定等渠道说明；普通版仍严格硬隔离
+      const prodIsSpecialOrExpansion =
+        prodFinish.length > 0 || pg.collabKey !== null || isExpansionVariantKey(pg.variantKey);
+      const allowRedundantOfferChannel =
+        prodIsSpecialOrExpansion && prodChannel.length === 0 && offerChannel.length > 0;
+      if (!allowRedundantOfferChannel) {
+        hardVetoes.push('flag_asymmetry');
+      }
     }
 
     const familyMatch = hasIntersection(og.modelFamilies, pg.modelFamilies);
@@ -1009,9 +1112,12 @@ export function evaluateCandidate(
       addDim('collabKey', 'match', 0.1, 0.1, true);
     }
 
-    // 6. 版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；双方均空不计入
+    // 6. 版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；
+    // 例外：报价显式标注 Ver.1.0 而目标商品为未标版本的初代款（pg.version === null）时不视为关键缺失（Ver.2.0/Ver.Ka 目标已在上文被 version_mismatch 硬否决）
     if (og.version && pg.version) {
       addDim('version', 'match', 0.15, 0.15, true);
+    } else if (og.version === 'Ver.1.0' && pg.version === null) {
+      // 初代未标版本 SKU 与显式 1.0 报价语义一致，不触发 missing:version
     } else if (og.version || pg.version) {
       addDim('version', 'unknown', 0.15, 0, true);
       criticalMissing.push('version');
@@ -1271,13 +1377,38 @@ export function rankCandidates(
   return scored;
 }
 
-/** L4 产品级价格二次守卫（相对官方发售价 + 历史快照中位数） */
+/** 计算商品线别/规格的保守最低合理价下限（人民币分），用于无官方价与无中位数时的单条/小批次防漏 */
+export function resolveMinPriceFloorCents(product?: ProductSignals): number | null {
+  if (!product) return null;
+  if (product.category === 'GUNDAM' && product.gundam) {
+    const grade = product.gundam.grades[0];
+    if (!grade) return null;
+    if (isExpansionVariantKey(product.gundam.variantKey)) {
+      return GUNDAM_EXPANSION_MIN_PRICE_CENTS[grade] ?? 1_500;
+    }
+    return GUNDAM_GRADE_MIN_PRICE_CENTS[grade] ?? null;
+  }
+  if (product.category === 'BLIND_BOX' && product.blindBox) {
+    let floor: number | null = null;
+    for (const spec of product.blindBox.specs) {
+      const candidate = BLINDBOX_SPEC_MIN_PRICE_CENTS[spec];
+      if (candidate !== undefined && (floor === null || candidate > floor)) {
+        floor = candidate;
+      }
+    }
+    return floor;
+  }
+  return null;
+}
+
+/** L4 产品级价格二次守卫（相对官方发售价 + 历史快照中位数 + 线别/规格保守底价保护） */
 export function applyPriceGuard(
   offerCnyPriceCents: number,
   productOfficialPriceCents: number | null,
   historicalMedianCents: number | null,
   isSpecialEdition = false,
   policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+  product?: ProductSignals,
 ): PriceGuardStatus {
   if (!Number.isFinite(offerCnyPriceCents) || offerCnyPriceCents <= 0) {
     return 'price_outlier';
@@ -1301,6 +1432,11 @@ export function applyPriceGuard(
     ) {
       return 'price_suspicious';
     }
+  }
+
+  const gradeFloorCents = resolveMinPriceFloorCents(product);
+  if (gradeFloorCents !== null && offerCnyPriceCents < gradeFloorCents) {
+    return 'price_suspicious';
   }
 
   return 'ok';
