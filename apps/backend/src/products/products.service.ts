@@ -45,6 +45,9 @@ function normalizeHttpFallbackUrl(raw?: string | null): string | undefined {
   }
 }
 
+/** 搜索词最大分词数上限，避免超长输入生成过多 AND 子句 */
+const MAX_SEARCH_TOKENS = 8;
+
 /** 线别简称到正式名称的整词同义词展开映射（仅用于 name/series contains，不放宽 modelCode/barcode） */
 const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
   ['mb', Object.freeze(['METAL BUILD'])],
@@ -53,7 +56,65 @@ const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
   ['robot魂', Object.freeze(['ROBOT魂', 'ROBOT SPIRITS'])],
   ['soc', Object.freeze(['超合金魂', 'SOUL OF CHOGOKIN'])],
   ['gffmc', Object.freeze(['GFFMC', 'METAL COMPOSITE'])],
+  ['pgu', Object.freeze(['PG UNLEASHED'])],
 ]);
+
+/** 已知线别/等级标识（用于粘连词切分与编号上下文识别，按长度降序构造正则以避免短前缀抢占） */
+const SEARCH_KNOWN_GRADES: readonly string[] = Object.freeze([
+  'robot魂',
+  'hgtwfm',
+  'hgibo',
+  'hgwfm',
+  'gffmc',
+  'hguc',
+  'hgce',
+  'hgbf',
+  'hgbd',
+  'hgac',
+  'hggq',
+  'hggt',
+  'hgto',
+  'hgfc',
+  'hgcc',
+  'hgaw',
+  'mgex',
+  'mgsd',
+  'sdcs',
+  'sdex',
+  'mr魂',
+  'pgu',
+  'soc',
+  'shf',
+  'frs',
+  'rg',
+  'mg',
+  'pg',
+  'hg',
+  'sd',
+  'eg',
+  'fm',
+  'mb',
+  'mr',
+]);
+
+const SEARCH_KNOWN_GRADE_SET: ReadonlySet<string> = new Set(SEARCH_KNOWN_GRADES);
+
+const KNOWN_GRADE_PATTERN = [...SEARCH_KNOWN_GRADES].sort((a, b) => b.length - a.length).join('|');
+
+/** 粘连的「线别 + 编号(可选#与1-3位数字) + 可选中文后缀」正则，不误切 RX-78-2 / ZGMF-X10A 等机体型号 */
+const GLUED_GRADE_SERIAL_REGEX = new RegExp(
+  `^(${KNOWN_GRADE_PATTERN})(#?\\d{1,3})([\\u4e00-\\u9fff].*)?$`,
+  'i',
+);
+
+/** 粘连的「线别 + 中文」正则（如 rg自由、mb自由、mr魂自由、pg强袭、mgsd自由） */
+const GLUED_GRADE_CJK_REGEX = new RegExp(`^(${KNOWN_GRADE_PATTERN})([\\u4e00-\\u9fff].*)$`, 'i');
+
+/** 粘连的「中文 + 线别」正则（如 自由rg） */
+const GLUED_CJK_GRADE_REGEX = new RegExp(`^([\\u4e00-\\u9fff]+)(${KNOWN_GRADE_PATTERN})$`, 'i');
+
+/** 独立编号词元校验（可选前导 # + 1-3 位数字） */
+const SERIAL_TOKEN_REGEX = /^#?(\d{1,3})$/;
 
 /** 根据规范化后的整词关键词展开线别简称同义词列表（仅整词匹配，仅用于 name/series contains） */
 export function expandSearchGradeAliases(keyword: string): readonly string[] {
@@ -61,6 +122,163 @@ export function expandSearchGradeAliases(keyword: string): readonly string[] {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return [];
   return SEARCH_GRADE_SYNONYMS.get(normalized) ?? [];
+}
+
+function splitSingleRawSearchToken(part: string): string[] {
+  const lower = part.toLowerCase();
+  // 精确命中同义词键或已知线别（如 mr魂、robot魂）时保持单 token，不拆分 mr + 魂
+  if (SEARCH_GRADE_SYNONYMS.has(lower) || SEARCH_KNOWN_GRADE_SET.has(lower)) {
+    return [part];
+  }
+
+  const serialMatch = GLUED_GRADE_SERIAL_REGEX.exec(part);
+  if (serialMatch) {
+    const [, grade, serial, cjkTail] = serialMatch;
+    return cjkTail ? [grade, serial, cjkTail] : [grade, serial];
+  }
+
+  const gradeCjkMatch = GLUED_GRADE_CJK_REGEX.exec(part);
+  if (gradeCjkMatch) {
+    const [, grade, cjkRest] = gradeCjkMatch;
+    return [grade, cjkRest];
+  }
+
+  const cjkGradeMatch = GLUED_CJK_GRADE_REGEX.exec(part);
+  if (cjkGradeMatch) {
+    const [, cjkPart, grade] = cjkGradeMatch;
+    return [cjkPart, grade];
+  }
+
+  return [part];
+}
+
+/**
+ * 将搜索关键词拆分为结构化 token 列表：
+ * - 按半角/全角空白切分，最多保留 8 个 token
+ * - 保留 mr魂、robot魂 等精确同义词键为单个 token
+ * - 拆分粘连的线别+中文（rg自由、mb自由、mr魂自由、pg强袭、mgsd自由）及中文+线别（自由rg）
+ * - 拆分粘连的线别+编号（rg01、rg#01、rg14、robot魂58、hguc001、pg12、rg00）
+ * - 不拆分机体型号（RX-78-2、ZGMF-X10A 等）
+ */
+export function tokenizeSearchKeyword(keyword: string): string[] {
+  if (typeof keyword !== 'string') return [];
+  const trimmed = keyword.trim();
+  if (!trimmed) return [];
+
+  const tokens: string[] = [];
+  const rawParts = trimmed.split(/[\s\u3000]+/);
+  for (const part of rawParts) {
+    if (!part) continue;
+    for (const piece of splitSingleRawSearchToken(part)) {
+      tokens.push(piece);
+      if (tokens.length >= MAX_SEARCH_TOKENS) {
+        return tokens;
+      }
+    }
+  }
+  return tokens;
+}
+
+/** 解析 1–999 范围内的正整数编号；00 / 0 等数值为 0 的 token 返回 null，保留为普通词元以匹配 Gundam 00 */
+function parsePositiveSerialNumber(token: string): number | null {
+  const match = SERIAL_TOKEN_REGEX.exec(token);
+  if (!match) return null;
+  const value = Number.parseInt(match[1], 10);
+  if (!Number.isInteger(value) || value < 1 || value > 999) {
+    return null;
+  }
+  return value;
+}
+
+function buildNormalTokenOrClauses(token: string): Prisma.ToyProductWhereInput[] {
+  const orClauses: Prisma.ToyProductWhereInput[] = [
+    { name: { contains: token } },
+    { series: { contains: token } },
+    { modelCode: { equals: token } },
+    { barcode: { equals: token } },
+  ];
+
+  // 对 token 与展开后的 alias 统一按 trim + 小写去重，避免冗余 contains 子句
+  const seenContainsTerms = new Set<string>([token.toLowerCase()]);
+  for (const rawAlias of expandSearchGradeAliases(token)) {
+    const alias = rawAlias.trim();
+    if (!alias) continue;
+    const normalizedAlias = alias.toLowerCase();
+    if (seenContainsTerms.has(normalizedAlias)) continue;
+    seenContainsTerms.add(normalizedAlias);
+    orClauses.push({ name: { contains: alias } }, { series: { contains: alias } });
+  }
+
+  return orClauses;
+}
+
+/**
+ * 针对紧跟在已知线别后的正整数编号（1–999）构造安全的 name 边界匹配子句：
+ * - 使用 `#01 ` / `#001 ` / `#1 `（带 # 前缀与空格或结尾边界）避免误命中 1/144 或 #10–#19
+ * - 当线别为 pg 时额外匹配 `PG12 ` / `endsWith: 'PG12'` 等 PG 编号格式
+ */
+function buildSerialTokenOrClauses(
+  serialValue: number,
+  gradeLower: string,
+): Prisma.ToyProductWhereInput[] {
+  const unpadded = String(serialValue);
+  const pad2 = unpadded.padStart(2, '0');
+  const pad3 = unpadded.padStart(3, '0');
+
+  const hashForms = Array.from(new Set([pad2, pad3, unpadded]));
+  const clauses: Prisma.ToyProductWhereInput[] = [];
+  for (const form of hashForms) {
+    clauses.push({ name: { contains: `#${form} ` } }, { name: { endsWith: `#${form}` } });
+  }
+
+  if (gradeLower === 'pg') {
+    const pgForms = Array.from(new Set([pad2, unpadded]));
+    for (const form of pgForms) {
+      clauses.push({ name: { contains: `PG${form} ` } }, { name: { endsWith: `PG${form}` } });
+    }
+  }
+
+  return clauses;
+}
+
+/**
+ * 构造搜索关键词对应的 Prisma where 条件：
+ * - 单 token：保持与历史 where.OR 结构 100% 向后兼容
+ * - 多 token：每个 token 独立展开同义词或编号匹配后以 AND 组合，并与整串精确 modelCode/barcode 匹配合并
+ * - 所有 modelCode 条件严格使用 equals，绝不放宽为 contains
+ */
+export function buildKeywordWhereClause(keyword?: string): Prisma.ToyProductWhereInput | undefined {
+  if (typeof keyword !== 'string') return undefined;
+  const rawKw = keyword.trim();
+  if (!rawKw) return undefined;
+
+  const tokens = tokenizeSearchKeyword(rawKw);
+  if (tokens.length === 0) return undefined;
+
+  if (tokens.length === 1) {
+    return {
+      OR: buildNormalTokenOrClauses(tokens[0]),
+    };
+  }
+
+  const tokenAndClauses: Prisma.ToyProductWhereInput[] = tokens.map((token, index) => {
+    const prevLower = index > 0 ? tokens[index - 1].toLowerCase() : '';
+    if (prevLower && SEARCH_KNOWN_GRADE_SET.has(prevLower)) {
+      const serialValue = parsePositiveSerialNumber(token);
+      if (serialValue !== null) {
+        return { OR: buildSerialTokenOrClauses(serialValue, prevLower) };
+      }
+    }
+    return { OR: buildNormalTokenOrClauses(token) };
+  });
+
+  return {
+    OR: [
+      { AND: tokenAndClauses },
+      { modelCode: { equals: rawKw } },
+      { barcode: { equals: rawKw } },
+    ],
+  };
 }
 
 type ProductSummaryRecord = Prisma.ToyProductGetPayload<{
@@ -95,7 +313,7 @@ export function buildSearchCacheKey(
     page,
     pageSize,
   };
-  return `products:search:${JSON.stringify(normalizedPayload)}`;
+  return `products:search:v2:${JSON.stringify(normalizedPayload)}`;
 }
 
 function compareTieBreaker(a: SearchSortCandidate, b: SearchSortCandidate): number {
@@ -209,27 +427,9 @@ export class ProductsService {
     if (query.brandId) {
       where.brandId = query.brandId;
     }
-    if (query.keyword?.trim()) {
-      const kw = query.keyword.trim();
-      const orClauses: Prisma.ToyProductWhereInput[] = [
-        { name: { contains: kw } },
-        { series: { contains: kw } },
-        { modelCode: { equals: kw } },
-        { barcode: { equals: kw } },
-      ];
-
-      // kw 已做 trim；对 kw 与展开后的 alias 统一按 trim + 小写去重，避免冗余 contains 子句
-      const seenContainsTerms = new Set<string>([kw.toLowerCase()]);
-      for (const rawAlias of expandSearchGradeAliases(kw)) {
-        const alias = rawAlias.trim();
-        if (!alias) continue;
-        const normalizedAlias = alias.toLowerCase();
-        if (seenContainsTerms.has(normalizedAlias)) continue;
-        seenContainsTerms.add(normalizedAlias);
-        orClauses.push({ name: { contains: alias } }, { series: { contains: alias } });
-      }
-
-      where.OR = orClauses;
+    const keywordWhere = buildKeywordWhereClause(query.keyword);
+    if (keywordWhere) {
+      where.OR = keywordWhere.OR;
     }
 
     const inStockListingWhere: Prisma.PlatformListingWhereInput = {

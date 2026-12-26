@@ -4,9 +4,11 @@ import { NotFoundException } from '@nestjs/common';
 import { JumpType, PlatformCode, SortOrder } from '@toy-price/api-types';
 import {
   ProductsService,
+  buildKeywordWhereClause,
   buildSearchCacheKey,
   expandSearchGradeAliases,
   sortSearchCandidates,
+  tokenizeSearchKeyword,
 } from '../dist/products/products.service.js';
 
 function createMemoryRedis() {
@@ -696,6 +698,343 @@ describe('ProductsService.search', () => {
         false,
       );
     }
+  });
+
+  it('bumps search cache key prefix to products:search:v2: and expands pgu synonym', async () => {
+    const cacheKey = buildSearchCacheKey({ keyword: 'rg自由' }, 1, 20, SortOrder.RELEVANCE);
+    assert.equal(cacheKey.startsWith('products:search:v2:'), true);
+
+    assert.deepEqual(expandSearchGradeAliases('pgu'), ['PG UNLEASHED']);
+    assert.deepEqual(expandSearchGradeAliases('  PGU  '), ['PG UNLEASHED']);
+
+    const prisma = createTwoStagePrismaMock([
+      makeProductRecord({
+        id: 'p1',
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+    ]);
+    const service = new ProductsService(prisma, createMemoryRedis());
+    await service.search({ keyword: 'pgu' });
+
+    assert.deepEqual(prisma.findManyCalls[0].where.OR, [
+      { name: { contains: 'pgu' } },
+      { series: { contains: 'pgu' } },
+      { modelCode: { equals: 'pgu' } },
+      { barcode: { equals: 'pgu' } },
+      { name: { contains: 'PG UNLEASHED' } },
+      { series: { contains: 'PG UNLEASHED' } },
+    ]);
+  });
+
+  it('tokenizes multi-token, grade+CJK, CJK+grade, grade+serial, and modelCode queries accurately', () => {
+    // 空白与全角空白切分、上限 8 token
+    assert.deepEqual(tokenizeSearchKeyword(''), []);
+    assert.deepEqual(tokenizeSearchKeyword('   　  '), []);
+    assert.deepEqual(tokenizeSearchKeyword('rg　自由'), ['rg', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('a b c d e f g h i j'), [
+      'a',
+      'b',
+      'c',
+      'd',
+      'e',
+      'f',
+      'g',
+      'h',
+    ]);
+
+    // 保留精确同义词键为单 token（不拆分 mr + 魂 / robot + 魂）
+    assert.deepEqual(tokenizeSearchKeyword('mr魂'), ['mr魂']);
+    assert.deepEqual(tokenizeSearchKeyword('robot魂'), ['robot魂']);
+    assert.deepEqual(tokenizeSearchKeyword('mb'), ['mb']);
+    assert.deepEqual(tokenizeSearchKeyword('pgu'), ['pgu']);
+
+    // 粘连的线别 + 中文 & 中文 + 线别
+    assert.deepEqual(tokenizeSearchKeyword('rg自由'), ['rg', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('rg 自由'), ['rg', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('mb自由'), ['mb', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('mb 自由'), ['mb', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('mr魂自由'), ['mr魂', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('mr魂 自由'), ['mr魂', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('自由rg'), ['自由', 'rg']);
+    assert.deepEqual(tokenizeSearchKeyword('pg强袭'), ['pg', '强袭']);
+    assert.deepEqual(tokenizeSearchKeyword('mgsd自由'), ['mgsd', '自由']);
+    assert.deepEqual(tokenizeSearchKeyword('pgu元祖'), ['pgu', '元祖']);
+
+    // 粘连与空格分隔的线别 + 编号（含 00 保留拆分）
+    assert.deepEqual(tokenizeSearchKeyword('rg01'), ['rg', '01']);
+    assert.deepEqual(tokenizeSearchKeyword('rg1'), ['rg', '1']);
+    assert.deepEqual(tokenizeSearchKeyword('rg#01'), ['rg', '#01']);
+    assert.deepEqual(tokenizeSearchKeyword('rg 01'), ['rg', '01']);
+    assert.deepEqual(tokenizeSearchKeyword('rg #01'), ['rg', '#01']);
+    assert.deepEqual(tokenizeSearchKeyword('rg14'), ['rg', '14']);
+    assert.deepEqual(tokenizeSearchKeyword('rg #14'), ['rg', '#14']);
+    assert.deepEqual(tokenizeSearchKeyword('robot魂58'), ['robot魂', '58']);
+    assert.deepEqual(tokenizeSearchKeyword('robot魂 58'), ['robot魂', '58']);
+    assert.deepEqual(tokenizeSearchKeyword('hguc001'), ['hguc', '001']);
+    assert.deepEqual(tokenizeSearchKeyword('pg12'), ['pg', '12']);
+    assert.deepEqual(tokenizeSearchKeyword('pg 12'), ['pg', '12']);
+    assert.deepEqual(tokenizeSearchKeyword('rg00'), ['rg', '00']);
+    assert.deepEqual(tokenizeSearchKeyword('mb00'), ['mb', '00']);
+
+    // 不拆分机体型号编码
+    assert.deepEqual(tokenizeSearchKeyword('RX-78-2'), ['RX-78-2']);
+    assert.deepEqual(tokenizeSearchKeyword('ZGMF-X10A'), ['ZGMF-X10A']);
+    assert.deepEqual(tokenizeSearchKeyword('RGZ-91B'), ['RGZ-91B']);
+    assert.deepEqual(tokenizeSearchKeyword('MBF-P02'), ['MBF-P02']);
+    assert.deepEqual(tokenizeSearchKeyword('rg ZGMF-X10A'), ['rg', 'ZGMF-X10A']);
+  });
+
+  it('builds safe multi-token, synonym, serial, and strict modelCode=equals where clauses without false positives', async () => {
+    /** 递归断言任意嵌套 where 条件中的所有 modelCode 子句均只使用 equals（绝不使用 contains） */
+    function assertModelCodeEqualsOnly(node) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) assertModelCodeEqualsOnly(item);
+        return;
+      }
+      if ('modelCode' in node) {
+        assert.equal(node.modelCode?.contains, undefined);
+        assert.equal(typeof node.modelCode?.equals, 'string');
+      }
+      for (const value of Object.values(node)) {
+        if (value && typeof value === 'object') {
+          assertModelCodeEqualsOnly(value);
+        }
+      }
+    }
+
+    /** 模拟 MySQL 大小写不敏感匹配以验证 where 子句语义（防止 1/144 或 #10-#19 误命中） */
+    function matchesPrismaWhere(product, where) {
+      if (!where) return true;
+      if (where.AND) {
+        const list = Array.isArray(where.AND) ? where.AND : [where.AND];
+        if (!list.every((clause) => matchesPrismaWhere(product, clause))) return false;
+      }
+      if (where.OR) {
+        if (!where.OR.some((clause) => matchesPrismaWhere(product, clause))) return false;
+      }
+      for (const field of ['name', 'series', 'modelCode', 'barcode']) {
+        const cond = where[field];
+        if (!cond) continue;
+        const val = typeof product[field] === 'string' ? product[field].toLowerCase() : '';
+        if (cond.contains !== undefined && !val.includes(cond.contains.toLowerCase())) {
+          return false;
+        }
+        if (cond.endsWith !== undefined && !val.endsWith(cond.endsWith.toLowerCase())) {
+          return false;
+        }
+        if (cond.equals !== undefined && val !== cond.equals.toLowerCase()) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const catalogFixtures = [
+      {
+        id: 'rg-01',
+        name: 'RG 1/144 #01 RX-78-2 高达',
+        series: 'RG 1/144',
+        modelCode: 'RX-78-2',
+        barcode: null,
+      },
+      {
+        id: 'rg-05-freedom',
+        name: 'RG 1/144 #05 自由高达',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+      },
+      {
+        id: 'rg-10-z',
+        name: 'RG 1/144 #10 Z高达',
+        series: 'RG 1/144',
+        modelCode: 'MSZ-006',
+        barcode: null,
+      },
+      {
+        id: 'rg-14-sf',
+        name: 'RG 1/144 #14 强袭自由高达',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-X20A',
+        barcode: null,
+      },
+      {
+        id: 'rg-18-00r',
+        name: 'RG 1/144 #18 00 RAISER',
+        series: 'RG 1/144',
+        modelCode: 'GN-0000+GNR-010',
+        barcode: null,
+      },
+      {
+        id: 'rg-19-astray',
+        name: 'RG 1/144 #19 异端高达红色机',
+        series: 'RG 1/144',
+        modelCode: 'MBF-P02',
+        barcode: null,
+      },
+      {
+        id: 'pg-strike',
+        name: 'PG 1/60 GAT-X105 强袭高达',
+        series: 'PG 1/60',
+        modelCode: 'GAT-X105',
+        barcode: null,
+      },
+      {
+        id: 'pg-12-astray',
+        name: 'PG 1/60 PG12 MBF-P02 异端高达红色机',
+        series: 'PG 1/60',
+        modelCode: 'MBF-P02',
+        barcode: null,
+      },
+      {
+        id: 'pg-1-custom',
+        name: 'PG 1/60 RX-78-2 高达改造套装#1 透明身体&光剑',
+        series: 'PG 1/60 扩展装备',
+        modelCode: null,
+        barcode: null,
+      },
+      {
+        id: 'pgu-rx78',
+        name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+        series: 'PG UNLEASHED 1/60',
+        modelCode: 'RX-78-2',
+        barcode: null,
+      },
+      {
+        id: 'mgsd-freedom',
+        name: 'MGSD ZGMF-X10A 自由高达',
+        series: 'MGSD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+      },
+      {
+        id: 'mb-freedom',
+        name: 'METAL BUILD 自由高达',
+        series: 'METAL BUILD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+      },
+      {
+        id: 'mb-00-7s',
+        name: 'METAL BUILD 00七剑高达',
+        series: 'METAL BUILD',
+        modelCode: 'GN-0000GNHW/7S',
+        barcode: null,
+      },
+      {
+        id: 'mr-sf',
+        name: 'METAL ROBOT魂 强袭自由高达',
+        series: 'METAL ROBOT魂',
+        modelCode: 'ZGMF-X20A',
+        barcode: null,
+      },
+      {
+        id: 'robot-58',
+        name: 'ROBOT魂 #58 高达试作1号机',
+        series: 'ROBOT魂',
+        modelCode: 'RX-78GP01',
+        barcode: null,
+      },
+      {
+        id: 'hguc-001',
+        name: 'HGUC 1/144 #001 钢加农',
+        series: 'HGUC 1/144',
+        modelCode: 'RX-77-2',
+        barcode: null,
+      },
+      {
+        id: 'mg-freedom',
+        name: 'MG 1/100 自由高达 Ver.2.0',
+        series: 'MG 1/100',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+      },
+    ];
+
+    const semanticExpectations = [
+      // Grade + CJK / CJK + Grade / 同义词逐词展开
+      { keyword: 'rg自由', expectedIds: ['rg-05-freedom', 'rg-14-sf'] },
+      { keyword: 'rg 自由', expectedIds: ['rg-05-freedom', 'rg-14-sf'] },
+      { keyword: '自由rg', expectedIds: ['rg-05-freedom', 'rg-14-sf'] },
+      { keyword: 'mb自由', expectedIds: ['mb-freedom'] },
+      { keyword: 'mb 自由', expectedIds: ['mb-freedom'] },
+      { keyword: 'mr魂自由', expectedIds: ['mr-sf'] },
+      { keyword: 'mr魂 自由', expectedIds: ['mr-sf'] },
+      { keyword: 'pg强袭', expectedIds: ['pg-strike'] },
+      { keyword: 'mgsd自由', expectedIds: ['mgsd-freedom'] },
+      { keyword: 'pgu元祖', expectedIds: ['pgu-rx78'] },
+      // Grade + Serial（精准命中，不误命中 1/144 或 #10–#19）
+      { keyword: 'rg01', expectedIds: ['rg-01'] },
+      { keyword: 'rg1', expectedIds: ['rg-01'] },
+      { keyword: 'rg 01', expectedIds: ['rg-01'] },
+      { keyword: 'rg #01', expectedIds: ['rg-01'] },
+      { keyword: 'rg#01', expectedIds: ['rg-01'] },
+      { keyword: 'rg14', expectedIds: ['rg-14-sf'] },
+      { keyword: 'rg #14', expectedIds: ['rg-14-sf'] },
+      { keyword: 'robot魂58', expectedIds: ['robot-58'] },
+      { keyword: 'robot魂 58', expectedIds: ['robot-58'] },
+      { keyword: 'hguc001', expectedIds: ['hguc-001'] },
+      { keyword: 'pg12', expectedIds: ['pg-12-astray'] },
+      { keyword: 'pg 12', expectedIds: ['pg-12-astray'] },
+      { keyword: 'pg1', expectedIds: ['pg-1-custom'] },
+      // 00 非编号（Gundam 00 保持普通词元匹配）
+      { keyword: 'rg00', expectedIds: ['rg-18-00r'] },
+      { keyword: 'mb00', expectedIds: ['mb-00-7s'] },
+      // 精确机体型号
+      { keyword: 'RX-78-2', expectedIds: ['rg-01', 'pg-1-custom', 'pgu-rx78'] },
+      {
+        keyword: 'ZGMF-X10A',
+        expectedIds: ['rg-05-freedom', 'mgsd-freedom', 'mb-freedom', 'mg-freedom'],
+      },
+      { keyword: 'rg ZGMF-X10A', expectedIds: ['rg-05-freedom'] },
+    ];
+
+    for (const { keyword, expectedIds } of semanticExpectations) {
+      const where = buildKeywordWhereClause(keyword);
+      assert.ok(where, `expected where clause for "${keyword}"`);
+      assertModelCodeEqualsOnly(where);
+
+      const matchedIds = catalogFixtures
+        .filter((item) => matchesPrismaWhere(item, where))
+        .map((item) => item.id);
+      assert.deepEqual(matchedIds, expectedIds, `keyword="${keyword}" mismatch`);
+    }
+
+    // 显式验证通过 ProductsService.search 传入多 token 时也保持 modelCode 严格 equals
+    for (const keyword of ['RX-78-2', 'ZGMF-X10A', 'rg ZGMF-X10A', 'rg01', 'mb自由', 'pg12']) {
+      const prisma = createTwoStagePrismaMock([
+        makeProductRecord({
+          id: 'p1',
+          listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+        }),
+      ]);
+      const service = new ProductsService(prisma, createMemoryRedis());
+      await service.search({ keyword });
+      assertModelCodeEqualsOnly(prisma.findManyCalls[0].where);
+    }
+
+    // 显式验证 rg00 不生成 #00 编号子句，而是普通 token 00
+    const rg00Where = buildKeywordWhereClause('rg00');
+    const rg00SecondTokenOr = rg00Where.OR[0].AND[1].OR;
+    assert.deepEqual(rg00SecondTokenOr, [
+      { name: { contains: '00' } },
+      { series: { contains: '00' } },
+      { modelCode: { equals: '00' } },
+      { barcode: { equals: '00' } },
+    ]);
+
+    // 显式验证 pg12 包含 #12 / #012 / PG12 边界匹配子句
+    const pg12Where = buildKeywordWhereClause('pg12');
+    const pg12SecondTokenOr = pg12Where.OR[0].AND[1].OR;
+    assert.deepEqual(pg12SecondTokenOr, [
+      { name: { contains: '#12 ' } },
+      { name: { endsWith: '#12' } },
+      { name: { contains: '#012 ' } },
+      { name: { endsWith: '#012' } },
+      { name: { contains: 'PG12 ' } },
+      { name: { endsWith: 'PG12' } },
+    ]);
   });
 });
 
