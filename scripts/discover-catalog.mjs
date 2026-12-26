@@ -5,8 +5,19 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_API_URL = 'http://127.0.0.1:3000/api/v1';
 const DEFAULT_LIMIT = 10;
 const DEFAULT_DELAY_MS = 400;
+const MAX_SKU_LIMIT = 2000;
+const MAX_OFFSET = 100_000;
 export const DEFAULT_PDD_CONSERVATIVE_LIMIT = 10;
 export const DEFAULT_PDD_CONSERVATIVE_DELAY_MS = 1200;
+const SERIES_FILTER_ALIASES = new Map([
+  ['mb', ['mb', 'metal build']],
+  ['mr', ['mr', 'metal robot魂', 'metal robot spirits']],
+  ['mr魂', ['mr魂', 'metal robot魂', 'metal robot spirits']],
+  ['robot魂', ['robot魂', 'robot spirits']],
+  ['soc', ['soc', '超合金魂', 'soul of chogokin']],
+  ['gffmc', ['gffmc', 'metal composite']],
+  ['pgu', ['pgu', 'pg unleashed']],
+]);
 const DEFAULT_TIMEOUT_MS = 30_000;
 // 后端 SearchProductsDto 限制 pageSize 最大为 50（MAX_PAGE_SIZE）
 const PRODUCTS_PAGE_SIZE = 50;
@@ -34,23 +45,29 @@ export const DISCOVER_HELP_TEXT = [
   '用法: npm run db:discover -- [options]',
   '',
   '选项:',
-  '  --apply                 实际落库（默认 dry-run 演练，不写数据库）',
-  '  --limit <1..50>         全平台默认每关键词检索条数（默认 10）',
-  '  --taobao-limit <0..50>  覆盖淘宝单次检索条数（0 表示跳过淘宝；默认沿用 --limit）',
-  '  --pdd-limit <0..50>     覆盖拼多多单次检索条数（0 表示跳过拼多多；省略时保守封顶 min(--limit, 10)）',
-  '  --delay <0..60000>      目标关键词间基础间隔毫秒数（默认 400）',
-  '  --pdd-delay <0..60000>  拼多多启用时的目标间最小间隔毫秒数',
-  '  --keyword <text>        仅检索单个关键词（不传则遍历全部标准商品）',
-  '  --api-url <url>         后端 API 根地址（默认 http://127.0.0.1:3000/api/v1）',
-  '  -h, --help              显示此帮助信息',
+  '  --apply                    实际落库（默认 dry-run 演练，不写数据库）',
+  '  --limit <1..50>            全平台默认每关键词检索条数（默认 10）',
+  '  --taobao-limit <0..50>     覆盖淘宝单次检索条数（0 表示跳过淘宝；默认沿用 --limit）',
+  '  --pdd-limit <0..50>        覆盖拼多多单次检索条数（0 表示跳过拼多多；省略时保守封顶 min(--limit, 10)）',
+  '  --delay <0..60000>         目标关键词间基础间隔毫秒数（默认 400）',
+  '  --delay-ms <0..60000>      --delay 的别名，保留 --pdd-delay 优先级规则',
+  '  --pdd-delay <0..60000>     拼多多启用时的目标间最小间隔毫秒数',
+  '  --max-skus <1..2000>       过滤与偏移后单次最多处理的目标 SKU 数（别名 --sku-limit）',
+  '  --sku-limit <1..2000>      --max-skus 的别名',
+  '  --offset <0..100000>       跳过前 N 个过滤后的目标 SKU（用于分批续跑，默认 0）',
+  '  --only-empty               仅处理当前无有效报价的 SKU（offerCount=0 或最低价为空）',
+  '  --series <name1,name2>     按系列/分类/名称过滤（逗号分隔，大小写不敏感，如 MGSD,PG,MR魂,MB）',
+  '  --keyword <text>           仅检索单个关键词（不传则遍历全部标准商品）',
+  '  --api-url <url>            后端 API 根地址（默认 http://127.0.0.1:3000/api/v1）',
+  '  -h, --help                 显示此帮助信息',
   '',
   '按平台限流与延迟优先级说明:',
   '  1. 淘宝条数: --taobao-limit > --limit（默认 10）。',
   '  2. 拼多多条数: --pdd-limit > min(--limit, 10)（避免高 --limit 触发 PDD 限流）。',
   '  3. 目标间隔 (ms):',
-  '     - 若 --pdd-limit 0（跳过拼多多），仅使用 --delay（默认 400ms）。',
-  '     - 若启用拼多多且显式指定 --pdd-delay，取 max(--delay, --pdd-delay)。',
-  '     - 若启用拼多多且省略 --pdd-delay：显式指定 --delay 时沿用 --delay；两者均省略时使用保守默认 1200ms。',
+  '     - 若 --pdd-limit 0（跳过拼多多），仅使用 --delay / --delay-ms（默认 400ms）。',
+  '     - 若启用拼多多且显式指定 --pdd-delay，取 max(--delay/--delay-ms, --pdd-delay)。',
+  '     - 若启用拼多多且省略 --pdd-delay：显式指定 --delay/--delay-ms 时沿用之；均省略时使用保守默认 1200ms。',
 ].join('\n');
 
 /**
@@ -173,6 +190,20 @@ function parseBoundedInt(raw, min, max, label) {
   return parsed;
 }
 
+function parseSeriesList(raw, label) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw new Error(`参数 ${label} 缺少非空系列值`);
+  }
+  const parsed = String(raw)
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parsed.length === 0) {
+    throw new Error(`参数 ${label} 至少需要一个非空系列名称，收到: ${raw}`);
+  }
+  return parsed;
+}
+
 export function parseArgs(argv) {
   const options = {
     help: false,
@@ -183,6 +214,10 @@ export function parseArgs(argv) {
     delay: DEFAULT_DELAY_MS,
     delayExplicit: false,
     pddDelay: undefined,
+    maxSkus: undefined,
+    offset: 0,
+    onlyEmpty: false,
+    series: [],
     apiUrl: DEFAULT_API_URL,
     keyword: '',
   };
@@ -216,6 +251,12 @@ export function parseArgs(argv) {
     } else if (token.startsWith('--delay=')) {
       options.delay = parseBoundedInt(token.slice('--delay='.length), 0, 60_000, '--delay');
       options.delayExplicit = true;
+    } else if (token === '--delay-ms') {
+      options.delay = parseBoundedInt(argv[++i], 0, 60_000, '--delay-ms');
+      options.delayExplicit = true;
+    } else if (token.startsWith('--delay-ms=')) {
+      options.delay = parseBoundedInt(token.slice('--delay-ms='.length), 0, 60_000, '--delay-ms');
+      options.delayExplicit = true;
     } else if (token === '--pdd-delay') {
       options.pddDelay = parseBoundedInt(argv[++i], 0, 60_000, '--pdd-delay');
     } else if (token.startsWith('--pdd-delay=')) {
@@ -225,6 +266,39 @@ export function parseArgs(argv) {
         60_000,
         '--pdd-delay',
       );
+    } else if (token === '--max-skus') {
+      options.maxSkus = parseBoundedInt(argv[++i], 1, MAX_SKU_LIMIT, '--max-skus');
+    } else if (token.startsWith('--max-skus=')) {
+      options.maxSkus = parseBoundedInt(
+        token.slice('--max-skus='.length),
+        1,
+        MAX_SKU_LIMIT,
+        '--max-skus',
+      );
+    } else if (token === '--sku-limit') {
+      options.maxSkus = parseBoundedInt(argv[++i], 1, MAX_SKU_LIMIT, '--sku-limit');
+    } else if (token.startsWith('--sku-limit=')) {
+      options.maxSkus = parseBoundedInt(
+        token.slice('--sku-limit='.length),
+        1,
+        MAX_SKU_LIMIT,
+        '--sku-limit',
+      );
+    } else if (token === '--offset') {
+      options.offset = parseBoundedInt(argv[++i], 0, MAX_OFFSET, '--offset');
+    } else if (token.startsWith('--offset=')) {
+      options.offset = parseBoundedInt(
+        token.slice('--offset='.length),
+        0,
+        MAX_OFFSET,
+        '--offset',
+      );
+    } else if (token === '--only-empty') {
+      options.onlyEmpty = true;
+    } else if (token === '--series') {
+      options.series.push(...parseSeriesList(argv[++i], '--series'));
+    } else if (token.startsWith('--series=')) {
+      options.series.push(...parseSeriesList(token.slice('--series='.length), '--series'));
     } else if (token === '--api-url' && argv[i + 1]) {
       options.apiUrl = argv[++i].trim();
     } else if (token.startsWith('--api-url=')) {
@@ -499,6 +573,89 @@ export function resolveTargetProduct(keyword, products) {
   }
 
   return { productId: null, productName: null, reason: 'not_found' };
+}
+
+/**
+ * 判断商品是否当前无有效报价（兼容 GET /api/v1/products 的 ProductSummaryDto 及常见别名字段）
+ */
+export function isEmptyOfferProduct(item) {
+  if (!item || typeof item !== 'object') {
+    return true;
+  }
+  if (typeof item.offerCount === 'number' && Number.isFinite(item.offerCount)) {
+    return item.offerCount <= 0;
+  }
+  if (typeof item.listingCount === 'number' && Number.isFinite(item.listingCount)) {
+    return item.listingCount <= 0;
+  }
+  const lowest =
+    item.lowestCnyPriceCents ?? item.lowestPriceCents ?? item.lowestPrice ?? null;
+  return lowest === null || lowest === undefined;
+}
+
+/**
+ * 判断商品是否命中 --series 过滤条件（大小写不敏感，匹配 series / category / name，支持常见简称别名）
+ */
+export function matchesSeriesFilter(item, seriesFilters) {
+  if (!Array.isArray(seriesFilters) || seriesFilters.length === 0) {
+    return true;
+  }
+  const haystack = [item?.series, item?.category, item?.name]
+    .map((field) => normalizeLookupText(field))
+    .filter(Boolean);
+  if (haystack.length === 0) {
+    return false;
+  }
+
+  for (const rawTerm of seriesFilters) {
+    const normalizedTerm = normalizeLookupText(rawTerm);
+    if (!normalizedTerm) {
+      continue;
+    }
+    const candidates = SERIES_FILTER_ALIASES.get(normalizedTerm) ?? [normalizedTerm];
+    for (const candidate of candidates) {
+      if (haystack.some((text) => text.includes(candidate))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 对拉取的商品应用 --only-empty / --series 过滤，构建目标列表后应用 --offset / --max-skus 切片
+ */
+export function selectCatalogTargets(products, options = {}) {
+  const safeProducts = Array.isArray(products) ? products : [];
+  const onlyEmpty = Boolean(options?.onlyEmpty);
+  const series = Array.isArray(options?.series) ? options.series : [];
+  const offset =
+    Number.isInteger(options?.offset) && options.offset > 0 ? options.offset : 0;
+  const maxSkus =
+    Number.isInteger(options?.maxSkus) && options.maxSkus > 0 ? options.maxSkus : undefined;
+
+  const filteredProducts = safeProducts.filter((item) => {
+    if (onlyEmpty && !isEmptyOfferProduct(item)) {
+      return false;
+    }
+    if (series.length > 0 && !matchesSeriesFilter(item, series)) {
+      return false;
+    }
+    return true;
+  });
+
+  const allTargets = buildCatalogTargets(filteredProducts);
+  const afterOffset = offset > 0 ? allTargets.slice(offset) : allTargets;
+  const targets = maxSkus !== undefined ? afterOffset.slice(0, maxSkus) : afterOffset;
+
+  return {
+    totalFetched: safeProducts.length,
+    matchedProducts: filteredProducts.length,
+    totalTargets: allTargets.length,
+    targets,
+    offset,
+    maxSkus,
+  };
 }
 
 /**
@@ -866,7 +1023,15 @@ export async function runDiscover(options, deps = {}) {
     ];
   } else {
     const products = await fetchProducts(options.apiUrl);
-    targets = buildCatalogTargets(products);
+    const selection = selectCatalogTargets(products, options);
+    targets = selection.targets;
+    const seriesLabel =
+      Array.isArray(options.series) && options.series.length > 0
+        ? options.series.join(',')
+        : 'ALL';
+    log(
+      `[db:discover] 目标筛选: fetched=${selection.totalFetched} matched=${selection.matchedProducts} targets=${selection.totalTargets} selected=${targets.length} onlyEmpty=${Boolean(options.onlyEmpty)} series=${seriesLabel} offset=${selection.offset} maxSkus=${selection.maxSkus ?? 'ALL'}`,
+    );
   }
 
   if (targets.length === 0) {

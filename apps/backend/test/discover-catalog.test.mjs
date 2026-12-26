@@ -13,11 +13,14 @@ import {
   formatDiscoverRow,
   formatDiscoverSummary,
   formatPlatformStatusInline,
+  isEmptyOfferProduct,
+  matchesSeriesFilter,
   parseArgs,
   resolveEffectivePlatformConfig,
   resolveTargetProduct,
   runDiscover,
   sanitizeCliError,
+  selectCatalogTargets,
 } from '../../../scripts/discover-catalog.mjs';
 
 function makeMatchedEntry(productId, offerKey = 'TAOBAO:1001') {
@@ -854,6 +857,203 @@ describe('discover-catalog CLI per-platform flags and byPlatform observability',
     assert.match(
       lines[2],
       /^PINDUODUO \| 0 \| 1 \| 2 \| 0 \| 0 \| DUO_ID_RESTRICTED\(1: \[50001\/40009\].*\), skip:CIRCUIT_OPEN_DUO_LIMIT\(2\)$/,
+    );
+  });
+});
+
+describe('discover-catalog canary and batching CLI filters', () => {
+  it('parses and validates --max-skus, --sku-limit, --offset, --only-empty, --series, and --delay-ms', () => {
+    const parsed = parseArgs([
+      '--max-skus',
+      '20',
+      '--offset',
+      '5',
+      '--only-empty',
+      '--series',
+      'MGSD, PG, MR魂',
+      '--delay-ms',
+      '1500',
+    ]);
+    assert.equal(parsed.maxSkus, 20);
+    assert.equal(parsed.offset, 5);
+    assert.equal(parsed.onlyEmpty, true);
+    assert.deepEqual(parsed.series, ['MGSD', 'PG', 'MR魂']);
+    assert.equal(parsed.delay, 1500);
+    assert.equal(parsed.delayExplicit, true);
+
+    const parsedEquals = parseArgs([
+      '--sku-limit=12',
+      '--offset=0',
+      '--series=MB,METAL BUILD',
+      '--delay-ms=800',
+      '--pdd-delay=2000',
+    ]);
+    assert.equal(parsedEquals.maxSkus, 12);
+    assert.equal(parsedEquals.offset, 0);
+    assert.deepEqual(parsedEquals.series, ['MB', 'METAL BUILD']);
+    assert.equal(parsedEquals.delay, 800);
+    assert.equal(parsedEquals.delayExplicit, true);
+
+    // --delay-ms 保留 --pdd-delay 优先级规则
+    const effWithPdd = resolveEffectivePlatformConfig(parsedEquals);
+    assert.equal(effWithPdd.effectiveDelay, 2000);
+
+    const effNoPdd = resolveEffectivePlatformConfig(
+      parseArgs(['--delay-ms', '600', '--pdd-limit', '0', '--pdd-delay', '2500']),
+    );
+    assert.equal(effNoPdd.effectiveDelay, 600);
+
+    // 帮助文档包含全部新增参数
+    assert.match(DISCOVER_HELP_TEXT, /--max-skus/);
+    assert.match(DISCOVER_HELP_TEXT, /--sku-limit/);
+    assert.match(DISCOVER_HELP_TEXT, /--offset/);
+    assert.match(DISCOVER_HELP_TEXT, /--only-empty/);
+    assert.match(DISCOVER_HELP_TEXT, /--series/);
+    assert.match(DISCOVER_HELP_TEXT, /--delay-ms/);
+
+    // 边界与非法值校验
+    assert.throws(() => parseArgs(['--max-skus', '0']), /--max-skus/);
+    assert.throws(() => parseArgs(['--max-skus', '2001']), /--max-skus/);
+    assert.throws(() => parseArgs(['--sku-limit', 'abc']), /--sku-limit/);
+    assert.throws(() => parseArgs(['--offset', '-1']), /--offset/);
+    assert.throws(() => parseArgs(['--offset', '100001']), /--offset/);
+    assert.throws(() => parseArgs(['--delay-ms', '-1']), /--delay-ms/);
+    assert.throws(() => parseArgs(['--delay-ms', '60001']), /--delay-ms/);
+    assert.throws(() => parseArgs(['--series']), /--series/);
+    assert.throws(() => parseArgs(['--series', ' , , ']), /--series/);
+  });
+
+  it('filters by --only-empty and --series (case-insensitive + aliases) and applies --offset / --max-skus', () => {
+    const products = [
+      {
+        id: 'p-mgsd-1',
+        name: 'MGSD 自由高达',
+        series: 'MGSD',
+        category: 'GUNDAM',
+        offerCount: 0,
+        lowestCnyPriceCents: null,
+      },
+      {
+        id: 'p-mgsd-2',
+        name: 'MGSD 巴巴托斯',
+        series: 'MGSD',
+        category: 'GUNDAM',
+        offerCount: 3,
+        lowestCnyPriceCents: 24500,
+      },
+      {
+        id: 'p-pg-1',
+        name: 'PG UNLEASHED 1/60 RX-78-2 元祖高达',
+        series: 'PG',
+        category: 'GUNDAM',
+        listingCount: 0,
+      },
+      {
+        id: 'p-pg-2',
+        name: 'PG 1/60 独角兽高达',
+        series: 'PG',
+        category: 'GUNDAM',
+        lowestPrice: null,
+      },
+      {
+        id: 'p-mr-1',
+        name: 'METAL ROBOT魂 强袭自由高达二式',
+        series: 'METAL ROBOT魂',
+        category: 'GUNDAM',
+        offerCount: 0,
+        lowestCnyPriceCents: null,
+      },
+      {
+        id: 'p-mb-1',
+        name: 'METAL BUILD 异端高达红色机改',
+        series: 'METAL BUILD',
+        category: 'GUNDAM',
+        offerCount: 0,
+        lowestCnyPriceCents: null,
+      },
+      {
+        id: 'p-rg-1',
+        name: 'RG 1/144 ν高达',
+        series: 'RG',
+        category: 'GUNDAM',
+        offerCount: 0,
+        lowestCnyPriceCents: null,
+      },
+    ];
+
+    assert.equal(isEmptyOfferProduct(products[0]), true);
+    assert.equal(isEmptyOfferProduct(products[1]), false);
+    assert.equal(isEmptyOfferProduct(products[2]), true);
+    assert.equal(isEmptyOfferProduct(products[3]), true);
+
+    assert.equal(matchesSeriesFilter(products[4], ['mr魂']), true);
+    assert.equal(matchesSeriesFilter(products[5], ['mb']), true);
+    assert.equal(matchesSeriesFilter(products[0], ['mgsd', 'pg']), true);
+    assert.equal(matchesSeriesFilter(products[6], ['mgsd', 'pg']), false);
+
+    // 组合过滤 + 偏移 + 截断：--only-empty --series MGSD,PG --offset 1 --max-skus 1
+    const selection = selectCatalogTargets(products, {
+      onlyEmpty: true,
+      series: ['mgsd', 'PG'],
+      offset: 1,
+      maxSkus: 1,
+    });
+    assert.equal(selection.totalFetched, 7);
+    assert.equal(selection.matchedProducts, 3);
+    assert.equal(selection.totalTargets, 3);
+    assert.equal(selection.targets.length, 1);
+    assert.equal(selection.targets[0].targetProductId, 'p-pg-1');
+  });
+
+  it('prints execution filter summary and processes only sliced targets in runDiscover', async () => {
+    const logs = [];
+    const calledKeywords = [];
+
+    const options = parseArgs([
+      '--only-empty',
+      '--series',
+      'MGSD,PG',
+      '--offset',
+      '1',
+      '--max-skus',
+      '1',
+      '--delay-ms',
+      '0',
+      '--pdd-limit',
+      '0',
+    ]);
+
+    const result = await runDiscover(options, {
+      adminToken: 'tok',
+      fetchAllProducts: async () => [
+        { id: 'p-1', name: 'MGSD 自由高达', series: 'MGSD', category: 'GUNDAM', offerCount: 0 },
+        { id: 'p-2', name: 'MGSD 巴巴托斯', series: 'MGSD', category: 'GUNDAM', offerCount: 2 },
+        { id: 'p-3', name: 'PG 独角兽高达', series: 'PG', category: 'GUNDAM', offerCount: 0 },
+        { id: 'p-4', name: 'PG 强袭自由', series: 'PG', category: 'GUNDAM', offerCount: 0 },
+      ],
+      discoverKeyword: async (_apiUrl, _token, keyword) => {
+        calledKeywords.push(keyword);
+        return {
+          totalInput: 5,
+          matched: [makeMatchedEntry('p-3', 'TAOBAO:1')],
+          persistedCount: 0,
+          coversUpdated: 0,
+        };
+      },
+      log: (line) => logs.push(line),
+      warn: () => {},
+      error: () => {},
+    });
+
+    assert.deepEqual(calledKeywords, ['PG 独角兽高达']);
+    assert.equal(result.targets.length, 1);
+    assert.equal(result.totals.targets, 1);
+    assert.ok(
+      logs.some((line) =>
+        line.includes(
+          '[db:discover] 目标筛选: fetched=4 matched=3 targets=3 selected=1 onlyEmpty=true series=MGSD,PG offset=1 maxSkus=1',
+        ),
+      ),
     );
   });
 });
