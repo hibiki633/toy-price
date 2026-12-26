@@ -59,6 +59,7 @@ export const DISCOVER_HELP_TEXT = [
   '  --series <name1,name2>     按系列/分类/名称过滤（逗号分隔，大小写不敏感，如 MGSD,PG,MR魂,MB）',
   '  --keyword <text>           仅检索单个关键词（不传则遍历全部标准商品）',
   '  --api-url <url>            后端 API 根地址（默认 http://127.0.0.1:3000/api/v1）',
+  '  -v, --verbose              输出每条报价的匹配/过滤/未命中明细（便于排查）',
   '  -h, --help                 显示此帮助信息',
   '',
   '按平台限流与延迟优先级说明:',
@@ -208,6 +209,7 @@ export function parseArgs(argv) {
   const options = {
     help: false,
     apply: false,
+    verbose: false,
     limit: DEFAULT_LIMIT,
     taobaoLimit: undefined,
     pddLimit: undefined,
@@ -226,6 +228,8 @@ export function parseArgs(argv) {
     const token = argv[i];
     if (token === '--help' || token === '-h') {
       options.help = true;
+    } else if (token === '--verbose' || token === '-v') {
+      options.verbose = true;
     } else if (token === '--apply') {
       options.apply = true;
     } else if (token === '--limit') {
@@ -944,6 +948,122 @@ export function formatDiscoverRow(target, breakdown, byPlatform) {
   return inlinePlatforms ? `${base} | ${inlinePlatforms}` : base;
 }
 
+function formatVerbosePrice(entry) {
+  const cnyPriceCents = entry?.cnyPriceCents;
+  if (typeof cnyPriceCents === 'number' && Number.isFinite(cnyPriceCents)) {
+    return (cnyPriceCents / 100).toFixed(2);
+  }
+  const amount = entry?.offer?.originalPriceAmount;
+  if (typeof amount === 'number' && Number.isFinite(amount)) {
+    const currency = entry?.offer?.currency;
+    if (!currency || currency === 'CNY') {
+      return (amount / 100).toFixed(2);
+    }
+    return `${amount} ${currency}`;
+  }
+  return 'N/A';
+}
+
+function formatVerboseTitle(offer) {
+  const raw = typeof offer?.title === 'string' ? offer.title.replace(/\s+/g, ' ').trim() : '';
+  return raw || '(无标题)';
+}
+
+function formatVerbosePlatform(offer) {
+  const platform = typeof offer?.platform === 'string' ? offer.platform.trim() : '';
+  if (!platform) {
+    return 'UNKNOWN';
+  }
+  return PLATFORM_SHORT_LABELS[platform] ?? platform;
+}
+
+function resolveVerboseProductLabel(productId, productNameById) {
+  const id = normalizeProductId(productId);
+  if (!id) {
+    return 'unknown';
+  }
+  if (productNameById instanceof Map && productNameById.has(id)) {
+    return productNameById.get(id);
+  }
+  return id;
+}
+
+function formatVerboseScore(score) {
+  return typeof score === 'number' && Number.isFinite(score) ? score.toFixed(2) : 'N/A';
+}
+
+function formatTopCandidateSuffix(classification, productNameById) {
+  const candidates = Array.isArray(classification?.candidates) ? classification.candidates : [];
+  if (candidates.length === 0) {
+    return '';
+  }
+  const top = candidates[0];
+  const label = resolveVerboseProductLabel(top?.productId, productNameById);
+  const score = formatVerboseScore(top?.score);
+  return ` | top=${label} (${score})`;
+}
+
+/**
+ * 格式化 --verbose 模式下的单目标报价明细（含 MATCHED / AMBIGUOUS / UNMATCHED / FILTERED）
+ */
+export function formatVerboseDetails(report, productNameById = new Map()) {
+  const lines = [];
+  const matched = Array.isArray(report?.matched) ? report.matched : [];
+  const ambiguous = Array.isArray(report?.ambiguous) ? report.ambiguous : [];
+  const unmatched = Array.isArray(report?.unmatched) ? report.unmatched : [];
+  const rejected = Array.isArray(report?.rejected) ? report.rejected : [];
+
+  for (const entry of matched) {
+    const platform = formatVerbosePlatform(entry?.offer);
+    const title = formatVerboseTitle(entry?.offer);
+    const price = formatVerbosePrice(entry);
+    const productLabel = resolveVerboseProductLabel(
+      entry?.classification?.productId,
+      productNameById,
+    );
+    const score = formatVerboseScore(entry?.classification?.score);
+    lines.push(
+      `  [${platform}] ${title} | price=${price} | status=MATCHED -> ${productLabel} (${score})`,
+    );
+  }
+
+  for (const entry of ambiguous) {
+    const platform = formatVerbosePlatform(entry?.offer);
+    const title = formatVerboseTitle(entry?.offer);
+    const price = formatVerbosePrice(entry);
+    const reason = entry?.classification?.reason || 'unknown';
+    const topSuffix = formatTopCandidateSuffix(entry?.classification, productNameById);
+    lines.push(
+      `  [${platform}] ${title} | price=${price} | status=AMBIGUOUS | reason=${reason}${topSuffix}`,
+    );
+  }
+
+  for (const entry of unmatched) {
+    const platform = formatVerbosePlatform(entry?.offer);
+    const title = formatVerboseTitle(entry?.offer);
+    const price = formatVerbosePrice(entry);
+    const reason = entry?.classification?.reason || 'unknown';
+    const topSuffix = formatTopCandidateSuffix(entry?.classification, productNameById);
+    lines.push(
+      `  [${platform}] ${title} | price=${price} | status=UNMATCHED | reason=${reason}${topSuffix}`,
+    );
+  }
+
+  for (const entry of rejected) {
+    const platform = formatVerbosePlatform(entry?.offer);
+    const title = formatVerboseTitle(entry?.offer);
+    const price = formatVerbosePrice(entry);
+    const reason = entry?.reason || 'filtered';
+    lines.push(`  [${platform}] ${title} | price=${price} | status=FILTERED | reason=${reason}`);
+  }
+
+  if (lines.length === 0) {
+    lines.push('  (无报价明细)');
+  }
+
+  return lines;
+}
+
 export function formatDiscoverSummary(totals, modeLabel) {
   const hasResolvedTargets = totals.resolvedTargets > 0;
   const targetMatchedStr = hasResolvedTargets ? String(totals.targetMatched) : 'unknown';
@@ -994,6 +1114,18 @@ export async function runDiscover(options, deps = {}) {
   );
 
   let targets;
+  const productNameById = new Map();
+  const indexProducts = (products) => {
+    if (!Array.isArray(products)) return;
+    for (const item of products) {
+      const id = normalizeProductId(item?.id);
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (id && name) {
+        productNameById.set(id, name);
+      }
+    }
+  };
+
   if (options.keyword) {
     const keyword = options.keyword.slice(0, MAX_KEYWORD_LENGTH).trim();
     if (!keyword) {
@@ -1004,6 +1136,7 @@ export async function runDiscover(options, deps = {}) {
     let resolved;
     try {
       const products = await fetchProducts(options.apiUrl);
+      indexProducts(products);
       resolved = resolveTargetProduct(keyword, products);
     } catch (error) {
       const message = sanitizeCliError(error);
@@ -1023,6 +1156,7 @@ export async function runDiscover(options, deps = {}) {
     ];
   } else {
     const products = await fetchProducts(options.apiUrl);
+    indexProducts(products);
     const selection = selectCatalogTargets(products, options);
     targets = selection.targets;
     const seriesLabel =
@@ -1095,6 +1229,11 @@ export async function runDiscover(options, deps = {}) {
       }
 
       log(formatDiscoverRow(target, breakdown, report?.byPlatform));
+      if (options.verbose) {
+        for (const detailLine of formatVerboseDetails(report, productNameById)) {
+          log(detailLine);
+        }
+      }
     } catch (error) {
       totals.failed += 1;
       const message = sanitizeCliError(error, 200);

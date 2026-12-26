@@ -13,6 +13,7 @@ import {
   formatDiscoverRow,
   formatDiscoverSummary,
   formatPlatformStatusInline,
+  formatVerboseDetails,
   isEmptyOfferProduct,
   matchesSeriesFilter,
   parseArgs,
@@ -1054,6 +1055,192 @@ describe('discover-catalog canary and batching CLI filters', () => {
           '[db:discover] 目标筛选: fetched=4 matched=3 targets=3 selected=1 onlyEmpty=true series=MGSD,PG offset=1 maxSkus=1',
         ),
       ),
+    );
+  });
+});
+
+describe('discover-catalog --verbose / -v option and detail formatting', () => {
+  it('parses --verbose and -v flags and documents them in help text', () => {
+    assert.equal(parseArgs([]).verbose, false);
+    assert.equal(parseArgs(['--verbose']).verbose, true);
+    assert.equal(parseArgs(['-v']).verbose, true);
+    assert.equal(parseArgs(['--keyword=RG自由高达', '--limit', '10', '--verbose']).verbose, true);
+    assert.match(DISCOVER_HELP_TEXT, /-v, --verbose/);
+  });
+
+  it('formats matched, ambiguous, unmatched, and filtered offers cleanly', () => {
+    const productNameById = new Map([
+      ['prod-rg-freedom', 'RG 1/144 自由高达'],
+      ['prod-mg-freedom', 'MG 1/100 自由高达 2.0'],
+    ]);
+
+    const report = {
+      totalInput: 4,
+      matched: [
+        {
+          offer: {
+            platform: 'TAOBAO',
+            title: '万代 RG 1/144 自由高达 现货',
+            originalPriceAmount: 13800,
+            currency: 'CNY',
+          },
+          cnyPriceCents: 13800,
+          classification: {
+            confidence: 'MATCHED',
+            productId: 'prod-rg-freedom',
+            score: 0.94,
+            reason: 'ok',
+            candidates: [{ productId: 'prod-rg-freedom', score: 0.94 }],
+          },
+        },
+      ],
+      ambiguous: [
+        {
+          offer: {
+            platform: 'PINDUODUO',
+            title: '万代 自由高达 拼装模型',
+            originalPriceAmount: 19900,
+            currency: 'CNY',
+          },
+          cnyPriceCents: 19900,
+          classification: {
+            confidence: 'AMBIGUOUS',
+            productId: null,
+            score: 0.72,
+            reason: 'ambiguous_margin',
+            candidates: [{ productId: 'prod-mg-freedom', score: 0.72 }],
+          },
+        },
+      ],
+      unmatched: [
+        {
+          offer: {
+            platform: 'TAOBAO',
+            title: '国产 自由高达 金属骨架配件',
+            originalPriceAmount: 6500,
+            currency: 'CNY',
+          },
+          cnyPriceCents: 6500,
+          classification: {
+            confidence: 'UNMATCHED',
+            productId: null,
+            score: 0.31,
+            reason: 'low_score',
+            candidates: [{ productId: 'prod-rg-freedom', score: 0.31 }],
+          },
+        },
+      ],
+      rejected: [
+        {
+          offer: {
+            platform: 'PINDUODUO',
+            title: '万代 RG 自由高达 定金 预售',
+            originalPriceAmount: 2000,
+            currency: 'CNY',
+          },
+          reason: 'non_full_payment:deposit',
+        },
+      ],
+    };
+
+    const lines = formatVerboseDetails(report, productNameById);
+    assert.equal(lines.length, 4);
+    assert.equal(
+      lines[0],
+      '  [TAOBAO] 万代 RG 1/144 自由高达 现货 | price=138.00 | status=MATCHED -> RG 1/144 自由高达 (0.94)',
+    );
+    assert.equal(
+      lines[1],
+      '  [PDD] 万代 自由高达 拼装模型 | price=199.00 | status=AMBIGUOUS | reason=ambiguous_margin | top=MG 1/100 自由高达 2.0 (0.72)',
+    );
+    assert.equal(
+      lines[2],
+      '  [TAOBAO] 国产 自由高达 金属骨架配件 | price=65.00 | status=UNMATCHED | reason=low_score | top=RG 1/144 自由高达 (0.31)',
+    );
+    assert.equal(
+      lines[3],
+      '  [PDD] 万代 RG 自由高达 定金 预售 | price=20.00 | status=FILTERED | reason=non_full_payment:deposit',
+    );
+
+    assert.deepEqual(formatVerboseDetails({}), ['  (无报价明细)']);
+  });
+
+  it('prints verbose details in runDiscover only when --verbose is enabled', async () => {
+    const mockReport = {
+      totalInput: 2,
+      matched: [
+        {
+          offer: {
+            platform: 'TAOBAO',
+            title: '万代 RG 自由高达 正版',
+            originalPriceAmount: 14500,
+            currency: 'CNY',
+          },
+          cnyPriceCents: 14500,
+          classification: {
+            confidence: 'MATCHED',
+            productId: 'p-rg-freedom',
+            score: 0.91,
+            reason: 'ok',
+            candidates: [],
+          },
+        },
+      ],
+      ambiguous: [],
+      unmatched: [],
+      rejected: [
+        {
+          offer: {
+            platform: 'PINDUODUO',
+            title: 'RG 自由高达 补款链接',
+            originalPriceAmount: 1000,
+            currency: 'CNY',
+          },
+          reason: 'non_full_payment:balance',
+        },
+      ],
+      persistedCount: 0,
+      coversUpdated: 0,
+    };
+
+    const verboseLogs = [];
+    await runDiscover(parseArgs(['--keyword=RG自由高达', '--delay=0', '--verbose']), {
+      adminToken: 'tok',
+      fetchAllProducts: async () => [{ id: 'p-rg-freedom', name: 'RG 1/144 自由高达' }],
+      discoverKeyword: async () => mockReport,
+      log: (line) => verboseLogs.push(line),
+      warn: () => {},
+      error: () => {},
+    });
+
+    assert.ok(
+      verboseLogs.some((line) =>
+        line.includes(
+          '  [TAOBAO] 万代 RG 自由高达 正版 | price=145.00 | status=MATCHED -> RG 1/144 自由高达 (0.91)',
+        ),
+      ),
+    );
+    assert.ok(
+      verboseLogs.some((line) =>
+        line.includes(
+          '  [PDD] RG 自由高达 补款链接 | price=10.00 | status=FILTERED | reason=non_full_payment:balance',
+        ),
+      ),
+    );
+
+    const quietLogs = [];
+    await runDiscover(parseArgs(['--keyword=RG自由高达', '--delay=0']), {
+      adminToken: 'tok',
+      fetchAllProducts: async () => [{ id: 'p-rg-freedom', name: 'RG 1/144 自由高达' }],
+      discoverKeyword: async () => mockReport,
+      log: (line) => quietLogs.push(line),
+      warn: () => {},
+      error: () => {},
+    });
+
+    assert.equal(
+      quietLogs.some((line) => line.includes('status=FILTERED') || line.includes('status=MATCHED')),
+      false,
     );
   });
 });
