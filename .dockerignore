@@ -34,7 +34,6 @@ apps/miniprogram
 apps/backend/test
 packages/*/test
 database/seed
-scripts
 infrastructure
 .github
 .agents

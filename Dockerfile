@@ -34,6 +34,8 @@ COPY --from=builder --chown=node:node /app/node_modules/.prisma node_modules/.pr
 COPY --from=builder --chown=node:node /app/packages/api-types/dist packages/api-types/dist
 COPY --from=builder --chown=node:node /app/packages/shared/dist packages/shared/dist
 COPY --from=builder --chown=node:node /app/apps/backend/dist apps/backend/dist
+COPY --chown=node:node scripts/ scripts/
+COPY --chown=node:node database/catalog/ database/catalog/
 
 USER node
 
