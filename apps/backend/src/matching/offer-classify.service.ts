@@ -48,6 +48,8 @@ const SEARCH_CACHE_PREFIX = 'products:search:';
 const DEFAULT_TAOBAO_BACKFILL_DELAY_MS = 250;
 const MAX_BACKFILL_KEYWORD_LENGTH = 100;
 const BACKFILL_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
+const BACKFILL_SERIAL_PREFIX_REGEX = /(?:^|\s)#\d{1,3}(?=\s|$)/g;
+const BACKFILL_PG_SERIAL_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
 const BACKFILL_BOX_SET_REGEX = /(?:端盒|整盒|整端)/;
 const BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
@@ -97,7 +99,10 @@ export function deriveTaobaoBackfillKeyword(product: TaobaoBackfillProductInput)
   const cleanedName = rawName
     ? stripPairedParentheses(rawName)
         .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
+        .replace(BACKFILL_SERIAL_PREFIX_REGEX, ' ')
         .replace(BACKFILL_EXCESS_PUNCTUATION_REGEX, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(BACKFILL_PG_SERIAL_REGEX, ' ')
         .replace(/(?:^|\s)[-_.]+(?=\s|$)/g, ' ')
         .replace(/\.{2,}/g, ' ')
         .replace(/\s+/g, ' ')
