@@ -63,10 +63,10 @@ export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   { grade: 'HGIBO', regex: /(?<![A-Z0-9])HGIBO(?![A-Z0-9])/gi },
   { grade: 'HGTWFM', regex: /(?<![A-Z0-9])HGTWFM(?![A-Z0-9])/gi },
   { grade: 'RE100', regex: /(?<![A-Z0-9])RE\s*[/-]?\s*100(?![0-9])/gi },
-  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)?(?![A-Z0-9])/gi },
-  { grade: 'MG', regex: /(?<![A-Z0-9])MG(?![A-Z0-9])/gi },
-  { grade: 'RG', regex: /(?<![A-Z0-9])RG(?![A-Z0-9])/gi },
-  { grade: 'HG', regex: /(?<![A-Z0-9])HG(?![A-Z0-9])/gi },
+  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U|\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
+  { grade: 'MG', regex: /(?<![A-Z0-9])MG(?:\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
+  { grade: 'RG', regex: /(?<![A-Z0-9])RG(?:\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
+  { grade: 'HG', regex: /(?<![A-Z0-9])HG(?:\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
   { grade: 'FM', regex: /(?<![A-Z0-9])FM(?![A-Z0-9])/gi },
   { grade: 'EG', regex: /(?<![A-Z0-9])EG(?![A-Z0-9])/gi },
   { grade: 'SD', regex: /(?<![A-Z0-9])SD(?![A-Z0-9])/gi },
@@ -164,15 +164,21 @@ export const GUNDAM_FLAG_PATTERNS: ReadonlyArray<{
   { flag: 'GUNDAM_BASE', regex: /高达基地|GUNDAM\s*BASE|基地限定/gi },
   { flag: 'PB', regex: /(?<![A-Z0-9])PB(?![A-Z0-9])|魂限|魂商店|网络限定|PREMIUM\s*BANDAI/gi },
   { flag: 'LIMITED', regex: /限定/, negateRegex: /非限定|非基地限定/ },
-  { flag: 'PLATED', regex: /电镀|镀金|镀银|电镜(?:红|金|银|蓝|色|版|涂装)?/g },
+  {
+    flag: 'PLATED',
+    regex:
+      /电镀(?:涂层)?|镀金|镀银|电镜(?:红|金|银|蓝|色|版|涂装)?|特殊涂层|特别涂层|铁血涂层|偏光涂层|(?<![A-Z0-9])(?:EXTRA\s*FINISH|MECHANICAL\s*CORE\s*PLATING|(?:GOLD|SILVER|CHROME|SPECIAL)\s*COATING|PLATED)(?![A-Z0-9])/gi,
+  },
   {
     flag: 'CLEAR_COLOR',
-    regex: /彩透|彩色透明|透明版|透明色|机械透明|(?<![A-Z0-9])CLEAR(?![A-Z0-9])/gi,
+    regex:
+      /彩透|彩色透明|透明配色(?:版)?|透明\s*VER\.?|透明机身|半透明|透明版|透明色|机械透明|(?<![A-Z0-9])CLEAR(?![A-Z0-9])/gi,
   },
   { flag: 'TITANIUM', regex: /钛合金|(?<![A-Z0-9])TITANIUM(?![A-Z0-9])/gi },
   {
     flag: 'METALLIC',
-    regex: /金属色|金属着色|金属涂装|珠光|明镜止水|(?<![A-Z0-9])METALLIC(?![A-Z0-9])/gi,
+    regex:
+      /金属色|金属着色|金属涂装|珠光|珍珠色|明镜止水|机械光泽注塑|光泽注塑|银耀配色|(?<![A-Z0-9])METALLIC(?![A-Z0-9])/gi,
   },
   { flag: 'GLOW', regex: /夜光|荧光/g },
   { flag: 'REISSUE', regex: /再版|再贩|再发|初版/g },
@@ -252,7 +258,56 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'FULL_ARMOR',
-    patterns: [/全装甲/g, /全武装/g, /(?<![A-Z0-9])FULL\s*ARMOR(?![A-Z0-9])/gi],
+    patterns: [
+      /全装甲/g,
+      /全武装/g,
+      /全装备(?=独角兽)/g,
+      /(?<![A-Z0-9])FULL\s*ARMOR(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'PERFECTIBILITY',
+    patterns: [/完美独角兽/g, /(?<![A-Z0-9])PERFECTIBILITY(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SWORD_IMPULSE',
+    patterns: [/巨剑型?脉冲/g, /(?<![A-Z0-9])SWORD\s*IMPULSE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'BLAST_IMPULSE',
+    patterns: [/轰击型?脉冲/g, /(?<![A-Z0-9])BLAST\s*IMPULSE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DESTINY_IMPULSE',
+    patterns: [/命运脉冲/g, /(?<![A-Z0-9])DESTINY\s*IMPULSE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'PERFECT_STRIKE',
+    patterns: [/完美强袭/g, /(?<![A-Z0-9])PERFECT\s*STRIKE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'HWS',
+    patterns: [/(?<![A-Z0-9])HWS(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'EW',
+    patterns: [/(?<![A-Z0-9])EW(?![A-Z0-9])/gi, /无尽的华尔兹/g, /掉毛/g],
+  },
+  {
+    key: 'TITANS',
+    patterns: [/提坦斯/g, /泰坦斯/g, /(?<![A-Z0-9])TITANS(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'AEUG',
+    patterns: [/奥古/g, /(?<![A-Z0-9])AEUG(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'WEAPON_PLUS',
+    patterns: [/武器追加版/g],
+  },
+  {
+    key: 'DASH_UNIT',
+    patterns: [/突进型装备/g],
   },
   {
     key: 'HIGH_MOBILITY',
@@ -263,8 +318,29 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [/重装(?:型|版|甲|备)?/g, /(?<![A-Z0-9])HEAVY\s*ARMS(?![A-Z0-9])/gi],
   },
   {
+    key: 'DOUBLE_FIN_FUNNEL_SET',
+    patterns: [/双翼状浮游炮装备型/g],
+  },
+  {
     key: 'DOUBLE_FIN_FUNNEL',
-    patterns: [/双浮游炮/g, /双翅片漏斗/g, /(?<![A-Z0-9])DOUBLE\s*FIN\s*FUNNEL(?![A-Z0-9])/gi],
+    patterns: [
+      /双翼状浮游炮/g,
+      /双浮游炮/g,
+      /双翅片漏斗/g,
+      /(?<![A-Z0-9])DOUBLE\s*FIN\s*FUNNEL(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'FULL_SABER',
+    patterns: [/全刃式/g, /(?<![A-Z0-9])FULL\s*SABER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'FULL_PACKAGE',
+    patterns: [/(?<![A-Z0-9])FULL\s*PACKAGE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'RED_DRAGON',
+    patterns: [/红龙(?:形态|改)?/g, /(?<![A-Z0-9])RED\s*DRAGON(?:ICS)?(?![A-Z0-9])/gi],
   },
   {
     key: 'HYPER_MEGA_BAZOOKA',
@@ -294,6 +370,26 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [],
     fallbackPatterns: [
       /浮游炮扩展/g,
+      /扩充特效零件/g,
+      /扩张套装/g,
+      /扩张单元/g,
+      /拓展装备/g,
+      /扩展套装/g,
+      /武器套装/g,
+      /武装套装/g,
+      /配件套装/g,
+      /选配套装/g,
+      /改造套装/g,
+      /装甲套装/g,
+      /炮击\/?剑装背包/g,
+      /闪电背包/g,
+      /高能米加粒子(?:发射器|炮)/g,
+      /超绝米加发射器/g,
+      /LED发光组件/gi,
+      /(?<![A-Z0-9])LED(?![A-Z0-9])/gi,
+      /武装装甲/g,
+      /豪华特典/g,
+      /用配件/g,
       /扩展包/g,
       /扩展单元/g,
       /膨胀单元/g,
@@ -397,9 +493,12 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'PLATED',
     patterns: [
-      /(?<![非无不])电镀(?:版|色|金|银)?/g,
+      /(?<![非无不])电镀(?:涂层|质感|版|色|金|银)?/g,
       /(?<![非无不])电镜(?:红|金|银|蓝|色|版|涂装)?/g,
       /(?<![非无不])镀[金银]/g,
+      /(?<![非无不])(?:特殊|特别|铁血|偏光)涂层/g,
+      /(?<![A-Z0-9])EXTRA\s*FINISH(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MECHANICAL\s*CORE\s*PLATING(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])(?:GOLD|SILVER|CHROME|SPECIAL)\s*COATING(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])PLATED(?![A-Z0-9])/gi,
     ],
@@ -409,6 +508,10 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [
       /(?<![非无不])彩色透明/g,
       /(?<![非无不])彩透(?:版|色)?/g,
+      /(?<![非无不])透明配色(?:版)?/g,
+      /(?<![非无不])透明\s*VER\.?/gi,
+      /(?<![非无不])透明机身/g,
+      /(?<![非无不])半透明/g,
       /(?<![非无不])透明[版色]/g,
       /(?<![非无不])机械透明/g,
       /(?<![A-Z0-9])(?:MECHANICAL\s*)?CLEAR\s*COLOR(?![A-Z0-9])/gi,
@@ -428,9 +531,101 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [
       /(?<![非无不])金属(?:着色|色|涂装|质感|光泽)/g,
       /(?<![非无不])珠光(?:色|版|涂装)?/g,
+      /(?<![非无不])珍珠色(?:版)?/g,
+      /(?<![非无不])机械光泽注塑/g,
+      /(?<![非无不])光泽注塑/g,
+      /(?<![非无不])银耀配色(?:版)?/g,
       /明镜止水/g,
       /(?<![A-Z0-9])METALLIC(?:\s*(?:COATING|COLOR|FINISH|GLOSS))?(?![A-Z0-9])/gi,
     ],
+  },
+  {
+    key: 'STARLIGHT_COATING',
+    patterns: [/(?<![非无不])星夜涂装(?:版)?/g],
+  },
+  {
+    key: 'VER_GCP',
+    patterns: [/(?<![A-Z0-9])VER\.?\s*GCP(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'VER_TWC',
+    patterns: [/(?<![A-Z0-9])VER\.?\s*TWC(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'GUNDAM_DOCKS',
+    patterns: [/高达动客/g, /(?<![A-Z0-9])GUNDAM\s*DOCKS?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'MASTERMIND_JAPAN',
+    patterns: [/(?<![A-Z0-9])MASTERMIND\s*JAPAN(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'BANDE_DESSINEE',
+    patterns: [/(?<![A-Z0-9])BANDE\s*DESSINEE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'HEINE',
+    patterns: [/海涅/g, /(?<![A-Z0-9])HEINE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SOUL_BLUE',
+    patterns: [/(?<![A-Z0-9])SOUL\s*BLUE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SOUL_RED',
+    patterns: [/(?<![A-Z0-9])SOUL\s*RED(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'FESTIVAL',
+    patterns: [/(?<![A-Z0-9])FESTIVAL\s*20\d{2}(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'STORE_LIMITED',
+    patterns: [/(?<![A-Z0-9])STORE\s*LIMITED(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'LIMITED_COLOR',
+    patterns: [/(?<![A-Z0-9])LIMITED\s*COLOR(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'REVIVAL',
+    patterns: [/(?<![A-Z0-9])REVIVAL(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'RE_COORDINATE',
+    patterns: [/(?<![A-Z0-9])RE\s*:\s*COORDINATE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'RE_PACKAGE',
+    patterns: [/(?<![A-Z0-9])RE\s*:\s*PACKAGE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'APEX_LEGENDS',
+    patterns: [/(?<![A-Z0-9])APEX\s*LEGENDS(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CONCEPT_2',
+    patterns: [/(?<![A-Z0-9])CONCEPT\s*2(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'VER_J',
+    patterns: [/(?<![A-Z0-9])VER\.?\s*J(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DEACTIVE_MODE',
+    patterns: [/V?PS装甲未启动(?:模式|形态)?/gi, /未启动(?:模式|形态)/g],
+  },
+  {
+    key: 'TRANS_AM',
+    patterns: [/(?<![A-Z0-9])TRANS-?AM(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'FINAL_BATTLE',
+    patterns: [/最终决战/g],
+  },
+  {
+    key: 'HYPER_MODE',
+    patterns: [/超级模式/g],
   },
   {
     key: 'ORIGINAL_COLOR',
@@ -462,6 +657,8 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
       /(?<![非无不])魂展限定?/g,
       /(?<![非无不])魂会场/g,
       /(?<![A-Z0-9])EVENT\s*(?:EXCLUSIVE|LIMITED)(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EXCLUSIVE\s*EDITION(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])METAL\s*BUILD\s*EXPO(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])EXPO\s*LIMITED(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])TAMASHII\s*NATIONS?\s*(?:20\d{2}|LIMITED|EXCLUSIVE)(?![A-Z0-9])/gi,
     ],
@@ -517,24 +714,24 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'HI_NU',
     patterns: [
-      /(?<![A-Z0-9])HI[\s-]*(?:[νΝ]|NU)(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])HI[\s-]*(?:[νΝV]|NU)(?![A-Z0-9])/gi,
       /海牛/g,
-      /(?<![A-Z0-9])RX-93-?[Vν]2(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX-93-?[VνΝ]-?2(?![A-Z0-9])/gi,
     ],
   },
   {
     key: 'NU_GUNDAM',
     patterns: [
-      /牛高达/g,
-      /[νΝ]\s*高达/g,
+      /牛(?:高|敢)达/g,
+      /[νΝ]\s*(?:高|敢)达/g,
       /(?<![A-Z0-9])NU\s*GUNDAM(?![A-Z0-9])/gi,
-      /(?<![A-Z0-9])RX-93(?!FF|-?[Vν]2|[A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX-93(?!FF|-?[VνΝ]-?2|[A-Z0-9])/gi,
     ],
   },
   {
     key: 'MIGHTY_STRIKE_FREEDOM',
     patterns: [
-      /非凡强袭自由/g,
+      /非凡强袭自由(?:(?:高|敢)达)?/g,
       /非凡强自/g,
       /MIGHTY\s*STRIKE\s*FREEDOM/gi,
       /(?<![A-Z0-9])ZGMF\/A-262PD-P(?![A-Z0-9])/gi,
@@ -542,12 +739,24 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'STRIKE_FREEDOM',
-    patterns: [/强袭自由/g, /STRIKE\s*FREEDOM/gi, /(?<![A-Z0-9])ZGMF-X20A(?![A-Z0-9])/gi],
+    patterns: [
+      /强袭自由(?:(?:高|敢)达)?/g,
+      /STRIKE\s*FREEDOM/gi,
+      /(?<![A-Z0-9])ZGMF-X20A(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'RISING_FREEDOM',
+    patterns: [
+      /飞升自由(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])RISING\s*FREEDOM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])STTS-909(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'DESTINY',
     patterns: [
-      /命运高达/g,
+      /命运(?:高|敢)达/g,
       /(?<![A-Z0-9])DESTINY\s*GUNDAM(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])ZGMF-X42S(?![A-Z0-9])/gi,
     ],
@@ -555,16 +764,95 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'FREEDOM',
     patterns: [
-      /自由高达/g,
-      /MG自由/g,
+      /自由(?:高|敢)达/g,
+      /(?:MG|RG|MGSD)自由/gi,
       /自由2\.0/g,
       /FREEDOM\s*GUNDAM/gi,
       /(?<![A-Z0-9])ZGMF-X10A(?![A-Z0-9])/gi,
     ],
   },
   {
+    key: 'INFINITE_JUSTICE',
+    patterns: [
+      /无限正义(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])INFINITE\s*JUSTICE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ZGMF-X19A(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ZGMF-X1919M2(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'IMMORTAL_JUSTICE',
+    patterns: [
+      /不朽正义(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])IMMORTAL\s*JUSTICE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])STTS-808(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'JUSTICE',
+    patterns: [
+      /正义(?:高|敢)达/g,
+      /(?<![A-Z0-9])JUSTICE\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ZGMF-X09A(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'SKYGRASPER',
+    patterns: [
+      /空中霸王(?:\s*[+＋ ]?\s*强袭(?:高|敢)达(?:炮击\/剑装背包|空装))?/g,
+      /(?<![A-Z0-9])SKYGRASPER(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])FX-550(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'BUILD_STRIKE',
+    patterns: [
+      /创制强袭(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])BUILD\s*STRIKE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GAT-X105B(?:\/FP)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'STRIKE_ROUGE',
+    patterns: [
+      /嫣红强袭(?:(?:高|敢)达)?/g,
+      /空装强袭嫣红/g,
+      /(?<![A-Z0-9])STRIKE\s*ROUGE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MBF-02(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'STRIKE_NOIR',
+    patterns: [
+      /漆黑强袭(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])STRIKE\s*NOIR(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GAT-X105E(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'STRIKE',
+    patterns: [
+      /(?:空战型?|空装|翔翼型?|完美)?强袭(?:高|敢)达/g,
+      /(?<![A-Z0-9])(?:AILE\s*|PERFECT\s*)?STRIKE\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GAT-X105(?![BE]|[A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'BANSHEE',
-    patterns: [/报丧女妖/g, /BANSHEE/gi, /(?<![A-Z0-9])RX-0\[N\](?![A-Z0-9])/gi],
+    patterns: [
+      /独角兽(?:高|敢)达?\s*[2二]号机(?:\s*报丧女妖)?/g,
+      /报丧女妖/g,
+      /BANSHEE/gi,
+      /(?<![A-Z0-9])RX-0\[N\](?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'PHENEX',
+    patterns: [
+      /独角兽(?:高|敢)达?\s*[3三]号机(?:\s*(?:菲尼克斯|PHENEX))?/gi,
+      /菲尼克斯/g,
+      /(?<![A-Z0-9])PHENEX(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'UNICORN',
@@ -579,12 +867,81 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     patterns: [/新安洲/g, /SINANJU/gi, /(?<![A-Z0-9])MSN-06S(?![A-Z0-9])/gi],
   },
   {
+    key: 'KSHATRIYA',
+    patterns: [
+      /刹帝利/g,
+      /(?<![A-Z0-9])KSHATRIYA(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])NZ-666(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ZEONG',
+    patterns: [/吉翁号/g, /(?<![A-Z0-9])ZEONG(?![A-Z0-9])/gi, /(?<![A-Z0-9])MSN-02(?![A-Z0-9])/gi],
+  },
+  {
     key: 'WING_ZERO',
     patterns: [
-      /飞翼零式/g,
+      /飞翼(?:(?:高|敢)达)?零式/g,
+      /零式飞翼/g,
+      /W-?(?:高|敢)达零式/gi,
       /掉毛/g,
       /WING\s*(?:GUNDAM\s*)?ZERO/gi,
       /(?<![A-Z0-9])XXXG-00W0(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'WING_GUNDAM',
+    patterns: [
+      /飞翼(?:高|敢)达/g,
+      /(?<![A-Z0-9])WING\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])XXXG-01W(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EPHION',
+    patterns: [
+      /艾比安(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])EPYON(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])OZ-13MS(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'TALLGEESE',
+    patterns: [
+      /托鲁基斯/g,
+      /多鲁基斯/g,
+      /(?<![A-Z0-9])TALLGEESE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])OZ-00MS(?:2B?)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'OO_QANT',
+    patterns: [
+      /量子型\s*00/gi,
+      /(?<![A-Z0-9])(?:00|OO)\s*QAN\s*\[?T\]?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])QAN\s*\[?T\]?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GNT-0000(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'OO_SEVEN_SWORD',
+    patterns: [
+      /(?:00|OO)(?:高|敢)达\s*七剑/gi,
+      /(?:00|OO)七剑(?:(?:高|敢)达)?/gi,
+      /(?<![A-Z0-9])00\s*GUNDAM\s*SEVEN\s*SWORD(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'OO_XN_RAISER',
+    patterns: [/(?<![A-Z0-9])(?:00|OO)\s*XN\s*RAISER(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'OO_RAISER',
+    patterns: [
+      /(?<![A-Z0-9])(?:00|OO)[\s-]*RAISER(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])00R(?![A-Z0-9])/gi,
+      /00强化模组/g,
+      /双零强化/g,
     ],
   },
   {
@@ -596,31 +953,63 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     patterns: [/能天使/g, /EXIA/gi, /(?<![A-Z0-9])GN-001(?![A-Z0-9])/gi],
   },
   {
+    key: 'DYNAMES',
+    patterns: [
+      /力天使(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])DYNAMES(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GN-002(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ASTRAEA',
+    patterns: [
+      /正义女神(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])ASTRAEA(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GNY-001[FX]?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'BARBATOS',
     patterns: [/巴巴托斯/g, /BARBATOS/gi, /(?<![A-Z0-9])ASW-G-08(?![A-Z0-9])/gi],
   },
   {
+    key: 'CROSSBONE',
+    patterns: [
+      /海盗(?:高|敢)达(?:\s*X-?[0123])?/gi,
+      /(?<![A-Z0-9])CROSSBONE(?:\s*GUNDAM)?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])XM-X[0123](?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'GUNDAM_X',
-    patterns: [/高达X/gi, /GUNDAM\s*X(?![A-Z0-9])/gi],
+    patterns: [/(?<!海盗)(?:高|敢)达X(?!\d)/gi, /GUNDAM\s*X(?![A-Z0-9])/gi],
   },
   {
     key: 'CALIBARN',
-    patterns: [/异灵高达/g, /异灵/g, /CALIBARN/gi, /(?<![A-Z0-9])X-EX01(?![A-Z0-9])/gi],
+    patterns: [/异灵(?:高|敢)达/g, /异灵/g, /CALIBARN/gi, /(?<![A-Z0-9])X-EX01(?![A-Z0-9])/gi],
   },
   {
     key: 'GOD_GUNDAM',
     patterns: [
-      /(?<![死邪雷战火魔龙])神高达/g,
+      /(?<![死邪雷战火魔龙女])神(?:高|敢)达/g,
       /GOD\s*GUNDAM/gi,
       /BURNING\s*GUNDAM/gi,
       /(?<![A-Z0-9])GF13-017NJII(?![A-Z0-9])/gi,
     ],
   },
   {
+    key: 'SHINING_GUNDAM',
+    patterns: [
+      /闪光(?:高|敢)达/g,
+      /(?<![A-Z0-9])SHINING\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GF13-017NJ(?!II|[A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'RED_FRAME_KAI',
     patterns: [
-      /异端高达红色机改/g,
-      /红色异端改/g,
+      /异端(?:高|敢)达红色机[·.\s]*改/g,
+      /红色异端(?:(?:高|敢)达)?改/g,
       /红异端改/g,
       /红色机改/g,
       /RED\s*FRAME\s*KAI/gi,
@@ -628,9 +1017,141 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     ],
   },
   {
+    key: 'RED_FRAME',
+    patterns: [],
+    fallbackPatterns: [
+      /异端(?:高|敢)达红色机/g,
+      /红色异端(?:(?:高|敢)达)?/g,
+      /红异端/g,
+      /(?<![A-Z0-9])RED\s*FRAME(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MBF-P02(?!KAI|[A-Z0-9])/gi,
+    ],
+    fallbackExcludeKeys: ['RED_FRAME_KAI'],
+  },
+  {
+    key: 'GOLD_FRAME',
+    patterns: [
+      /异端(?:高|敢)达金色机/g,
+      /金色异端(?:(?:高|敢)达)?/g,
+      /金异端/g,
+      /金色机[·.\s]*天/g,
+      /(?<![A-Z0-9])GOLD\s*FRAME(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MBF-P01(?:-RE\d?)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'BLUE_FRAME',
+    patterns: [
+      /异端(?:高|敢)达蓝色机/g,
+      /蓝色异端(?:(?:高|敢)达)?/g,
+      /蓝异端/g,
+      /(?<![A-Z0-9])BLUE\s*FRAME(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MBF-P03R?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'AKATSUKI',
+    patterns: [
+      /拂晓(?:(?:高|敢)达)?/g,
+      /(?<![A-Z0-9])AKATSUKI(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ORB-01(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'F91',
+    patterns: [
+      /(?:高|敢)达\s*F-?91/gi,
+      /F-?91\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])GUNDAM\s*F91(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ZZ_GUNDAM',
+    patterns: [
+      /(?<![A-Z0-9])ZZ\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])ZZ\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MSZ-010S?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ZETA',
+    patterns: [
+      /(?<![A-Z0-9])Z(?:ETA)?\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])ZETA\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MSZ-006(?!-3|C1|A1|[A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'MK2',
+    patterns: [
+      /(?:高|敢)达\s*MK[\s-]*(?:II|Ⅱ|2)(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GUNDAM\s*MK[\s-]*(?:II|2)(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])RX-178(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GP01FB',
+    patterns: [
+      /(?:高|敢)达试[做作]1号机\s*全方位推进型/g,
+      /全方位推进型/g,
+      /(?<![A-Z0-9])RX-78GP01\/?FB(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])GP01\/?FB(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GP01',
+    patterns: [
+      /(?:高|敢)达试[做作]1号机\s*玉帘/g,
+      /玉帘/g,
+      /(?<![A-Z0-9])RX-78GP01(?!\/?FB|[A-Z0-9])/gi,
+      /(?<![A-Z0-9])GP01(?!\/?FB|[A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GUNDAM_GROUND',
+    patterns: [/陆战型(?:高|敢)达/g, /(?<![A-Z0-9])RX-79\[G\](?![A-Z0-9])/gi],
+  },
+  {
+    key: 'ZGOK',
+    patterns: [
+      /夏亚专用魔蟹/g,
+      /魔蟹/g,
+      /(?<![A-Z0-9])Z'?GOK(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MSM-07S?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'JOHNNY_RIDDEN_ZAKU',
+    patterns: [
+      /强尼莱登专用高机动型?扎古(?:\s*(?:II|Ⅱ|2))?/gi,
+      /强尼莱登.*扎古/g,
+      /(?<![A-Z0-9])MS-06R-2(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'CHAR_ZAKU_II',
+    patterns: [
+      /夏亚专用扎古(?:\s*(?:II|Ⅱ|2))?/gi,
+      /电镀红扎古/g,
+      /红扎古/g,
+      /指挥官型扎古.*夏亚/gi,
+      /(?<![A-Z0-9])MS-06S(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ZAKU_II',
+    patterns: [
+      /量产型?扎古(?:\s*(?:II|Ⅱ|2))?/gi,
+      /绿扎古/g,
+      /扎古(?:\s*(?:II|Ⅱ|2))?/gi,
+      /(?<![A-Z0-9])ZAKU(?:\s*(?:II|2))?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MS-06F?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'IMPULSE',
     patterns: [
-      /脉冲高达/g,
+      /脉冲(?:高|敢)达/g,
       /脉冲/g,
       /IMPULSE/gi,
       /(?<![A-Z0-9])ZGMF-56E2(?:\/[A-Zα])?(?![A-Z0-9])/gi,
@@ -638,7 +1159,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'RX78_2',
-    patterns: [/元祖高达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
+    patterns: [/元祖(?:高|敢)达/g, /(?<![A-Z0-9])RX-?78-?2(?![0-9A-Z])/gi],
   },
 ];
 
@@ -1212,7 +1733,7 @@ export const SERIES_NOISE_PATTERNS: readonly RegExp[] = [
   /[【】[\]()（）\-—_·.,，。!！?？/\\|:：]+/g,
 ];
 
-/** 模型号误报黑名单（防止把版本号或比例前缀当成机体编号） */
+/** 模型号误报黑名单（防止把版本号、模式名或比例前缀当成机体编号） */
 export const MODEL_CODE_FALSE_POSITIVES: ReadonlySet<string> = new Set([
   'VER-1',
   'VER-2',
@@ -1223,4 +1744,9 @@ export const MODEL_CODE_FALSE_POSITIVES: ReadonlySet<string> = new Set([
   'PG-60',
   'FM-100',
   'RE-100',
+  'TRANS-AM',
+  'MK-II',
+  'MK-2',
+  'HI-V',
+  'HI-NU',
 ]);

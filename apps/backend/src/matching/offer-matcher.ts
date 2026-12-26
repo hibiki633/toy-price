@@ -321,7 +321,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   const modelFamilies: string[] = [];
   const modelVariants: string[] = [];
 
-  const hiNuCodeRegex = /(?<![A-Z0-9])RX-93-?[VΝ]2(?![A-Z0-9])/g;
+  const hiNuCodeRegex = /(?<![A-Z0-9])RX-93-?[VΝ]-?2(?![A-Z0-9])/g;
   let hiNuMatch: RegExpExecArray | null;
   while ((hiNuMatch = hiNuCodeRegex.exec(codeWork)) !== null) {
     modelFamilies.push('RX-93-V2');
@@ -345,7 +345,9 @@ export function parseGundamSignals(title: string): GundamSignals {
     if (
       MODEL_CODE_FALSE_POSITIVES.has(token) ||
       /^VER-/.test(token) ||
-      /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE|MB|SHF|GFFMC)-/.test(token)
+      /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE|MB|SHF|GFFMC)\d{0,2}-/.test(
+        token,
+      )
     ) {
       continue;
     }
@@ -620,7 +622,14 @@ export function parseOfferSignals(title: string): OfferSignals {
 interface StructuredAliasesV2 {
   v?: number;
   brandKey?: string | null;
+  classification?: string;
   names?: string[];
+  source?: {
+    provider?: string;
+    csvLine?: number;
+    category?: string;
+    subCategory?: string;
+  };
   gundam?: Partial<{
     modelFamily: string | null;
     modelVariant: string | null;
@@ -643,6 +652,14 @@ interface StructuredAliasesV2 {
     sizePct: number | null;
   }>;
 }
+
+const BATCH1_LIMITED_SUBCATEGORIES: ReadonlySet<string> = new Set([
+  '网络限定版',
+  '其他限定版',
+  '限定版',
+  '限定及特别版',
+  'BMC限定版',
+]);
 
 function resolveBrandKeyFromProduct(
   product: ProductMatchProjection,
@@ -696,6 +713,23 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
     const s = structured?.gundam;
     const brandKey =
       structured?.brandKey ?? parsed.brandKey ?? resolveBrandKeyFromProduct(product, 'GUNDAM');
+    let variantKey = s?.variantKey !== undefined ? s.variantKey : parsed.variantKey;
+    if (structured?.classification === 'EXPANSION_PACK' && variantKey === null) {
+      variantKey = 'EXPANSION_PACK';
+    }
+    const collabKey = s?.collabKey !== undefined ? s.collabKey : parsed.collabKey;
+    let flags = s?.flags ? [...s.flags] : [...parsed.flags];
+    const subCategory = structured?.source?.subCategory;
+    const hasAsymmetricFlag = flags.some((flag) => GUNDAM_ASYMMETRIC_FLAGS.has(flag));
+    if (
+      subCategory &&
+      BATCH1_LIMITED_SUBCATEGORIES.has(subCategory) &&
+      !hasAsymmetricFlag &&
+      collabKey === null &&
+      variantKey === null
+    ) {
+      flags = uniqueOrdered([...flags, subCategory === '网络限定版' ? 'PB' : 'LIMITED']);
+    }
     const gundam: GundamSignals = {
       brandKey,
       scales: s?.scale ? [s.scale] : parsed.scales,
@@ -703,16 +737,16 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       negatedGrades: parsed.negatedGrades,
       modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
       modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
-      variantKey: s?.variantKey !== undefined ? s.variantKey : parsed.variantKey,
+      variantKey,
       ...(Array.isArray(s?.acceptedVariantKeys)
         ? { acceptedVariantKeys: uniqueOrdered(s.acceptedVariantKeys) }
         : {}),
-      collabKey: s?.collabKey !== undefined ? s.collabKey : parsed.collabKey,
+      collabKey,
       kaijuKeys: parsed.kaijuKeys,
       bundleTerms: parsed.bundleTerms,
       isPrizeFigure: parsed.isPrizeFigure,
       version: s?.version !== undefined ? s.version : parsed.version,
-      flags: s?.flags ? s.flags : parsed.flags,
+      flags,
       workSeries: s?.workSeries !== undefined ? s.workSeries : parsed.workSeries,
       aliasKeys: s?.aliasKeys ? s.aliasKeys : parsed.aliasKeys,
       internalConflicts: [],
@@ -871,7 +905,7 @@ export function evaluateCandidate(
     if (og.aliasKeys.length > 0 && pg.aliasKeys.length > 0) {
       if (!hasIntersection(og.aliasKeys, pg.aliasKeys)) {
         hardVetoes.push('alias_mismatch');
-      } else if (og.aliasKeys.some((key) => !pg.aliasKeys.includes(key))) {
+      } else if (!sameStringSet(og.aliasKeys, pg.aliasKeys)) {
         hardVetoes.push('extra_alias_mismatch');
       }
     }

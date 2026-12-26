@@ -1278,9 +1278,13 @@ describe('offer-matcher pure functions', () => {
     }
 
     assert.deepEqual(extractAliasKeys('万代 MG 1/100 沙扎比 Ver.Ka 逆袭的夏亚'), ['SAZABI']);
-    assert.deepEqual(extractAliasKeys('万代 HG 1/144 夏亚专用扎古II'), []);
+    const charZakuKeys = extractAliasKeys('万代 HG 1/144 夏亚专用扎古II');
+    assert.equal(charZakuKeys.includes('CHAR_CHAR'), false);
+    assert.deepEqual(charZakuKeys, ['CHAR_ZAKU_II']);
     assert.deepEqual(extractAliasKeys('万代 HG 1/144 盖亚高达'), []);
-    assert.deepEqual(extractAliasKeys('万代 METAL BUILD 00 GUNDAM SEVEN SWORD'), []);
+    const sevenSwordKeys = extractAliasKeys('万代 METAL BUILD 00 GUNDAM SEVEN SWORD');
+    assert.equal(sevenSwordKeys.includes('ULTRAMAN_SEVEN'), false);
+    assert.deepEqual(sevenSwordKeys, ['OO_SEVEN_SWORD']);
     assert.equal(
       extractAliasKeys('万代 MG 1/100 独角兽高达2号机 报丧女妖').includes('EVANGELION_02'),
       false,
@@ -2588,5 +2592,578 @@ describe('offer-matcher pure functions', () => {
 
     assert.equal(fallbackSignals.gundam.version, 'Ver.2.0');
     assert.equal(fallbackSignals.gundam.workSeries, 'SEED');
+  });
+
+  it('isolates batch1 limited/expansion SKUs, expands high-frequency MS aliases, and handles glued grade+serial (139)', () => {
+    // 1. 连写线别+2位序号（RG05 / RG14 / PG15）及边界/型号保护
+    const rg05Sig = parseOfferSignals('万代 RG05 自由高达 拼装模型');
+    assert.equal(rg05Sig.category, 'GUNDAM');
+    assert.deepEqual(rg05Sig.gundam.grades, ['RG']);
+    assert.deepEqual(rg05Sig.gundam.aliasKeys, ['FREEDOM']);
+    assert.deepEqual(rg05Sig.gundam.modelFamilies, []);
+
+    const rg14Sig = parseOfferSignals('万代 RG14 强袭自由高达 现货');
+    assert.equal(rg14Sig.category, 'GUNDAM');
+    assert.deepEqual(rg14Sig.gundam.grades, ['RG']);
+    assert.deepEqual(rg14Sig.gundam.aliasKeys, ['STRIKE_FREEDOM']);
+
+    const pg15Sig = parseOfferSignals('万代 PG15 RX-0 独角兽高达');
+    assert.equal(pg15Sig.category, 'GUNDAM');
+    assert.deepEqual(pg15Sig.gundam.grades, ['PG']);
+    assert.deepEqual(pg15Sig.gundam.aliasKeys, ['UNICORN']);
+
+    // 边界保护：RG05A / RG144 / RGZ-91B 不得误识别为 RG 线别
+    assert.deepEqual(parseGundamSignals('万代 RG05A 自由高达').grades, []);
+    assert.deepEqual(parseGundamSignals('万代 RG144 自由高达').grades, []);
+    assert.deepEqual(parseGundamSignals('万代 HG 1/144 RGZ-91B 灵格斯特装型').grades, ['HG']);
+
+    // 2. 翻译变体（敢达）、WING_ZERO、HI_NU（RX-93-ν-2）与高频 MS 别名覆盖
+    assert.deepEqual(extractAliasKeys('现货 万代 RG 自由高达 05 敢达模型'), ['FREEDOM']);
+    assert.deepEqual(extractAliasKeys('万代 RG 自由敢达 拼装模型'), ['FREEDOM']);
+    assert.deepEqual(extractAliasKeys('万代 RG 命运敢达 拼装模型'), ['DESTINY']);
+    assert.deepEqual(extractAliasKeys('万代 RG 牛敢达 拼装模型'), ['NU_GUNDAM']);
+    assert.deepEqual(extractAliasKeys('万代 RG 元祖敢达 拼装模型'), ['RX78_2']);
+    assert.deepEqual(extractAliasKeys('万代 RG 脉冲敢达 拼装模型'), ['IMPULSE']);
+    assert.deepEqual(extractAliasKeys('万代 MGSD 飞翼高达零式EW'), ['WING_ZERO']);
+    assert.deepEqual(extractAliasKeys('METAL ROBOT魂 RX-93-ν-2 Hi-v高达'), ['HI_NU']);
+    assert.deepEqual(parseGundamSignals('METAL ROBOT魂 RX-93-ν-2 Hi-v高达').modelFamilies, [
+      'RX-93-V2',
+    ]);
+    assert.deepEqual(extractAliasKeys('万代 MGSD 刹帝利 拼装模型'), ['KSHATRIYA']);
+    assert.deepEqual(extractAliasKeys('万代 MGSD 00 raiser 拼装模型'), ['OO_RAISER']);
+    assert.deepEqual(extractAliasKeys('万代 RG 00R 拼装模型'), ['OO_RAISER']);
+    assert.deepEqual(extractAliasKeys('万代 RG 量子型00 拼装模型'), ['OO_QANT']);
+    assert.deepEqual(extractAliasKeys('万代 RG 吉翁号 拼装模型'), ['ZEONG']);
+    assert.deepEqual(extractAliasKeys('万代 RG 强袭高达 拼装模型'), ['STRIKE']);
+    assert.deepEqual(extractAliasKeys('万代 RG 正义高达 拼装模型'), ['JUSTICE']);
+    assert.deepEqual(extractAliasKeys('万代 MR魂 无限正义高达'), ['INFINITE_JUSTICE']);
+    assert.deepEqual(extractAliasKeys('万代 RG Z高达 拼装模型'), ['ZETA']);
+    assert.deepEqual(extractAliasKeys('万代 RG 高达Mk-II 拼装模型'), ['MK2']);
+    assert.deepEqual(extractAliasKeys('万代 RG 艾比安高达 拼装模型'), ['EPHION']);
+    assert.deepEqual(extractAliasKeys('万代 RG 托鲁基斯EW 拼装模型'), ['TALLGEESE']);
+    assert.deepEqual(extractAliasKeys('万代 RG 海盗高达X1 拼装模型'), ['CROSSBONE']);
+    assert.deepEqual(extractAliasKeys('万代 RG 拂晓高达 拼装模型'), ['AKATSUKI']);
+    assert.deepEqual(extractAliasKeys('万代 RG 异端高达金色机 拼装模型'), ['GOLD_FRAME']);
+    assert.deepEqual(extractAliasKeys('万代 MB 异端高达蓝色机'), ['BLUE_FRAME']);
+
+    // 3. 反向 aliasKeys 碰撞拦截（报丧女妖即使带 ['BANSHEE', 'UNICORN'] 也绝不命中纯 UNICORN 报价）
+    const bansheeMultiAliasProd = extractProductSignals({
+      id: 'prod-rg-banshee-legacy',
+      name: 'RG 1/144 报丧女妖',
+      aliases: {
+        v: 2,
+        gundam: {
+          grade: 'RG',
+          scale: '1/144',
+          aliasKeys: ['BANSHEE', 'UNICORN'],
+        },
+      },
+      category: 'GUNDAM',
+      series: 'RG 1/144',
+      modelCode: 'RX-0[N]',
+      barcode: null,
+      officialPriceCents: 22000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const plainUnicornOffer = parseOfferSignals('万代 RG 1/144 独角兽高达 现货');
+    const reverseEval = evaluateCandidate(plainUnicornOffer, bansheeMultiAliasProd, policy);
+    assert.ok(reverseEval.hardVetoes.includes('extra_alias_mismatch'));
+    assert.deepEqual(extractAliasKeys('RG 1/144 #27 独角兽高达2号机 报丧女妖·命运女神'), [
+      'BANSHEE',
+    ]);
+
+    // 4. 构建含普通版 + 限定版 + 扩展包 + 同型号形态变体的真实 Batch 1 候选池
+    const batch1Pool = [
+      extractProductSignals({
+        id: 'rg-05-freedom',
+        name: 'RG 1/144 #05 自由高达',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 自由高达', 'RG #05 自由高达'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '普通版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 16000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-freedom-pb-deactive',
+        name: 'RG 1/144 ZGMF-X10A 自由高达 PS装甲未启动模式',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG ZGMF-X10A 自由高达 PS装甲未启动模式'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 19000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-freedom-gcp',
+        name: 'RG 1/144 自由高达 Ver.GCP',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 自由高达 Ver.GCP'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '其他限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 22000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-freedom-pack-fallback',
+        name: 'RG 1/144 自由高达 专用光翼件',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          names: ['RG 自由高达 专用光翼件'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 8000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-freedom-plain-pack',
+        name: 'RG 1/144 自由高达 特效地台组件',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          names: ['RG 自由高达 特效地台组件'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 8000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-strike-pb-plain',
+        name: 'RG 1/144 GAT-X105 强袭高达',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG GAT-X105 强袭高达'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'GAT-X105',
+        barcode: null,
+        officialPriceCents: 16000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-freedom',
+        name: 'MGSD ZGMF-X10A 自由高达',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD ZGMF-X10A 自由高达'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '普通版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 23000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-freedom-clear',
+        name: 'MGSD 自由高达 [彩色透明]',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 自由高达 [彩色透明]'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 26000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-freedom-silver',
+        name: 'MGSD 自由高达 银耀配色版',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 自由高达 银耀配色版'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: 26000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-barbatos',
+        name: 'MGSD 高达巴巴托斯',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 高达巴巴托斯'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '普通版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ASW-G-08',
+        barcode: null,
+        officialPriceCents: 23000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-barbatos-iron',
+        name: 'MGSD 巴巴托斯高达 [铁血涂层版]',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 巴巴托斯高达 [铁血涂层版]'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ASW-G-08',
+        barcode: null,
+        officialPriceCents: 32000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-wing-zero-ew',
+        name: 'MGSD 飞翼高达零式EW',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 飞翼高达零式EW'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '普通版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'XXXG-00W0',
+        barcode: null,
+        officialPriceCents: 26000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-wing-zero-coating',
+        name: 'MGSD 飞翼高达零式EW [特殊涂层]',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 飞翼高达零式EW [特殊涂层]'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'XXXG-00W0',
+        barcode: null,
+        officialPriceCents: 42000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-wing-zero-clear',
+        name: 'MGSD 飞翼高达零式EW [透明配色]',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 飞翼高达零式EW [透明配色]'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'XXXG-00W0',
+        barcode: null,
+        officialPriceCents: 28000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-kshatriya',
+        name: 'MGSD 刹帝利',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 刹帝利'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '普通版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'NZ-666',
+        barcode: null,
+        officialPriceCents: 30000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mgsd-00-raiser',
+        name: 'MGSD 00 raiser',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['MGSD 00 raiser'],
+          source: { provider: 'jiao6quan', category: 'MGSD系列', subCategory: '普通版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'GN-0000+GNR-010',
+        barcode: null,
+        officialPriceCents: 28000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-impulse-force-spec2',
+        name: 'RG 1/144 脉冲高达 Spec II',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 威力型脉冲高达 SpecII'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '普通版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-56E2/α',
+        barcode: null,
+        officialPriceCents: 17000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-impulse-sword-spec2',
+        name: 'RG 1/144 巨剑型脉冲高达 SpecII',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 巨剑型脉冲高达 SpecII'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-56E2/β',
+        barcode: null,
+        officialPriceCents: 20000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-impulse-blast-spec2',
+        name: 'RG 1/144 轰击型脉冲高达 SpecII',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 轰击型脉冲高达 SpecII'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '网络限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'ZGMF-56E2/γ',
+        barcode: null,
+        officialPriceCents: 20000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-unicorn-base',
+        name: 'RG 1/144 #25 RX-0 独角兽高达 (GEP)',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG RX-0 独角兽高达'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '普通版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: 20000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-unicorn-fa',
+        name: 'RG 1/144 #30 全装备独角兽高达 最终决战式样',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG 全装备独角兽高达 最终决战式样'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '普通版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: 28000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-unicorn-perfect',
+        name: 'RG 1/144 RX-0 完美独角兽高达',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          names: ['RG RX-0 完美独角兽高达'],
+          source: { provider: 'jiao6quan', category: 'RG系列拼装模型', subCategory: '其他限定版' },
+          gundam: { grade: 'RG', scale: '1/144' },
+        },
+        category: 'GUNDAM',
+        series: 'RG 1/144',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: 38000,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    // 验证 Step 1 兜底隔离信号：EXPANSION_PACK 自动补 variantKey，纯网络限定版自动补 PB，已有涂层限定版不额外强加 LIMITED
+    const plainPackProd = batch1Pool.find((p) => p.productId === 'rg-freedom-plain-pack');
+    assert.equal(plainPackProd.gundam.variantKey, 'EXPANSION_PACK');
+    const pbPlainStrikeProd = batch1Pool.find((p) => p.productId === 'rg-strike-pb-plain');
+    assert.ok(pbPlainStrikeProd.gundam.flags.includes('PB'));
+    const mgsdClearProd = batch1Pool.find((p) => p.productId === 'mgsd-freedom-clear');
+    assert.ok(mgsdClearProd.gundam.flags.includes('CLEAR_COLOR'));
+    assert.equal(mgsdClearProd.gundam.flags.includes('LIMITED'), false);
+
+    // 5. 典型电商真实标题正向匹配
+    const positiveCases = [
+      ['万代 拼装模型 RG 1/144 05 自由高达 144比例', 'rg-05-freedom'],
+      ['现货 万代 RG 自由高达 05 敢达模型', 'rg-05-freedom'],
+      ['万代 RG05 自由高达 拼装模型', 'rg-05-freedom'],
+      ['万代 MGSD 自由高达 拼装模型', 'mgsd-freedom'],
+      ['万代 MGSD 飞翼高达零式EW 拼装模型', 'mgsd-wing-zero-ew'],
+      ['万代 MGSD 巴巴托斯 拼装模型', 'mgsd-barbatos'],
+      ['万代 MGSD 刹帝利 拼装模型', 'mgsd-kshatriya'],
+      ['万代 MGSD 00 raiser 拼装模型', 'mgsd-00-raiser'],
+      ['万代 RG 1/144 脉冲高达 Spec II 拼装模型', 'rg-impulse-force-spec2'],
+      ['万代 RG 1/144 巨剑型脉冲高达 SpecII 拼装模型', 'rg-impulse-sword-spec2'],
+      ['万代 RG 1/144 轰击型脉冲高达 SpecII 拼装模型', 'rg-impulse-blast-spec2'],
+      ['万代 RG 1/144 独角兽高达 拼装模型', 'rg-unicorn-base'],
+      ['万代 RG 1/144 完美独角兽高达 拼装模型', 'rg-unicorn-perfect'],
+      ['万代 RG 1/144 全装备独角兽高达 最终决战', 'rg-unicorn-fa'],
+      // 真实限定版报价仍可命中对应限定 SKU（未被 fallback 过度惩罚）
+      ['万代 MGSD 飞翼高达零式EW 特殊涂层', 'mgsd-wing-zero-coating'],
+      ['万代 MGSD 飞翼高达零式EW 透明配色', 'mgsd-wing-zero-clear'],
+      ['万代 MGSD 巴巴托斯 铁血涂层版', 'mgsd-barbatos-iron'],
+    ];
+    for (const [title, expectedId] of positiveCases) {
+      const res = classifyOffer(makeOffer({ title }), batch1Pool, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId, `wrong SKU for "${title}"`);
+    }
+
+    // 6. 硬隔离负向测试：限定/透明/涂层/光翼/扩展包报价绝不得命中普通版 SKU
+    const regularOnlyPool = batch1Pool.filter((p) =>
+      ['rg-05-freedom', 'mgsd-freedom', 'mgsd-wing-zero-ew', 'mgsd-barbatos'].includes(p.productId),
+    );
+    const specialOffers = [
+      '万代 RG 1/144 自由高达 透明配色版',
+      '万代 RG 1/144 自由高达 Ver.GCP',
+      '万代 RG 1/144 自由高达 光之翼 扩充特效零件',
+      '万代 RG 1/144 自由高达 扩展套装',
+      '万代 RG 1/144 自由高达 PS装甲未启动模式',
+      '万代 MGSD 自由高达 彩色透明',
+      '万代 MGSD 自由高达 银耀配色版',
+      '万代 MGSD 飞翼高达零式EW 特殊涂层',
+      '万代 MGSD 飞翼高达零式EW 透明配色',
+      '万代 MGSD 巴巴托斯 铁血涂层版',
+    ];
+    for (const title of specialOffers) {
+      const res = classifyOffer(makeOffer({ title }), regularOnlyPool, 'ok', policy);
+      assert.notEqual(
+        res.confidence,
+        'MATCHED',
+        `special/expansion offer must NOT match regular SKU: ${title}`,
+      );
+    }
+
+    // 7. 硬隔离负向测试：普通版报价绝不得命中限定版或扩展包 SKU
+    const restrictedOnlyPool = batch1Pool.filter((p) =>
+      [
+        'rg-freedom-pb-deactive',
+        'rg-freedom-gcp',
+        'rg-freedom-pack-fallback',
+        'rg-freedom-plain-pack',
+        'rg-strike-pb-plain',
+        'mgsd-freedom-clear',
+        'mgsd-freedom-silver',
+        'mgsd-barbatos-iron',
+        'mgsd-wing-zero-coating',
+        'mgsd-wing-zero-clear',
+      ].includes(p.productId),
+    );
+    const regularOffers = [
+      '万代 拼装模型 RG 1/144 05 自由高达 144比例',
+      '现货 万代 RG 自由高达 05 敢达模型',
+      '万代 RG 1/144 强袭高达 现货',
+      '万代 MGSD 自由高达 拼装模型',
+      '万代 MGSD 飞翼高达零式EW 拼装模型',
+      '万代 MGSD 巴巴托斯 拼装模型',
+    ];
+    for (const title of regularOffers) {
+      const res = classifyOffer(makeOffer({ title }), restrictedOnlyPool, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'UNMATCHED',
+        `regular offer must NOT match limited/expansion SKU: ${title}`,
+      );
+    }
+
+    // 8. 反盗版 / 反定金 / 反补件 / 反配件零回归校验（offer-filter.ts 阈值与规则不可放宽）
+    const blockedFilterOffers = [
+      { title: '万代 RG05 自由高达 国产 拼装模型', expectedReason: 'bootleg:domestic' },
+      { title: '万代 MGSD 自由高达 祖国版 现货', expectedReason: 'bootleg:zuguo' },
+      { title: '万代 MGSD 刹帝利 定金 预售', expectedReason: 'non_full_payment:deposit' },
+      { title: '万代 RG 自由高达 补件 拆卖', expectedReason: 'non_body:replacement_part' },
+      { title: '万代 RG 自由高达 散件 零件', expectedReason: 'non_body:parts' },
+      { title: '万代 MGSD 00 raiser 水贴 另拍', expectedReason: 'accessory:decal' },
+    ];
+    for (const { title, expectedReason } of blockedFilterOffers) {
+      const filtered = filterAndDedupeOffers([makeOffer({ title })]);
+      assert.equal(filtered.kept.length, 0, `offer-filter must reject: ${title}`);
+      assert.equal(filtered.rejected[0].reason, expectedReason);
+    }
+    assert.equal(policy.matchedScore, 0.8);
+    assert.equal(policy.minMargin, 0.12);
   });
 });
