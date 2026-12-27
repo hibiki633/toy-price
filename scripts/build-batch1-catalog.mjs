@@ -8,6 +8,7 @@ export const DEFAULT_OVERLAP_CSV = 'outbox/batch1_638_overlap.csv';
 export const DEFAULT_INITIAL_CATALOG = 'database/catalog/initial-catalog.json';
 export const DEFAULT_FINISHED_CATALOG = 'database/catalog/finished-figures-catalog.json';
 export const DEFAULT_OUTPUT_CATALOG = 'database/catalog/batch1-638-catalog.json';
+export const DEFAULT_OFFICIAL_PRICES_JSON = 'database/catalog/batch1-official-prices.json';
 export const DEFAULT_SAMPLES_REPORT = 'outbox/batch1_638_catalog_samples.md';
 export const GDRIVE_OUTBOX_DIR = 'G:/我的云端硬盘/agy-queue/outbox';
 
@@ -521,7 +522,10 @@ const GUNDAM_BODY_MODEL_CODE_RULES = [
   { regex: /00高达\s*七剑\/G检察型/, code: 'GN-0000GNHW/7SGD2' },
   { regex: /00高达七剑\/G|00高达七剑型G/, code: 'GN-0000GNHW/7SG' },
   { regex: /00七剑高达/, code: 'GN-0000GNHW/7S' },
-  { regex: /(?:00|OO)[\s-]*Raiser|00\s*Gundam\s*Trans-AM\s*Raiser|TRANS-AM\s*RAISER/i, code: 'GN-0000+GNR-010' },
+  {
+    regex: /(?:00|OO)[\s-]*Raiser|00\s*Gundam\s*Trans-AM\s*Raiser|TRANS-AM\s*RAISER/i,
+    code: 'GN-0000+GNR-010',
+  },
   { regex: /雪崩型?能天使/, code: 'GN-001/hs-A01' },
   { regex: /能天使.*(?:Repair\s*Ⅳ|修复型IV|R4)/i, code: 'GN-001REIV' },
   { regex: /能天使.*Repair\s*Ⅲ/i, code: 'GN-001' },
@@ -621,7 +625,10 @@ export function extractStandardModelCode({
   }
 
   // 高达本体：第二层官方中文机体名映射
-  const stripped = bodyName.replace(/^#\d+\s+/, '').replace(/^PG\d{2}\s+/i, '').trim();
+  const stripped = bodyName
+    .replace(/^#\d+\s+/, '')
+    .replace(/^PG\d{2}\s+/i, '')
+    .trim();
   for (const rule of GUNDAM_BODY_MODEL_CODE_RULES) {
     if (rule.regex.test(stripped)) {
       return rule.code;
@@ -872,6 +879,38 @@ export function loadOverlapRules(rootDir = process.cwd()) {
   return { exactByCsvLine, hardIsoByCsvLine };
 }
 
+/** 加载已核实/抓取的 Batch 1 净新增官方参考价映射（仅用于 INSERT_NEW，绝不覆盖基线重叠项） */
+export function loadOfficialPricesMap(
+  rootDir = process.cwd(),
+  officialPricesPath = DEFAULT_OFFICIAL_PRICES_JSON,
+) {
+  const absPath = resolve(rootDir, officialPricesPath);
+  if (!existsSync(absPath)) {
+    return new Map();
+  }
+  const payload = JSON.parse(readFileSync(absPath, 'utf8'));
+  const pricesObj = payload?.prices && typeof payload.prices === 'object' ? payload.prices : {};
+  const map = new Map();
+  for (const [catalogKey, entry] of Object.entries(pricesObj)) {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      (entry.officialCurrency === 'JPY' || entry.officialCurrency === 'CNY') &&
+      Number.isInteger(entry.officialOriginalAmount) &&
+      entry.officialOriginalAmount > 0
+    ) {
+      map.set(catalogKey, {
+        officialCurrency: entry.officialCurrency,
+        officialOriginalAmount: entry.officialOriginalAmount,
+        ...(Number.isInteger(entry.officialPriceCents) && entry.officialPriceCents > 0
+          ? { officialPriceCents: entry.officialPriceCents }
+          : {}),
+      });
+    }
+  }
+  return map;
+}
+
 /**
  * 构建完整的 Batch 1（638 SKUs）标准化目录对象
  */
@@ -885,6 +924,10 @@ export function buildBatch1Catalog(options = {}) {
   const baselineSkus = loadBaselineCatalog(rootDir);
   const baselineByName = new Map(baselineSkus.map((sku) => [sku.name, sku]));
   const { exactByCsvLine, hardIsoByCsvLine } = loadOverlapRules(rootDir);
+  const officialPricesMap = loadOfficialPricesMap(
+    rootDir,
+    options.officialPricesPath ?? DEFAULT_OFFICIAL_PRICES_JSON,
+  );
 
   if (exactByCsvLine.size !== 19) {
     throw new Error(`重叠表 EXACT_OVERLAP 预期 19 条，实际 ${exactByCsvLine.size} 条`);
@@ -1025,6 +1068,21 @@ export function buildBatch1Catalog(options = {}) {
       },
     };
 
+    // 19 条基线重叠项严格沿用既有官方参考价；仅净新增项合入已核实/抓取的官方参考价
+    const enrichedOfficialPrice = existingTarget
+      ? null
+      : (officialPricesMap.get(catalogKey) ?? null);
+    const resolvedOfficialCurrency =
+      existingTarget?.officialCurrency ?? enrichedOfficialPrice?.officialCurrency;
+    const resolvedOfficialOriginalAmount =
+      existingTarget?.officialOriginalAmount !== undefined
+        ? existingTarget.officialOriginalAmount
+        : enrichedOfficialPrice?.officialOriginalAmount;
+    const resolvedOfficialPriceCents =
+      existingTarget?.officialPriceCents !== undefined
+        ? existingTarget.officialPriceCents
+        : enrichedOfficialPrice?.officialPriceCents;
+
     const item = {
       catalogKey,
       mergeAction: existingTarget ? 'MERGE_UPDATE' : 'INSERT_NEW',
@@ -1064,16 +1122,15 @@ export function buildBatch1Catalog(options = {}) {
       ...(modelCode ? { modelCode } : { modelCode: null }),
       ...(existingTarget?.barcode ? { barcode: existingTarget.barcode } : {}),
       aliases: aliasesV2,
-      coverUrl: existingTarget?.coverUrl ?? buildPlaceholderCoverUrl(catConfig.lineCode, catalogKey),
+      coverUrl:
+        existingTarget?.coverUrl ?? buildPlaceholderCoverUrl(catConfig.lineCode, catalogKey),
       ...(existingTarget?.releaseDate ? { releaseDate: existingTarget.releaseDate } : {}),
-      ...(existingTarget?.officialCurrency
-        ? { officialCurrency: existingTarget.officialCurrency }
+      ...(resolvedOfficialCurrency ? { officialCurrency: resolvedOfficialCurrency } : {}),
+      ...(resolvedOfficialOriginalAmount !== undefined
+        ? { officialOriginalAmount: resolvedOfficialOriginalAmount }
         : {}),
-      ...(existingTarget?.officialOriginalAmount !== undefined
-        ? { officialOriginalAmount: existingTarget.officialOriginalAmount }
-        : {}),
-      ...(existingTarget?.officialPriceCents !== undefined
-        ? { officialPriceCents: existingTarget.officialPriceCents }
+      ...(resolvedOfficialPriceCents !== undefined
+        ? { officialPriceCents: resolvedOfficialPriceCents }
         : {}),
     };
 
@@ -1088,6 +1145,9 @@ export function buildBatch1Catalog(options = {}) {
       throw new Error(`分类 ${cfg.name} 预期 ${cfg.expected} 条，实际 ${catItems.length} 条`);
     }
     const modelCodeCount = catItems.filter((x) => Boolean(x.modelCode)).length;
+    const officialPriceCount = catItems.filter(
+      (x) => x.officialOriginalAmount !== undefined && x.officialOriginalAmount !== null,
+    ).length;
     byCategory[cfg.name] = {
       total: catItems.length,
       productLineType: cfg.productLineType,
@@ -1098,6 +1158,10 @@ export function buildBatch1Catalog(options = {}) {
       accessoryCount: catItems.filter((x) => x.isExpansionPack).length,
       modelCodeCount,
       modelCodeCoveragePercent: Number(((modelCodeCount / catItems.length) * 100).toFixed(1)),
+      officialPriceCount,
+      officialPriceCoveragePercent: Number(
+        ((officialPriceCount / catItems.length) * 100).toFixed(1),
+      ),
     };
   }
 
@@ -1107,6 +1171,9 @@ export function buildBatch1Catalog(options = {}) {
   const nonGundamIpCount = items.filter((x) => x.ipGroup === 'NON_GUNDAM').length;
   const accessoryExpansionPacks = items.filter((x) => x.isExpansionPack).length;
   const modelCodeCount = items.filter((x) => Boolean(x.modelCode)).length;
+  const officialPriceCount = items.filter(
+    (x) => x.officialOriginalAmount !== undefined && x.officialOriginalAmount !== null,
+  ).length;
 
   if (items.length !== 638 || exactOverlapUpdates !== 19 || netNew !== 619) {
     throw new Error(
@@ -1133,6 +1200,8 @@ export function buildBatch1Catalog(options = {}) {
       projectedTotalDbSkus: baselineSkus.length + netNew,
       modelCodeCount,
       modelCodeCoveragePercent: Number(((modelCodeCount / items.length) * 100).toFixed(1)),
+      officialPriceCount,
+      officialPriceCoveragePercent: Number(((officialPriceCount / items.length) * 100).toFixed(1)),
       byCategory,
     },
     items,
@@ -1176,7 +1245,9 @@ export function renderSamplesReportMarkdown(catalog) {
   lines.push('# Batch 1（638 SKUs）标准化商品目录抽样检验报告');
   lines.push('');
   lines.push(`- **目标目录文件**：\`${DEFAULT_OUTPUT_CATALOG}\``);
-  lines.push(`- **源数据**：\`${DEFAULT_SOURCE_CSV}\`（5 大目标分类，共 **${summary.totalProcessed}** 条）`);
+  lines.push(
+    `- **源数据**：\`${DEFAULT_SOURCE_CSV}\`（5 大目标分类，共 **${summary.totalProcessed}** 条）`,
+  );
   lines.push(
     `- **汇总口径**：精确重叠合并更新 **${summary.exactOverlapUpdates}** 条 + 净新增独立建档 **${summary.netNew}** 条（含 **${summary.hardIsolationVariants}** 条硬隔离变体、**${summary.nonGundamIp}** 条非高达 IP、**${summary.accessoryExpansionPacks}** 条独立配件/扩展包）；预计落库后总 SKU：**${summary.baselineSkuCount} + ${summary.netNew} = ${summary.projectedTotalDbSkus}**`,
   );
