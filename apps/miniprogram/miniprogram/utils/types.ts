@@ -28,6 +28,7 @@ export interface ProductSummaryDto {
   brandName: string;
   category: ToyCategory;
   coverUrl: string;
+  releaseDate?: string;
   officialPriceCents?: number;
   lowestCnyPriceCents?: number;
   premiumRatePercent?: number | null;

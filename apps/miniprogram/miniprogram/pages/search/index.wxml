@@ -81,6 +81,11 @@
       </view>
     </view>
     <view wx:if="{{loadingMore}}" class="list-footer">加载中...</view>
-    <view wx:elif="{{!hasMore && results.length > 0}}" class="list-footer">已显示全部商品</view>
+    <block wx:elif="{{!hasMore && results.length > 0}}">
+      <view class="list-footer">—— 到底啦 ——</view>
+      <view class="list-disclaimer-footer">
+        【免责声明】本站商品价格由系统自动抓取并依汇率折算，存在时效延迟。部分平台隐藏券、限时秒杀或非推广渠道可能未完全覆盖。数据仅供参考，实际下单前请前往对应平台再次搜索核实最终价。
+      </view>
+    </block>
   </view>
 </view>

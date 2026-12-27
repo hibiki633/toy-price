@@ -1862,4 +1862,53 @@ describe('ProductsService.getDetail', () => {
     assert.equal(emptyDetail.offerCount, 0);
     assert.deepEqual(emptyDetail.offers, []);
   });
+
+  it('returns releaseDate on list & detail when present, omits when null, and triggers lazy fx sync without blocking', async () => {
+    const records = [
+      {
+        ...makeProductRecord({ id: 'p-with-date' }),
+        releaseDate: new Date('2018-08-01T00:00:00.000Z'),
+      },
+      {
+        ...makeProductRecord({ id: 'p-no-date' }),
+        releaseDate: null,
+      },
+    ];
+    const prisma = createTwoStagePrismaMock(records);
+    prisma.toyProduct.findUnique = async ({ where }) => {
+      const found = records.find((r) => r.id === where.id);
+      if (!found) return null;
+      return {
+        ...found,
+        barcode: null,
+        officialCurrency: 'JPY',
+        officialOriginalAmount: 4500,
+        priceSnapshots: [],
+      };
+    };
+
+    const triggered = [];
+    const mockFxService = {
+      triggerLazyDailyRefreshIfNeeded(trigger) {
+        triggered.push(trigger);
+        return true;
+      },
+    };
+
+    const service = new ProductsService(prisma, createMemoryRedis(), undefined, mockFxService);
+
+    const listRes = await service.search({ page: 1, pageSize: 20 });
+    const withDateItem = listRes.items.find((item) => item.id === 'p-with-date');
+    const noDateItem = listRes.items.find((item) => item.id === 'p-no-date');
+    assert.equal(withDateItem.releaseDate, '2018-08-01');
+    assert.equal('releaseDate' in noDateItem, false);
+
+    const detailWithDate = await service.getDetail('p-with-date');
+    assert.equal(detailWithDate.releaseDate, '2018-08-01');
+
+    const detailNoDate = await service.getDetail('p-no-date');
+    assert.equal('releaseDate' in detailNoDate, false);
+
+    assert.deepEqual(triggered, ['products_search', 'products_detail', 'products_detail']);
+  });
 });

@@ -4,40 +4,60 @@
 
   <block wx:elif="{{detail}}">
     <view class="card hero-card">
-      <image class="hero-cover" src="{{detail.coverUrl}}" mode="aspectFit" />
-      <view class="hero-title">{{detail.name}}</view>
-      <view class="meta-tags">
-        <t-tag size="small" variant="light" theme="primary">{{detail.brandName}}</t-tag>
-        <t-tag size="small" variant="light">{{detail.categoryLabel}}</t-tag>
-        <t-tag wx:if="{{detail.modelCode}}" size="small" variant="light">{{detail.modelCode}}</t-tag>
-      </view>
-      <view class="price-summary row-between">
-        <view wx:if="{{detail.offerViews.length > 0}}">
-          <text class="summary-label">全网最低</text>
-          <text class="summary-symbol">¥</text>
-          <text class="summary-price">{{detail.lowestPriceText}}</text>
+      <view class="hero-header">
+        <image class="hero-thumb" src="{{detail.coverUrl}}" mode="aspectFit" />
+        <view class="hero-info">
+          <view class="hero-title">{{detail.name}}</view>
+          <view class="meta-tags">
+            <t-tag size="small" variant="light" theme="primary">{{detail.brandName}}</t-tag>
+            <t-tag size="small" variant="light">{{detail.categoryLabel}}</t-tag>
+            <t-tag wx:if="{{detail.modelCode}}" size="small" variant="light">{{detail.modelCode}}</t-tag>
+          </view>
+          <view wx:if="{{detail.releaseDateText}}" class="hero-release-date">
+            <text class="release-dot"></text>
+            <text>{{detail.releaseDateText}}</text>
+          </view>
         </view>
-        <view wx:else class="summary-empty">暂无在售报价</view>
-        <t-tag
-          wx:if="{{detail.premiumText}}"
-          size="small"
-          variant="light"
-          theme="{{detail.isDiscount ? 'success' : 'danger'}}"
-        >
-          {{detail.premiumText}}
-        </t-tag>
       </view>
-      <view class="muted-text">官方参考价：¥{{detail.officialPriceText}}<text wx:if="{{detail.officialJpyNote}}">（{{detail.officialJpyNote}}）</text></view>
+
+      <view class="hero-price-panel">
+        <view class="price-summary row-between">
+          <view wx:if="{{detail.offerViews.length > 0}}" class="price-main-wrap">
+            <text class="summary-label">全网最低</text>
+            <text class="summary-symbol">¥</text>
+            <text class="summary-price">{{detail.lowestPriceText}}</text>
+          </view>
+          <view wx:else class="summary-empty">暂无在售报价</view>
+          <t-tag
+            wx:if="{{detail.premiumText}}"
+            size="small"
+            variant="light"
+            theme="{{detail.isDiscount ? 'success' : 'danger'}}"
+          >
+            {{detail.premiumText}}
+          </t-tag>
+        </view>
+
+        <view wx:if="{{detail.hasOfficialPrice || detail.officialJpyAmountText}}" class="official-price-row">
+          <block wx:if="{{detail.officialJpyAmountText}}">
+            <text class="official-label">日元官价</text>
+            <text class="official-jpy">{{detail.officialJpyAmountText}}</text>
+            <text wx:if="{{detail.hasOfficialPrice}}" class="official-cny">约合 ¥{{detail.officialPriceText}}</text>
+          </block>
+          <block wx:else>
+            <text class="official-label">官方参考价</text>
+            <text class="official-cny">¥{{detail.officialPriceText}}</text>
+          </block>
+        </view>
+      </view>
     </view>
 
-    <view class="card">
-      <view class="section-title">近期最低价走势</view>
-      <image wx:if="{{chartImageUrl}}" class="price-chart" src="{{chartImageUrl}}" mode="aspectFit" />
-      <view wx:else class="price-chart chart-empty">{{chartEmptyText}}</view>
-    </view>
+    <view class="card compare-card">
+      <view class="compare-header row-between">
+        <view class="section-title compare-title">全网比价</view>
+        <text class="compare-count">共 {{filteredOfferViews.length}} 条报价</text>
+      </view>
 
-    <view class="card">
-      <view class="section-title">跨平台报价对比（{{filteredOfferViews.length}}）</view>
       <view wx:if="{{platformTabs.length > 1}}" class="platform-filter-bar">
         <view
           wx:for="{{platformTabs}}"
@@ -55,40 +75,68 @@
           </t-tag>
         </view>
       </view>
+
       <t-empty
         wx:if="{{filteredOfferViews.length === 0}}"
         description="暂无在售报价，稍后将自动同步"
       />
-      <view wx:for="{{filteredOfferViews}}" wx:key="id" class="offer-row">
-        <view class="offer-main">
-          <view class="offer-tags">
-            <t-tag size="small" variant="dark" theme="primary">{{item.platformLabel}}</t-tag>
-            <t-tag size="small" variant="light">{{item.conditionLabel}}</t-tag>
-            <text wx:if="{{item.shopName}}" class="muted-text">{{item.shopName}}</text>
+
+      <view wx:else class="offer-list">
+        <view wx:for="{{filteredOfferViews}}" wx:key="id" class="offer-row">
+          <view class="platform-badge platform-badge--{{item.platformVisualKey}}">
+            {{item.platformBadgeText}}
           </view>
-          <view class="offer-title">{{item.title}}</view>
-          <view wx:if="{{item.originalPriceNote}}" class="muted-text">
-            {{item.originalPriceNote}}
+          <view class="offer-main">
+            <view class="offer-meta-row">
+              <text class="platform-name platform-name--{{item.platformVisualKey}}">{{item.platformDisplayLabel}}</text>
+              <text class="offer-chip offer-chip--condition">{{item.conditionLabel}}</text>
+              <text wx:for="{{item.promoTags}}" wx:for-item="promo" wx:key="*this" class="offer-chip offer-chip--promo">{{promo}}</text>
+            </view>
+            <view class="offer-title">{{item.title}}</view>
+            <view wx:if="{{item.shopName || item.originalPriceNote}}" class="offer-subline">
+              <text wx:if="{{item.shopName}}" class="offer-shop">{{item.shopName}}</text>
+              <text wx:if="{{item.originalPriceNote}}" class="offer-jpy-note">{{item.originalPriceNote}}</text>
+            </view>
           </view>
-        </view>
-        <view class="offer-right">
-          <view class="offer-price">¥{{item.cnyPriceText}}</view>
-          <t-button
-            size="extra-small"
-            theme="primary"
-            variant="outline"
-            data-offer-id="{{item.id}}"
-            data-platform="{{item.platform}}"
-            data-jump-type="{{item.jumpType}}"
-            data-payload="{{item.jumpPayload}}"
-            data-label="{{item.platformLabel}}"
-            bind:tap="onTapOfferAction"
-          >
-            {{item.actionLabel}}
-          </t-button>
+          <view class="offer-right">
+            <view class="offer-price-wrap">
+              <text class="offer-price-symbol">¥</text>
+              <text class="offer-price">{{item.cnyPriceText}}</text>
+            </view>
+            <view
+              class="go-btn"
+              hover-class="go-btn--hover"
+              data-offer-id="{{item.id}}"
+              data-platform="{{item.platform}}"
+              data-jump-type="{{item.jumpType}}"
+              data-payload="{{item.jumpPayload}}"
+              data-label="{{item.platformDisplayLabel}}"
+              bind:tap="onTapOfferAction"
+            >
+              <text>去看看</text>
+              <text class="go-btn-arrow">›</text>
+            </view>
+          </view>
         </view>
       </view>
-      <view class="price-disclaimer">价格仅供参考，以电商平台实际结算价为准</view>
+
+      <view
+        class="disclaimer-inline-bar"
+        hover-class="disclaimer-inline-bar--hover"
+        bind:tap="onOpenDisclaimerPopup"
+      >
+        <view class="disclaimer-info-icon">i</view>
+        <view class="disclaimer-inline-text">
+          【价格提示】价格及库存存在抓取延迟，部分平台优惠、限时券或非推广渠道可能未完全覆盖。数据及汇率折算仅供参考，下单前请前往对应平台再次搜索核实结算价。
+        </view>
+        <text class="disclaimer-inline-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">近期最低价走势</view>
+      <image wx:if="{{chartImageUrl}}" class="price-chart" src="{{chartImageUrl}}" mode="aspectFit" />
+      <view wx:else class="price-chart chart-empty">{{chartEmptyText}}</view>
     </view>
 
     <view class="bottom-bar">
@@ -102,6 +150,50 @@
       </t-button>
       <t-button class="action-btn" theme="primary" bind:tap="onSetAlert">降价提醒</t-button>
     </view>
+
+    <t-popup
+      visible="{{disclaimerPopupVisible}}"
+      placement="bottom"
+      close-on-overlay-click="{{true}}"
+      z-index="{{12000}}"
+      bind:visible-change="onDisclaimerPopupVisibleChange"
+    >
+      <view class="disclaimer-popup">
+        <view class="disclaimer-popup-header row-between">
+          <text class="disclaimer-popup-title">价格与数据说明</text>
+          <view class="disclaimer-popup-close" bind:tap="onCloseDisclaimerPopup">×</view>
+        </view>
+
+        <view class="disclaimer-popup-body">
+          <view class="disclaimer-section">
+            <view class="disclaimer-section-title">1. 价格及延迟说明</view>
+            <view class="disclaimer-section-desc">
+              价格与库存存在系统抓取延迟，具体以原平台最新搜索为准；部分平台优惠券、限时秒杀、百亿补贴或非推广渠道可能未完全覆盖。
+            </view>
+          </view>
+
+          <view class="disclaimer-section">
+            <view class="disclaimer-section-title">2. 汇率及参考价</view>
+            <view class="disclaimer-section-desc">
+              本站商品日元官价按当日最新汇率折算（数据每日定时更新），折算价仅供参考，不作为最终交易依据。
+            </view>
+          </view>
+
+          <view class="disclaimer-section disclaimer-section--warm">
+            <view class="disclaimer-section-title disclaimer-section-title--warm">3. 重要提示</view>
+            <view class="disclaimer-section-desc disclaimer-section-desc--warm">
+              下单前请务必前往对应平台再次搜索，核实最新结算价格。
+            </view>
+          </view>
+        </view>
+
+        <view class="disclaimer-popup-footer">
+          <t-button block theme="primary" size="large" shape="round" bind:tap="onCloseDisclaimerPopup">
+            我知道了
+          </t-button>
+        </view>
+      </view>
+    </t-popup>
 
     <t-dialog
       visible="{{alertDialogVisible}}"

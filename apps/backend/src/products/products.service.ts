@@ -20,6 +20,7 @@ import {
   extractTaobaoStableItemId,
   normalizeTaobaoJumpUrl,
 } from '../adapters/taobao.adapter';
+import { FxService } from '../fx/fx.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { SearchProductsDto } from './dto/search-products.dto';
@@ -393,9 +394,11 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
     @Optional() private readonly adaptersService?: AdaptersService,
+    @Optional() private readonly fxService?: FxService,
   ) {}
 
   async search(query: SearchProductsDto): Promise<PaginatedResponse<ProductSummaryDto>> {
+    this.fxService?.triggerLazyDailyRefreshIfNeeded('products_search');
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const sort = query.sort ?? SortOrder.RELEVANCE;
@@ -516,6 +519,7 @@ export class ProductsService {
   }
 
   async getDetail(id: string, userId?: string): Promise<ProductDetailDto> {
+    this.fxService?.triggerLazyDailyRefreshIfNeeded('products_detail');
     const product = await this.prisma.toyProduct.findUnique({
       where: { id },
       include: {
@@ -865,6 +869,7 @@ export class ProductsService {
       brandName: record.brand.nameZh,
       category: record.category as ToyCategory,
       coverUrl: record.coverUrl,
+      ...(record.releaseDate ? { releaseDate: record.releaseDate.toISOString().slice(0, 10) } : {}),
       ...(record.officialPriceCents !== null
         ? { officialPriceCents: record.officialPriceCents }
         : {}),

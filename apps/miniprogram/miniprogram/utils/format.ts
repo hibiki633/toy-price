@@ -77,3 +77,43 @@ export function formatOfficialJpyNote(
   }
   return `${officialOriginalAmount}日元 · 约${multiplier.toFixed(1)}算`;
 }
+
+export function formatReleaseDate(releaseDate?: string | null): string {
+  if (typeof releaseDate !== 'string') {
+    return '';
+  }
+  const trimmed = releaseDate.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const match = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?/.exec(trimmed);
+  if (!match) {
+    return '';
+  }
+  const year = match[1];
+  const monthNum = Number(match[2]);
+  if (!Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12) {
+    return '';
+  }
+  const month = String(monthNum).padStart(2, '0');
+  return `${year}年${month}月发售`;
+}
+
+export function formatOfficialJpyAmount(
+  officialCurrency?: string,
+  officialOriginalAmount?: number | null,
+): string {
+  if (
+    officialCurrency !== 'JPY' ||
+    typeof officialOriginalAmount !== 'number' ||
+    !Number.isFinite(officialOriginalAmount) ||
+    officialOriginalAmount <= 0
+  ) {
+    return '';
+  }
+  const formatted = String(Math.round(officialOriginalAmount)).replace(
+    /\B(?=(\d{3})+(?!\d))/g,
+    ',',
+  );
+  return `${formatted}日元`;
+}

@@ -5,8 +5,10 @@ import {
   CATEGORY_LABELS,
   CONDITION_LABELS,
   PLATFORM_LABELS,
+  formatOfficialJpyAmount,
   formatOfficialJpyNote,
   formatPremiumText,
+  formatReleaseDate,
   formatYuan,
 } from '../../utils/format';
 import type {
@@ -73,8 +75,67 @@ interface PlatformFilterTab {
   count: number;
 }
 
+interface PlatformVisualMeta {
+  visualKey: 'taobao' | 'tmall' | 'pdd' | 'xianyu' | 'surugaya' | 'default';
+  badgeText: string;
+  displayLabel: string;
+}
+
+function resolvePlatformVisual(offer: PlatformOfferDto): PlatformVisualMeta {
+  if (offer.platform === 'TAOBAO') {
+    const shop = offer.shopName ?? '';
+    const title = offer.title ?? '';
+    if (shop.includes('天猫') || title.includes('天猫')) {
+      return { visualKey: 'tmall', badgeText: '猫', displayLabel: '天猫' };
+    }
+    return { visualKey: 'taobao', badgeText: '淘', displayLabel: '淘宝' };
+  }
+  if (offer.platform === 'PINDUODUO') {
+    return { visualKey: 'pdd', badgeText: '拼', displayLabel: '拼多多' };
+  }
+  if (offer.platform === 'XIANYU') {
+    return { visualKey: 'xianyu', badgeText: '闲', displayLabel: '闲鱼' };
+  }
+  if (offer.platform === 'SURUGAYA') {
+    return { visualKey: 'surugaya', badgeText: '骏', displayLabel: '骏河屋' };
+  }
+  const fallbackLabel: string = PLATFORM_LABELS[offer.platform] ?? String(offer.platform);
+  return {
+    visualKey: 'default',
+    badgeText: fallbackLabel.slice(0, 1) || '商',
+    displayLabel: fallbackLabel,
+  };
+}
+
+const PROMO_TAG_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/百亿补贴/, '百亿补贴'],
+  [/官方旗舰店/, '官方旗舰店'],
+  [/旗舰店/, '旗舰店'],
+  [/券后|立减|满减|领券/, '领券优惠'],
+  [/顺丰包邮/, '顺丰包邮'],
+  [/包邮/, '包邮'],
+];
+
+function extractOfferPromoTags(offer: PlatformOfferDto): string[] {
+  const combined = `${offer.shopName ?? ''} ${offer.title ?? ''}`;
+  const tags: string[] = [];
+  for (const [pattern, label] of PROMO_TAG_PATTERNS) {
+    if (pattern.test(combined)) {
+      if (label === '旗舰店' && tags.includes('官方旗舰店')) continue;
+      if (label === '包邮' && tags.includes('顺丰包邮')) continue;
+      tags.push(label);
+      if (tags.length >= 2) break;
+    }
+  }
+  return tags;
+}
+
 interface OfferView extends PlatformOfferDto {
   platformLabel: string;
+  platformDisplayLabel: string;
+  platformBadgeText: string;
+  platformVisualKey: PlatformVisualMeta['visualKey'];
+  promoTags: string[];
   conditionLabel: string;
   cnyPriceText: string;
   originalPriceNote: string;
@@ -106,8 +167,11 @@ function buildPlatformTabs(offerViews: OfferView[]): PlatformFilterTab[] {
 
 interface DetailView extends ProductDetailDto {
   categoryLabel: string;
+  releaseDateText: string;
   lowestPriceText: string;
+  hasOfficialPrice: boolean;
   officialPriceText: string;
+  officialJpyAmountText: string;
   officialJpyNote: string;
   premiumText: string;
   isDiscount: boolean;
@@ -133,6 +197,7 @@ Page({
     filteredOfferViews: [] as OfferView[],
     chartImageUrl: '',
     chartEmptyText: DEFAULT_CHART_EMPTY_TEXT,
+    disclaimerPopupVisible: false,
     alertDialogVisible: false,
     alertTargetPrice: '',
     alertSubmitting: false,
@@ -192,29 +257,38 @@ Page({
       const data = await request<ProductDetailDto>({ url: `/products/${id}` });
       if (this.isUnloaded || renderToken !== this.chartRenderToken) return;
 
-      const offerViews: OfferView[] = data.offers.map((offer) => ({
-        ...offer,
-        platformLabel: PLATFORM_LABELS[offer.platform] ?? offer.platform,
-        conditionLabel: CONDITION_LABELS[offer.condition],
-        cnyPriceText: formatYuan(offer.cnyPriceCents),
-        originalPriceNote: offer.currency === 'JPY' ? `约 ${offer.originalPriceAmount} 日元` : '',
-        actionLabel:
-          offer.jumpType === 'COPY_CODE'
-            ? '复制口令'
-            : offer.platform === 'PINDUODUO' && offer.jumpType === 'MINI_PROGRAM'
-              ? '去拼多多'
-              : offer.platform === 'TAOBAO'
-                ? '去淘宝'
-                : '查看链接',
-      }));
+      const offerViews: OfferView[] = data.offers.map((offer) => {
+        const visual = resolvePlatformVisual(offer);
+        return {
+          ...offer,
+          platformLabel: PLATFORM_LABELS[offer.platform] ?? offer.platform,
+          platformDisplayLabel: visual.displayLabel,
+          platformBadgeText: visual.badgeText,
+          platformVisualKey: visual.visualKey,
+          promoTags: extractOfferPromoTags(offer),
+          conditionLabel: CONDITION_LABELS[offer.condition],
+          cnyPriceText: formatYuan(offer.cnyPriceCents),
+          originalPriceNote: offer.currency === 'JPY' ? `约 ${offer.originalPriceAmount} 日元` : '',
+          actionLabel: '去看看',
+        };
+      });
 
       const platformTabs = buildPlatformTabs(offerViews);
 
       const detail: DetailView = {
         ...data,
         categoryLabel: CATEGORY_LABELS[data.category],
+        releaseDateText: formatReleaseDate(data.releaseDate),
         lowestPriceText: formatYuan(data.lowestCnyPriceCents),
+        hasOfficialPrice:
+          typeof data.officialPriceCents === 'number' &&
+          Number.isFinite(data.officialPriceCents) &&
+          data.officialPriceCents > 0,
         officialPriceText: formatYuan(data.officialPriceCents),
+        officialJpyAmountText: formatOfficialJpyAmount(
+          data.officialCurrency,
+          data.officialOriginalAmount,
+        ),
         officialJpyNote: formatOfficialJpyNote(
           data.officialCurrency,
           data.officialOriginalAmount,
@@ -440,6 +514,19 @@ Page({
           });
         });
       });
+  },
+
+  onOpenDisclaimerPopup() {
+    this.setData({ disclaimerPopupVisible: true });
+  },
+
+  onCloseDisclaimerPopup() {
+    if (!this.data.disclaimerPopupVisible) return;
+    this.setData({ disclaimerPopupVisible: false });
+  },
+
+  onDisclaimerPopupVisibleChange(e: WechatMiniprogram.CustomEvent<{ visible: boolean }>) {
+    this.setData({ disclaimerPopupVisible: Boolean(e.detail?.visible) });
   },
 
   onSelectPlatformTab(e: WechatMiniprogram.BaseEvent) {

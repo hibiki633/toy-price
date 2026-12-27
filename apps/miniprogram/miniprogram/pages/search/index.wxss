@@ -78,3 +78,13 @@
   color: #94a3b8;
   font-size: 24rpx;
 }
+
+.list-disclaimer-footer {
+  margin-top: 8rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 16rpx;
+  background: #eef1f5;
+  color: #7b8794;
+  font-size: 22rpx;
+  line-height: 1.6;
+}
