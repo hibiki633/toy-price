@@ -290,6 +290,18 @@ describe('deriveTaobaoBackfillKeyword', () => {
       deriveTaobaoBackfillKeyword({ name: 'THE MONSTERS 心动马卡龙搪胶脸盲盒（端盒）' }),
       '心动马卡龙 端盒',
     );
+    assert.equal(
+      deriveTaobaoBackfillKeyword({
+        name: 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]',
+      }),
+      'RG 机动战士高达SEED 20周年纪念MS套装 金属色',
+    );
+    assert.equal(
+      deriveTaobaoBackfillKeyword({
+        name: 'RG 1/144 拂晓高达用不知火背包＆HG宙斯魅影用连接件',
+      }),
+      'RG 拂晓高达用不知火背包 HG宙斯魅影用连接件',
+    );
   });
 
   it('safely falls back to trimmed product.name when cleaning empties the string, or modelCode if name is empty', () => {

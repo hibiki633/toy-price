@@ -65,7 +65,8 @@ const BACKFILL_PG_SERIAL_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
 const BACKFILL_BOX_SET_REGEX = /(?:端盒|整盒|整端)/;
 const BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
-const BACKFILL_EXCESS_PUNCTUATION_REGEX = /[【】[\]()（）|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
+const BACKFILL_EXCESS_PUNCTUATION_REGEX =
+  /[【】[\]()（）<>《》&＆|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
 const KEYWORD_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
   Ⅰ: 'I',
   Ⅱ: 'II',

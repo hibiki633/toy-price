@@ -29,6 +29,7 @@ const MAX_KEYWORD_LENGTH = 100;
 const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const SERIAL_PREFIX_TOKEN_REGEX = /(?:^|\s)#\d{1,3}(?=\s|$)/g;
 const PG_SERIAL_TOKEN_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
+const BRACKET_AMP_SYMBOL_REGEX = /[[\]<>《》【】&＆]+/g;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
@@ -210,6 +211,7 @@ export function buildSearchKeyword(item) {
   const cleanedName = rawName
     ? simplifyComboKeyword(
         processParenthesesForKeyword(normalizeSpecialCharsForKeyword(rawName))
+          .replace(BRACKET_AMP_SYMBOL_REGEX, ' ')
           .replace(SCALE_TOKEN_REGEX, ' ')
           .replace(SERIAL_PREFIX_TOKEN_REGEX, ' ')
           .replace(/\s+/g, ' ')

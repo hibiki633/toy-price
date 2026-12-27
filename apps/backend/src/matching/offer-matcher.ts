@@ -164,6 +164,30 @@ function matchBrandKey(
 
 const PGU_DEFAULT_VERSION_REGEX = /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U)(?![A-Z0-9])/i;
 const PGU_RX78_2_CONTEXT_REGEX = /(?<![A-Z0-9])RX[\s-]?78[\s-]?2(?![0-9A-Z])|元祖/i;
+const RGU_TOKEN_REGEX = /(?<![A-Z0-9])RGU(?![A-Z0-9])/i;
+const RG_RX78_40_REGEX =
+  /(?<![A-Z0-9])RGU(?![A-Z0-9])|(?<![A-Z0-9])#40(?![0-9])|(?<![A-Z0-9])RG\s*40(?![0-9])/i;
+const FUKUOKA_FF_CONTEXT_REGEX =
+  /(?<![A-Z0-9])SIDE[\s-]*F(?![A-Z0-9])|福冈(?:牛|沙扎比|限定|立像|基地)/i;
+const LIGHTING_DELUXE_REGEX = /灯光版|亮灯版|发光版|带灯版|LIGHTING\s*MODEL/i;
+const SEED_20TH_MS_SET_MASK_REGEX =
+  /(?:RG\s*)?自由\s*[/／、,+＋\s]*\s*(?:RG\s*)?正义\s*[/／、,+＋\s]*\s*(?:HG\s*)?神意(?:套装|三机)?/gi;
+const MODEL_KIT_GRADES: ReadonlySet<Grade> = new Set([
+  'PG',
+  'MG',
+  'MGEX',
+  'MGSD',
+  'RG',
+  'HG',
+  'HGUC',
+  'HGCE',
+  'HGIBO',
+  'HGTWFM',
+  'FM',
+  'RE100',
+  'EG',
+  'SD',
+]);
 const MGSD_GRADE_TOKEN_REGEX = /(?<![A-Z0-9])MGSD(?![A-Z0-9])/i;
 const MGSD_MULTI_GRADE_CHOICE_REGEX =
   /(?:(?<![A-Z0-9])MG\s*[/／+＋、,，]\s*MGSD|MGSD\s*[/／+＋、,，]\s*(?:MG|SD)|(?<![A-Z0-9])SD\s*[/／+＋、,，]\s*MGSD)(?![A-Z0-9])/i;
@@ -381,6 +405,20 @@ export function parseGundamSignals(title: string): GundamSignals {
     version = 'Ver.1.0';
   }
 
+  // RG 元祖 #40 / RGU 强绑定 Ver.2.0（并与 #01 老版隔离；若标题同现 Ver.1.0 与 #40/RGU 则记入版本冲突）
+  const hasRgRx78V2Marker =
+    RGU_TOKEN_REGEX.test(gradeWork) ||
+    (RG_RX78_40_REGEX.test(upper) &&
+      PGU_RX78_2_CONTEXT_REGEX.test(upper) &&
+      /(?<![A-Z0-9])RG(?:U|\d{2})?(?![A-Z0-9])/i.test(gradeWork));
+  if (hasRgRx78V2Marker) {
+    if (!version) {
+      version = 'Ver.2.0';
+    } else if (!uniqueVersions.includes('Ver.2.0')) {
+      uniqueVersions.push('Ver.2.0');
+    }
+  }
+
   // 2. 先检测并遮罩前置否定线别（如“非ROBOT魂”“非PG”“非MG”），再提取正向线别
   const negatedGrades: Grade[] = [];
   for (const { grade, regex } of NEGATED_GRADE_PATTERNS) {
@@ -440,13 +478,27 @@ export function parseGundamSignals(title: string): GundamSignals {
     hiNuCodeRegex.lastIndex = hiNuMatch.index + hiNuMatch[0].length;
   }
 
-  const ffCodeRegex = /(?<![A-Z0-9])(RX-93)(FF)(?![A-Z0-9])/g;
+  // 支持 RX-93ff / RX93FF 及 MSN-04FF / MSN04FF（含无连字符写法）与福冈限定 SIDE-F 变体提取
+  const ffRx93Regex = /(?<![A-Z0-9])RX[\s-]?93[\s-]?FF(?![A-Z0-9])/g;
   let ffMatch: RegExpExecArray | null;
-  while ((ffMatch = ffCodeRegex.exec(codeWork)) !== null) {
-    modelFamilies.push(ffMatch[1]);
+  while ((ffMatch = ffRx93Regex.exec(codeWork)) !== null) {
+    modelFamilies.push('RX-93');
     modelVariants.push('ff');
     codeWork = maskSpan(codeWork, ffMatch.index, ffMatch[0].length);
-    ffCodeRegex.lastIndex = ffMatch.index + ffMatch[0].length;
+    ffRx93Regex.lastIndex = ffMatch.index + ffMatch[0].length;
+  }
+
+  const ffMsn04Regex = /(?<![A-Z0-9])MSN[\s-]?04[\s-]?FF(?![A-Z0-9])/g;
+  let ffSazabiMatch: RegExpExecArray | null;
+  while ((ffSazabiMatch = ffMsn04Regex.exec(codeWork)) !== null) {
+    modelFamilies.push('MSN-04');
+    modelVariants.push('ff');
+    codeWork = maskSpan(codeWork, ffSazabiMatch.index, ffSazabiMatch[0].length);
+    ffMsn04Regex.lastIndex = ffSazabiMatch.index + ffSazabiMatch[0].length;
+  }
+
+  if (FUKUOKA_FF_CONTEXT_REGEX.test(normalized)) {
+    modelVariants.push('ff');
   }
 
   // 兼容空格/缺连字符写法（如 RX78 2、RX 78 2、RX78-2）
@@ -493,7 +545,11 @@ export function parseGundamSignals(title: string): GundamSignals {
     const match = entry.regex.exec(flagWork);
     if (match) {
       flags.push(entry.flag);
-      if (entry.flag === 'GUNDAM_BASE' || entry.flag === 'PB') {
+      if (
+        entry.flag === 'GUNDAM_BASE' ||
+        entry.flag === 'PB' ||
+        (entry.flag === 'PLATED' && /机械透明电镀/.test(match[0]))
+      ) {
         flagWork = maskSpan(flagWork, match.index, match[0].length);
       }
     }
@@ -560,6 +616,34 @@ export function parseGundamSignals(title: string): GundamSignals {
   }
   const uniqueAliases = uniqueOrdered(resolvedAliases);
 
+  // EVA 4号机 / 四号机白银装甲 / EVA-04 统一补齐 EVA-04 型号强证据，提升匹配证据权重
+  if (uniqueAliases.includes('EVANGELION_04') && !uniqueFamilies.includes('EVA-04')) {
+    uniqueFamilies.push('EVA-04');
+  }
+
+  // DX 套装（如 EVA 豪华版DX带输送台套装）及浮游炮特效豪华版伴生的非灯光版 DELUXE 标签归一化，避免误触发 collab_mismatch
+  if (
+    collabKey !== null &&
+    variantKey !== null &&
+    !LIGHTING_DELUXE_REGEX.test(normalized) &&
+    variantKey.split('+').some((part) => part === 'DX_SET' || part === 'FIN_FUNNEL_EFFECT_SET')
+  ) {
+    const remainingCollab = collabKey.split('+').filter((part) => part !== 'DELUXE');
+    collabKey = remainingCollab.length > 0 ? remainingCollab.join('+') : null;
+  }
+
+  // SEED 20周年纪念MS套装三机简称（自由正义神意 / RG自由 RG正义 HG神意 金属漆）隐含 ANNIVERSARY 标记
+  if (
+    uniqueAliases.includes('SEED_20TH_MS_SET') &&
+    collabKey !== null &&
+    collabKey.split('+').includes('METALLIC') &&
+    !collabKey.split('+').includes('ANNIVERSARY')
+  ) {
+    collabKey = uniqueOrdered([...collabKey.split('+'), 'ANNIVERSARY'])
+      .sort()
+      .join('+');
+  }
+
   // PG 能天使豪华版（GEP/灯光版）语境：带 LED/含灯/GEP 且非普通版/不含灯时归一至 DELUXE，防止分流到普通版
   if (
     collabKey === null &&
@@ -584,14 +668,23 @@ export function parseGundamSignals(title: string): GundamSignals {
   if (hasMultiFamilyConflict || hasMultiAliasConflict) {
     internalConflicts.push('multi_model');
   }
-  const bareMsSource = maskAllMatches(normalized, GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX).masked;
+  const bareMsSource = maskAllMatches(
+    maskAllMatches(normalized, GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX).masked,
+    SEED_20TH_MS_SET_MASK_REGEX,
+  ).masked;
   const bareMsKeys = extractCanonicalKeys(bareMsSource, BARE_MS_SHORT_NAME_PATTERNS);
   if (bareMsKeys.length >= 3) {
     internalConflicts.push('multi_kit_bundle');
   }
   if (uniqueGrades.length === 1 && uniqueScales.length === 1) {
     const expectedScale = GRADE_DEFAULT_SCALE[uniqueGrades[0]];
-    if (expectedScale !== null && expectedScale !== uniqueScales[0]) {
+    const isNonGundamRg48 =
+      uniqueGrades[0] === 'RG' &&
+      uniqueScales[0] === '1/48' &&
+      uniqueAliases.length > 0 &&
+      uniqueAliases.every((key) => !GUNDAM_MS_ALIAS_KEY_SET.has(key)) &&
+      !/高达|敢达|GUNDAM/i.test(normalized);
+    if (expectedScale !== null && expectedScale !== uniqueScales[0] && !isNonGundamRg48) {
       internalConflicts.push('grade_scale_conflict');
     }
   }
@@ -884,17 +977,31 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
       (structured?.classification === undefined &&
         isExpansionVariantKey(variantKey) &&
         !BODY_PLUS_ACCESSORY_PRODUCT_REGEX.test(product.name));
+    const modelVariants = s?.modelVariant ? [s.modelVariant] : parsed.modelVariants;
+    const isOfficialRgHgCrossGrade =
+      (parsed.grades.includes('RG') && parsed.grades.includes('HG')) ||
+      parsed.aliasKeys.includes('SEED_20TH_MS_SET');
+    const crossSeriesGrades: readonly Grade[] | undefined = isOfficialRgHgCrossGrade
+      ? uniqueOrdered<Grade>([...(s?.grade ? [s.grade] : []), ...parsed.grades, 'RG', 'HG'])
+      : undefined;
     const hasAsymmetricFlag = flags.some((flag) => GUNDAM_ASYMMETRIC_FLAGS.has(flag));
-    if (isLimitedEdition && !hasAsymmetricFlag && collabKey === null && variantKey === null) {
+    if (
+      isLimitedEdition &&
+      !hasAsymmetricFlag &&
+      collabKey === null &&
+      variantKey === null &&
+      modelVariants.length === 0
+    ) {
       flags = uniqueOrdered([...flags, subCategory === '网络限定版' ? 'PB' : 'LIMITED']);
     }
     const gundam: GundamSignals = {
       brandKey,
       scales: s?.scale ? [s.scale] : parsed.scales,
       grades: s?.grade ? [s.grade] : parsed.grades,
+      ...(crossSeriesGrades ? { crossSeriesGrades } : {}),
       negatedGrades: parsed.negatedGrades,
       modelFamilies: s?.modelFamily ? [s.modelFamily] : parsed.modelFamilies,
-      modelVariants: s?.modelVariant ? [s.modelVariant] : parsed.modelVariants,
+      modelVariants,
       variantKey,
       ...(Array.isArray(s?.acceptedVariantKeys)
         ? { acceptedVariantKeys: uniqueOrdered(s.acceptedVariantKeys) }
@@ -1085,16 +1192,14 @@ export function evaluateCandidate(
     const variantMatched = pg.acceptedVariantKeys
       ? pg.acceptedVariantKeys.includes(og.variantKey)
       : og.variantKey === pg.variantKey;
-    if (!variantMatched) {
+    // RG 艾比安官方为单一 EW 设计，报价写“艾比安EW”时豁免与无 EW 标商品名的 variant_mismatch
+    const isRgEphionInherentEw =
+      pg.grades.includes('RG') &&
+      pg.aliasKeys.includes('EPHION') &&
+      pg.variantKey === null &&
+      og.variantKey === 'EW';
+    if (!variantMatched && !isRgEphionInherentEw) {
       hardVetoes.push('variant_mismatch');
-    }
-    const isInherentPhenexPlated =
-      pg.aliasKeys.includes('PHENEX') && pg.collabKey === null && og.collabKey === 'PLATED';
-    if (og.collabKey !== pg.collabKey && !isInherentPhenexPlated) {
-      hardVetoes.push('collab_mismatch');
-    }
-    if (og.version && pg.version && og.version !== pg.version) {
-      hardVetoes.push('version_mismatch');
     }
 
     const offerAsym = og.flags.filter((f) => GUNDAM_ASYMMETRIC_FLAGS.has(f));
@@ -1104,20 +1209,67 @@ export function evaluateCandidate(
     const offerChannel = offerAsym.filter((f) => GUNDAM_CHANNEL_FLAGS.has(f));
     const prodChannel = prodAsym.filter((f) => GUNDAM_CHANNEL_FLAGS.has(f));
 
-    // 物理工艺/材质标记（电镀/彩透/钛合金/金属色/夜光）始终严格对称（豁免固有金镀的菲尼克斯）
+    const isInherentPhenexPlated =
+      pg.aliasKeys.includes('PHENEX') && pg.collabKey === null && og.collabKey === 'PLATED';
+    const offerCollabParts = og.collabKey ? og.collabKey.split('+') : [];
+    const prodCollabParts = pg.collabKey ? pg.collabKey.split('+') : [];
+    // RG 神高达 超级模式（明镜止水）固有金色电镀/金属色工艺，兼容报价附带的电镀/金属色标签（仍严格隔离彩透版与普通版）
+    const isGodHyperModeInherentFinish =
+      pg.aliasKeys.includes('GOD_GUNDAM') &&
+      pg.collabKey === 'HYPER_MODE' &&
+      offerCollabParts.includes('HYPER_MODE') &&
+      offerCollabParts.every((p) => p === 'HYPER_MODE' || p === 'PLATED' || p === 'METALLIC');
+    // 拼装线含工艺限定 SKU（如彩透/电镀）兼容卖家附带的“会场限定/展限”渠道词；普通无工艺版与成品线依然严格硬隔离
+    const offerCollabWithoutEvent = offerCollabParts.filter((p) => p !== 'EVENT_EXCLUSIVE');
+    const isModelKitFinishRedundantEventExclusive =
+      pg.grades.some((g) => MODEL_KIT_GRADES.has(g)) &&
+      prodFinish.length > 0 &&
+      !prodCollabParts.includes('EVENT_EXCLUSIVE') &&
+      offerCollabParts.includes('EVENT_EXCLUSIVE') &&
+      sameStringSet(offerCollabWithoutEvent, prodCollabParts);
+    if (
+      og.collabKey !== pg.collabKey &&
+      !isInherentPhenexPlated &&
+      !isGodHyperModeInherentFinish &&
+      !isModelKitFinishRedundantEventExclusive
+    ) {
+      hardVetoes.push('collab_mismatch');
+    }
+    const isRgRx78V2VsV1Base =
+      og.version !== null &&
+      og.version !== 'Ver.1.0' &&
+      pg.version === null &&
+      pg.grades.includes('RG') &&
+      pg.aliasKeys.includes('RX78_2');
+    if ((og.version && pg.version && og.version !== pg.version) || isRgRx78V2VsV1Base) {
+      hardVetoes.push('version_mismatch');
+    }
+
+    // 物理工艺/材质标记（电镀/彩透/钛合金/金属色/夜光）始终严格对称（豁免固有金镀的菲尼克斯与神高达超级模式）
     const phenexInherentFinishAllowed =
       pg.aliasKeys.includes('PHENEX') &&
       pg.collabKey === null &&
       prodFinish.length === 0 &&
       offerFinish.length === 1 &&
       offerFinish[0] === 'PLATED';
-    if (!sameStringSet(offerFinish, prodFinish) && !phenexInherentFinishAllowed) {
+    const godHyperModeInherentFinishAllowed =
+      pg.aliasKeys.includes('GOD_GUNDAM') &&
+      pg.collabKey === 'HYPER_MODE' &&
+      prodFinish.length === 0 &&
+      offerFinish.length > 0 &&
+      offerFinish.every((f) => f === 'PLATED' || f === 'METALLIC');
+    if (
+      !sameStringSet(offerFinish, prodFinish) &&
+      !phenexInherentFinishAllowed &&
+      !godHyperModeInherentFinishAllowed
+    ) {
       hardVetoes.push('flag_asymmetry');
     } else if (!sameStringSet(offerChannel, prodChannel)) {
-      // 若目标 SKU 已具备工艺/联名/扩展包/限定子类专属特征且目录名未标注渠道，允许报价附带基地限定/PB限定等渠道说明；普通版仍严格硬隔离
+      // 若目标 SKU 已具备工艺/联名/扩展包/型号变体(如福冈ff)/限定子类专属特征且目录名未标注渠道，允许报价附带基地限定/PB限定等渠道说明；普通版仍严格硬隔离
       const prodIsSpecialOrExpansion =
         prodFinish.length > 0 ||
         pg.collabKey !== null ||
+        pg.modelVariants.length > 0 ||
         isExpansionVariantKey(pg.variantKey) ||
         pg.isLimitedEdition === true;
       const allowRedundantOfferChannel =
@@ -1131,6 +1283,29 @@ export function evaluateCandidate(
       if (!allowRedundantOfferChannel && !allowPhenexChannelFlexibility) {
         hardVetoes.push('flag_asymmetry');
       }
+    }
+
+    // 计算当前目标 SKU 合法豁免的标题内部冲突（非 1/144 RG 的 1/48 比例豁免 + 跨系列官方套装 RG+HG 豁免）
+    const exemptedConflicts: string[] = [];
+    if (
+      og.internalConflicts.includes('grade_scale_conflict') &&
+      og.grades.length === 1 &&
+      og.grades[0] === 'RG' &&
+      og.scales.length === 1 &&
+      og.scales[0] === '1/48' &&
+      pg.grades.includes('RG') &&
+      !pg.scales.includes('1/144')
+    ) {
+      exemptedConflicts.push('grade_scale_conflict');
+    }
+    const allowedGradesForCrossSeries = pg.crossSeriesGrades ?? pg.grades;
+    if (
+      og.internalConflicts.includes('multi_grade') &&
+      allowedGradesForCrossSeries.length > 1 &&
+      og.grades.length > 0 &&
+      og.grades.every((g) => allowedGradesForCrossSeries.includes(g))
+    ) {
+      exemptedConflicts.push('multi_grade');
     }
 
     const familyMatch = hasIntersection(og.modelFamilies, pg.modelFamilies);
@@ -1247,6 +1422,7 @@ export function evaluateCandidate(
       sufficientEvidence,
       criticalMissing,
       hardVetoes,
+      ...(exemptedConflicts.length > 0 ? { exemptedConflicts } : {}),
       strongEvidence,
       dimensions,
     };
@@ -1457,7 +1633,26 @@ export function rankCandidates(
     }
   }
 
+  const offerConflicts =
+    offer.category === 'GUNDAM'
+      ? offer.gundam.internalConflicts
+      : offer.category === 'BLIND_BOX'
+        ? offer.blindBox.internalConflicts
+        : [];
+  const resolvesAllConflicts = (candidate: ScoredCandidate): boolean => {
+    if (offerConflicts.length === 0) return true;
+    const exempted = new Set(candidate.exemptedConflicts ?? []);
+    return offerConflicts.every((conflict) => exempted.has(conflict));
+  };
+
   scored.sort((a, b) => {
+    if (offerConflicts.length > 0) {
+      const aResolved = resolvesAllConflicts(a);
+      const bResolved = resolvesAllConflicts(b);
+      if (aResolved !== bResolved) {
+        return aResolved ? -1 : 1;
+      }
+    }
     if (a.sufficientEvidence !== b.sufficientEvidence) {
       return a.sufficientEvidence ? -1 : 1;
     }
@@ -1589,18 +1784,22 @@ export function decide(
   const internalConflicts =
     offer.category === 'GUNDAM' ? offer.gundam.internalConflicts : offer.blindBox.internalConflicts;
   if (internalConflicts.length > 0) {
-    warnings.push(...internalConflicts);
-    return {
-      offerKey,
-      confidence: 'AMBIGUOUS',
-      category: offer.category,
-      productId: null,
-      score: null,
-      margin: null,
-      reason: 'title_internal_conflict',
-      candidates: reported,
-      warnings,
-    };
+    const top1Exempted = new Set(ranked[0]?.exemptedConflicts ?? []);
+    const unresolvedConflicts = internalConflicts.filter((conflict) => !top1Exempted.has(conflict));
+    if (unresolvedConflicts.length > 0) {
+      warnings.push(...unresolvedConflicts);
+      return {
+        offerKey,
+        confidence: 'AMBIGUOUS',
+        category: offer.category,
+        productId: null,
+        score: null,
+        margin: null,
+        reason: 'title_internal_conflict',
+        candidates: reported,
+        warnings,
+      };
+    }
   }
 
   if (totalCategoryCandidates === 0) {

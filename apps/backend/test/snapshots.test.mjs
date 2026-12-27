@@ -185,6 +185,34 @@ describe('SnapshotsService', () => {
       buildDiscoverKeyword('MG 1/100 自由高达 Ver.2.0', 'ZGMF-X10A'),
       buildDiscoverKeyword('MG 1/100 自由高达', 'ZGMF-X10A'),
     );
+
+    // 148 #3: 剥离 [...] <...> & ＆ 符号并保留核心限定词，与 scripts/discover-catalog.mjs 保持一致
+    const bracketCases = [
+      {
+        name: 'RG 1/144 艾比安高达 [特别涂层版]',
+        modelCode: 'OZ-13MS',
+        expected: 'RG 艾比安高达 特别涂层版',
+      },
+      {
+        name: 'RG 1/144 RX-93 ν高达[彩色透明版]',
+        modelCode: 'RX-93',
+        expected: 'RG RX-93 牛高达 彩色透明版',
+      },
+      {
+        name: 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]',
+        modelCode: null,
+        expected: 'RG 机动战士高达SEED 20周年纪念MS套装 金属色',
+      },
+      {
+        name: 'RG 1/144 拂晓高达用不知火背包＆HG宙斯魅影用连接件',
+        modelCode: null,
+        expected: 'RG 拂晓高达用不知火背包 HG宙斯魅影用连接件',
+      },
+    ];
+    for (const item of bracketCases) {
+      assert.equal(buildDiscoverKeyword(item.name, item.modelCode), item.expected);
+      assert.equal(buildSearchKeyword(item), item.expected);
+    }
   });
 
   it('captures lowest in-stock price per product and platform idempotently', async () => {

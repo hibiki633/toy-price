@@ -64,6 +64,35 @@ const THIRD_PARTY_OR_GENERIC_LED_REGEX =
   /(?:副厂|通用|第三方|平替|替代|兼容|自制|磁控|遥控|点厂|极光|(?<![A-Z0-9])(?:DIY|KOSMOS)(?![A-Z0-9])|适用(?:于)?\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG)|适配\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG))/i;
 const LED_SAFE_PREFIX_BRIDGE_REGEX = /(?:(?:原装|官方|专用)\s*)?(?:LED\s*)?(?:发光\s*)?$/i;
 const MIN_OFFICIAL_STANDALONE_LED_PRICE_CENTS = 10_000;
+const MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS = 10_000;
+const PURE_OR_THIRD_PARTY_STAND_REGEX =
+  /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖)/;
+const OFFICIAL_DELUXE_STAND_BUNDLE_REGEX =
+  /(?:支架\s*(?:浮游炮|特效|水贴){1,2}(?:件)?\s*(?:豪华)?(?:版|套装)|浮游炮特效(?:件)?[^\n]{0,8}支架[^\n]{0,8}(?:豪华|套装)|支架[^\n]{0,8}浮游炮特效(?:件)?[^\n]{0,8}(?:豪华|套装))/;
+
+function isOfficialBandaiDeluxeStandBundle(
+  normalized: string,
+  idx: number,
+  matchLength: number,
+): boolean {
+  if (
+    !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
+    THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
+    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized) ||
+    PURE_OR_THIRD_PARTY_STAND_REGEX.test(normalized)
+  ) {
+    return false;
+  }
+  const afterKeyword = normalized.slice(idx + matchLength, idx + matchLength + 4).trim();
+  if (STANDALONE_SUFFIX_PATTERN.test(afterKeyword)) {
+    return false;
+  }
+  const beforeKeyword = normalized.slice(Math.max(0, idx - 4), idx).trimEnd();
+  if (/[不无没非另单仅纯]$/.test(beforeKeyword)) {
+    return false;
+  }
+  return OFFICIAL_DELUXE_STAND_BUNDLE_REGEX.test(normalized);
+}
 
 function isOfficialBandaiExpansionLed(
   normalized: string,
@@ -231,6 +260,8 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   { keyword: '大班', reason: 'bootleg:daban', safeContains: ['非大班'] },
   { keyword: '星辉模玩', reason: 'bootleg:xinghui', safeContains: ['非星辉模玩'] },
   { keyword: '铁血科技', reason: 'bootleg:tiexue_tech', safeContains: ['非铁血科技'] },
+  { keyword: '四海模型', reason: 'bootleg:sihai', safeContains: ['非四海模型'] },
+  { keyword: '高师傅', reason: 'bootleg:gaoshifu', safeContains: ['非高师傅'] },
   {
     pattern: /(?<![正成新景精商产藏赠单饰出绝极奖物限])品高(?!达|敢|度|质|级|端|清|配|仿|价)/g,
     reason: 'bootleg:pingao',
@@ -299,6 +330,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
       '无配支架',
       '不配支架',
     ],
+    allowOfficialExpansion: isOfficialBandaiDeluxeStandBundle,
   },
   {
     keyword: '地台',
@@ -551,6 +583,30 @@ function isStandaloneOfficialLedTitle(normalized: string, options?: OfferFilterO
 }
 
 /**
+ * 判断标题是否仅因“官方本体豪华特效支架套装豁免”通过了 L0 支架检查（用于结合价格拦截廉价副厂支架）
+ */
+function isDeluxeStandBundleExemptionTitle(
+  normalized: string,
+  options?: OfferFilterOptions,
+): boolean {
+  const standRule = TITLE_BLACKLIST_RULES.find((r) => r.keyword === '支架');
+  if (!standRule) return false;
+  let idx = normalized.indexOf('支架');
+  let sawDeluxeBundleExemption = false;
+  while (idx !== -1) {
+    if (
+      !isCoveredBySafeContains(normalized, standRule, idx, 2) &&
+      !isSafePrefixOccurrence(normalized, standRule, idx, 2) &&
+      standRule.allowOfficialExpansion?.(normalized, idx, 2, options)
+    ) {
+      sawDeluxeBundleExemption = true;
+    }
+    idx = normalized.indexOf('支架', idx + 2);
+  }
+  return sawDeluxeBundleExemption;
+}
+
+/**
  * 判定标题是否为非本体/盗版/改色/残缺商品（定金/尾款/配件/盗版/改色/补件等）
  * 会逐一检查关键词的所有出现位置，只要存在任一非安全出现即拦截
  */
@@ -687,6 +743,14 @@ export function filterAndDedupeOffers(
       isStandaloneOfficialLedTitle(normalizedTitle, options)
     ) {
       rejected.push({ offer, reason: 'accessory:led' });
+      continue;
+    }
+    // 廉价支架链接（< 100 元）不得借豪华特效套装豁免绕过 accessory:stand
+    if (
+      cnyPriceCents < MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS &&
+      isDeluxeStandBundleExemptionTitle(normalizedTitle, options)
+    ) {
+      rejected.push({ offer, reason: 'accessory:stand' });
       continue;
     }
 

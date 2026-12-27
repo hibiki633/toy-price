@@ -386,4 +386,43 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('万代 PG 1/60 能天使高达+战损用配件 赛博配色 拼装模型'), null);
     assert.equal(checkOfferTitle('万代 PG 1/60 能天使高达+战损用配件 另拍'), 'accessory:parts');
   });
+
+  it('blocks 四海模型 / 高师傅 bootlegs and exempts official Bandai deluxe stand bundles (148 #8)', () => {
+    // 新增盗版/第三方词典
+    assert.equal(checkOfferTitle('四海模型 RG 1/144 沙扎比 拼装模型'), 'bootleg:sihai');
+    assert.equal(checkOfferTitle('高师傅 RG 1/144 自由高达 拼装模型'), 'bootleg:gaoshifu');
+    assert.equal(checkOfferTitle('万代 RG 1/144 沙扎比 非四海模型 非高师傅 现货'), null);
+
+    // 万代官方本体豪华套装（含支架浮游炮特效豪华版 / 带支架）放行
+    assert.equal(checkOfferTitle('万代 RG 1/144 牛高达 支架浮游炮特效豪华版 拼装模型 现货'), null);
+    assert.equal(checkOfferTitle('万代 RG 1/144 牛高达 带支架 拼装模型'), null);
+
+    // 纯支架 / 副厂适配 / 另拍支架 / 廉价支架链接仍严格拦截为 accessory:stand
+    assert.equal(checkOfferTitle('高达模型 通用透明支架 RG/HG适用'), 'accessory:stand');
+    assert.equal(
+      checkOfferTitle('适用万代 RG 1/144 牛高达 支架浮游炮特效豪华版'),
+      'accessory:stand',
+    );
+    assert.equal(
+      checkOfferTitle('万代 RG 1/144 牛高达 支架另拍 浮游炮特效豪华版'),
+      'accessory:stand',
+    );
+
+    const standFiltered = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'stand-cheap',
+        title: '万代 RG 1/144 牛高达 支架浮游炮特效豪华版 拼装模型',
+        originalPriceAmount: 3900,
+      }),
+      makeOffer({
+        externalItemId: 'stand-official-bundle',
+        title: '万代 RG 1/144 牛高达 支架浮游炮特效豪华版 拼装模型',
+        originalPriceAmount: 42800,
+      }),
+    ]);
+    assert.equal(standFiltered.kept.length, 1);
+    assert.equal(standFiltered.kept[0].externalItemId, 'stand-official-bundle');
+    assert.equal(standFiltered.rejected.length, 1);
+    assert.equal(standFiltered.rejected[0].reason, 'accessory:stand');
+  });
 });

@@ -1692,4 +1692,27 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
       { keyword: 'RG EVA 初号机 新·福音战士剧场版', targetProductId: 'prod-eva01-movie' },
     ]);
   });
+
+  it('strips [...], <...>, and & symbols into single spaces while keeping core qualifiers (148 #3)', () => {
+    assert.equal(
+      buildSearchKeyword({ name: 'RG 1/144 艾比安高达 [特别涂层版]' }),
+      'RG 艾比安高达 特别涂层版',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'RG 1/144 RX-93 ν高达[彩色透明版]' }),
+      'RG RX-93 牛高达 彩色透明版',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]' }),
+      'RG 机动战士高达SEED 20周年纪念MS套装 金属色',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'RG 1/144 拂晓高达用不知火背包＆HG宙斯魅影用连接件' }),
+      'RG 拂晓高达用不知火背包 HG宙斯魅影用连接件',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'RG 1/144 XXXG-00W0 飞翼高达零式EW&矮星炮 [钛电镀]' }),
+      'RG XXXG-00W0 飞翼高达零式EW 矮星炮 钛电镀',
+    );
+  });
 });

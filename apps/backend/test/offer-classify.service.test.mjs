@@ -1740,4 +1740,128 @@ describe('OfferClassifyService dynamic per-platform pagination & early-stop', ()
       ],
     );
   });
+
+  it('blocks multi-edition 普通豪华夜战版 listings so normal RG EVA-01 offers (210-305 CNY) avoid price_suspicious (148 #5)', async () => {
+    const products = [
+      {
+        id: 'rg-eva-01-regular',
+        name: 'RG EVA 初号机',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+      {
+        id: 'rg-eva-01-night',
+        name: 'RG EVA 初号机 (夜间战斗式样)',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+      {
+        id: 'rg-eva-01-dx',
+        name: 'RG EVA 初号机 DX 运输台套装',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    const report = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'eva-multi-1',
+          shopName: '多选店A',
+          title: '万代 RG EVA 初号机 普通豪华夜战版 拼装模型',
+          originalPriceAmount: 60900,
+        }),
+        makeOffer({
+          externalItemId: 'eva-multi-2',
+          shopName: '多选店B',
+          title: '万代 RG EVA 初号机 普通豪华夜战版 现货',
+          originalPriceAmount: 68000,
+        }),
+        makeOffer({
+          externalItemId: 'eva-night-1',
+          shopName: '夜战店',
+          title: '万代 RG EVA 初号机 夜战版 拼装模型',
+          originalPriceAmount: 49900,
+        }),
+        makeOffer({
+          externalItemId: 'eva-reg-1',
+          shopName: '现货店1',
+          title: '万代 RG EVA 初号机 拼装模型 现货',
+          originalPriceAmount: 21000,
+        }),
+        makeOffer({
+          externalItemId: 'eva-reg-2',
+          shopName: '现货店2',
+          title: '万代 RG EVA 初号机 新世纪福音战士 拼装模型',
+          originalPriceAmount: 26800,
+        }),
+        makeOffer({
+          externalItemId: 'eva-reg-3',
+          shopName: '现货店3',
+          title: '万代 RG EVA 初号机 拼装模型',
+          originalPriceAmount: 30500,
+        }),
+      ],
+      { dryRun: true },
+    );
+
+    const matchedRegularIds = report.matched
+      .filter((m) => m.classification.productId === 'rg-eva-01-regular')
+      .map((m) => m.offer.externalItemId);
+    assert.deepEqual(matchedRegularIds, ['eva-reg-1', 'eva-reg-2', 'eva-reg-3']);
+
+    const matchedNightIds = report.matched
+      .filter((m) => m.classification.productId === 'rg-eva-01-night')
+      .map((m) => m.offer.externalItemId);
+    assert.deepEqual(matchedNightIds, ['eva-night-1']);
+
+    assert.equal(report.ambiguous.length, 0);
+    assert.deepEqual(
+      report.unmatched.map((u) => u.offer.externalItemId),
+      ['eva-multi-1', 'eva-multi-2'],
+    );
+  });
 });

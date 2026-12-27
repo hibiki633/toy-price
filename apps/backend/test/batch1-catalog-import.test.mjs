@@ -220,7 +220,7 @@ test('search keyword cleaners strip #01 and PG12 serial prefixes while preservin
   );
   assert.equal(
     buildSearchKeyword({ name: 'PG 1/60 RX-78-2 高达改造套装#1 透明身体&光剑' }),
-    'PG RX-78-2 高达改造套装#1 透明身体&光剑',
+    'PG RX-78-2 高达改造套装#1 透明身体 光剑',
   );
   assert.equal(
     buildDiscoverKeyword('RG 1/144 #36 RX-93-ν2 Hi-ν高达（海牛高达）'),

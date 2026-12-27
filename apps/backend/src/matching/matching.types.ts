@@ -62,6 +62,8 @@ export interface GundamSignals {
   readonly brandKey: string | null;
   readonly scales: readonly Scale[];
   readonly grades: readonly Grade[];
+  /** 跨系列官方套装/连接件允许共现的线别集合（用于豁免 RG + HG 等合法 multi_grade 冲突） */
+  readonly crossSeriesGrades?: readonly Grade[];
   readonly negatedGrades: readonly Grade[];
   readonly modelFamilies: readonly string[];
   readonly modelVariants: readonly string[];
@@ -179,6 +181,7 @@ export interface ScoredCandidate {
   readonly sufficientEvidence: boolean;
   readonly criticalMissing: readonly DimensionName[];
   readonly hardVetoes: readonly string[];
+  readonly exemptedConflicts?: readonly string[];
   readonly strongEvidence: readonly DimensionName[];
   readonly dimensions: readonly DimensionResult[];
 }

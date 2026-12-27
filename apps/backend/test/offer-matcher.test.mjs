@@ -4181,4 +4181,437 @@ describe('offer-matcher pure functions', () => {
       assert.equal(res.productId, expectedId);
     }
   });
+
+  it('fixes RG 1/48 scale, SIDE-F/FF isolation, #40 RGU vs #01, EVA night/multi-edition & aliases, cross-grade RG+HG, plating/event-clear, and Guangzhou vs first-lot (148)', () => {
+    const mkProduct = (id, name, extra = {}) =>
+      extractProductSignals({
+        id,
+        name,
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          ...(extra.classification ? { classification: extra.classification } : {}),
+          ...(extra.subCategory ? { source: { subCategory: extra.subCategory } } : {}),
+          gundam: {
+            grade: 'RG',
+            ...(extra.scale !== undefined
+              ? extra.scale
+                ? { scale: extra.scale }
+                : {}
+              : { scale: '1/144' }),
+          },
+        },
+        category: 'GUNDAM',
+        series: extra.series ?? 'RG 1/144',
+        modelCode: extra.modelCode ?? null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      });
+
+    const pool148 = [
+      mkProduct('rg-av98-plus', 'RG AV-98Plus(英格拉姆·Plus)', {
+        series: 'RG 机动警察',
+        modelCode: 'AV-98Plus',
+        scale: null,
+      }),
+      mkProduct('rg-custom-48', 'RG 1/48 机动战舰抚子号 艾斯特巴利斯', {
+        series: 'RG 非高达',
+        modelCode: 'AE-01',
+        scale: '1/48',
+      }),
+      mkProduct('rg-sazabi', 'RG 1/144 沙扎比', { modelCode: 'MSN-04' }),
+      mkProduct('rg-sazabi-ff', 'RG 1/144 MSN-04FF 沙扎比', {
+        modelCode: 'MSN-04FF',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-sazabi-ff-clear', 'RG 1/144 MSN-04FF 沙扎比 [透明配色]', {
+        modelCode: 'MSN-04FF',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-sazabi-clear', 'RG 1/144 MSN-04 沙扎比[彩色透明版]', {
+        modelCode: 'MSN-04',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-sazabi-special-coating', 'RG 1/144 MSN-04 沙扎比 特殊涂层版', {
+        modelCode: 'MSN-04',
+        subCategory: '网络限定版',
+      }),
+      mkProduct('rg-sazabi-mcp', 'RG 1/144 沙扎比 [Mechanical Core Plating]', {
+        modelCode: 'MSN-04',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-sazabi-gz', 'RG 1/144 沙扎比 [彩色透明版] 高达动客广州', {
+        modelCode: 'MSN-04',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu', 'RG 1/144 ν高达（牛高达）', { modelCode: 'RX-93' }),
+      mkProduct('rg-nu-clear', 'RG 1/144 RX-93 ν高达[彩色透明版]', {
+        modelCode: 'RX-93',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu-ff', 'RG 1/144 RX-93ff ν高达', {
+        modelCode: 'RX-93ff',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu-ff-clear', 'RG 1/144 RX-93ff ν高达 彩透版', {
+        modelCode: 'RX-93ff',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu-effect-set', 'RG 1/144 ν高达 浮游炮特效件套装', {
+        modelCode: 'RX-93',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu-gz', 'RG 1/144 ν高达 [彩色透明版] 高达动客广州', {
+        modelCode: 'RX-93',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-nu-first-lot', 'RG 1/144 ν高达(初次出厂配色Ver.)', {
+        modelCode: 'RX-93',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-rx78-01', 'RG 1/144 #01 RX-78-2 高达', { modelCode: 'RX-78-2' }),
+      mkProduct('rg-rx78-40', 'RG 1/144 #40 RX-78-2 高达 Ver.2.0', { modelCode: 'RX-78-2' }),
+      mkProduct('rg-eva-01', 'RG EVA 初号机', { series: 'RG EVANGELION', scale: null }),
+      mkProduct('rg-eva-01-night', 'RG EVA 初号机 (夜间战斗式样)', {
+        series: 'RG EVANGELION',
+        scale: null,
+      }),
+      mkProduct('rg-eva-01-dx', 'RG EVA 初号机 DX 运输台套装', {
+        series: 'RG EVANGELION',
+        scale: null,
+      }),
+      mkProduct('rg-eva-01-bili', 'RG EVA 初号机 彩透联名版 bilibili Ver.', {
+        series: 'RG EVANGELION',
+        scale: null,
+      }),
+      mkProduct('rg-eva-04', 'RG EVA 4号机', { series: 'RG EVANGELION', scale: null }),
+      mkProduct('rg-akatsuki-base', 'RG 1/144 #41 拂晓高达(“大鹫”装备)', { modelCode: 'ORB-01' }),
+      mkProduct('rg-akatsuki-shiranui', 'RG 1/144 拂晓高达用不知火背包＆HG宙斯魅影用连接件', {
+        series: 'RG 1/144 扩展装备',
+        subCategory: '网络限定版',
+        classification: 'EXPANSION_PACK',
+      }),
+      mkProduct(
+        'rg-akatsuki-zeus-set',
+        'RG 1/144 拂晓高达(大鹫装备) & HG 1/144 宙斯魅影 + 连接件套装',
+        { modelCode: 'ORB-01', subCategory: '其他限定版' },
+      ),
+      mkProduct('rg-seed-20th', 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]', {
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-freedom', 'RG 1/144 #05 自由高达', { modelCode: 'ZGMF-X10A' }),
+      mkProduct('rg-epyon-base', 'RG 1/144 #38 艾比安高达', { modelCode: 'OZ-13MS' }),
+      mkProduct('rg-epyon-coated', 'RG 1/144 艾比安高达 [特别涂层版]', {
+        modelCode: 'OZ-13MS',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-god-base', 'RG 1/144 神高达', { modelCode: 'GF13-017NJII' }),
+      mkProduct('rg-god-hyper', 'RG 1/144 神高达 超级模式', {
+        modelCode: 'GF13-017NJII',
+        subCategory: '其他限定版',
+      }),
+      mkProduct('rg-god-clear', 'RG 1/144 神高达 实色透明版', {
+        modelCode: 'GF13-017NJII',
+        subCategory: '其他限定版',
+      }),
+    ];
+
+    const byId = (id) => pool148.find((p) => p.productId === id);
+
+    // 1. RG AV-98Plus(英格拉姆·Plus) 1/48 及非 1/144 RG 豁免比例冲突；普通 1/144 RG 高达仍拦截
+    for (const title of [
+      '万代 正品 RG 1/48 机动警察 AV-98Plus 英格拉姆 拼装模型',
+      '现货 万代 RG 1/48 AV-98Plus 英格拉姆Plus 拼装模型',
+    ]) {
+      const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
+      assert.equal(res.confidence, 'MATCHED', `expected MATCHED for: ${title}`);
+      assert.equal(res.productId, 'rg-av98-plus');
+    }
+    const custom48Res = classifyOffer(
+      makeOffer({ title: '万代 RG 1/48 AE-01 艾斯特巴利斯 拼装模型' }),
+      pool148,
+      'ok',
+      policy,
+    );
+    assert.equal(custom48Res.confidence, 'MATCHED');
+    assert.equal(custom48Res.productId, 'rg-custom-48');
+
+    for (const conflictTitle of [
+      '万代 RG 1/48 RX-78-2 元祖高达 拼装模型',
+      '万代 RG 1/100 自由高达 拼装模型',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: conflictTitle }), pool148, 'ok', policy);
+      assert.equal(res.confidence, 'AMBIGUOUS');
+      assert.equal(res.reason, 'title_internal_conflict');
+    }
+
+    // 2. 福冈限定 SIDE-F / MSN-04FF / RX-93ff / RX93FF 不再触发 title_internal_conflict，并与普通版/普通彩透对称硬隔离
+    const fukuokaPositiveCases = [
+      ['万代 RG 1/144 MSN-04FF 沙扎比 SIDE-F 福冈限定 拼装模型', 'rg-sazabi-ff'],
+      ['万代 基地限定 RG 1/144 MSN-04FF 沙扎比 SIDE-F 拼装模型', 'rg-sazabi-ff'],
+      ['万代 RG 1/144 MSN-04FF 沙扎比 彩透版 SIDE-F 福冈限定', 'rg-sazabi-ff-clear'],
+      ['万代 RG 1/144 RX-93ff ν高达 SIDE-F 福冈牛 拼装模型', 'rg-nu-ff'],
+      ['万代 RG 1/144 彩透福冈牛高达 RX93FF SIDE-F 拼装模型', 'rg-nu-ff-clear'],
+      ['万代 RG 1/144 彩透福冈牛高达 RX93FF', 'rg-nu-ff-clear'],
+      ['万代 RG 1/144 RX-93 ν高达 彩色透明版 拼装模型', 'rg-nu-clear'],
+    ];
+    for (const [title, expectedId] of fukuokaPositiveCases) {
+      const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+    // 彩透福冈牛高达 RX93FF 严禁串台进普通彩透牛；普通彩透牛亦严禁串台进福冈牛彩透
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 彩透福冈牛高达 RX93FF', originalPriceAmount: 39832 }),
+        [byId('rg-nu-clear'), byId('rg-nu')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 福冈沙扎比 SIDE-F 拼装模型' }),
+        [byId('rg-sazabi'), byId('rg-sazabi-clear')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-93 ν高达 彩色透明版' }),
+        [byId('rg-nu-ff-clear'), byId('rg-nu-ff')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+
+    // 4. RG 元祖 #40 RGU 与 #01 硬隔离
+    for (const rguTitle of [
+      '现货 RG 元祖高达 #40 RGU 拼装模型正品 1/144',
+      '万代 RGU 1/144 元祖高达 拼装模型',
+      '万代 RG 1/144 #40 RX-78-2 元祖高达 拼装模型',
+    ]) {
+      const fullRes = classifyOffer(makeOffer({ title: rguTitle }), pool148, 'ok', policy);
+      assert.equal(fullRes.confidence, 'MATCHED', `expected MATCHED for: ${rguTitle}`);
+      assert.equal(fullRes.productId, 'rg-rx78-40');
+
+      const vsV1 = classifyOffer(
+        makeOffer({ title: rguTitle }),
+        [byId('rg-rx78-01')],
+        'ok',
+        policy,
+      );
+      assert.equal(vsV1.confidence, 'UNMATCHED');
+      assert.equal(vsV1.reason, 'all_vetoed');
+    }
+    const v1Match = classifyOffer(
+      makeOffer({ title: '万代 RG 1/144 #01 RX-78-2 元祖高达 拼装模型' }),
+      pool148,
+      'ok',
+      policy,
+    );
+    assert.equal(v1Match.confidence, 'MATCHED');
+    assert.equal(v1Match.productId, 'rg-rx78-01');
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 #01 RX-78-2 元祖高达 1.0' }),
+        [byId('rg-rx78-40')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+
+    // 5. RG EVA 初号机夜战版对称硬隔离 + 普通豪华夜战版多选项标题拦截
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG EVA 初号机 夜战版 拼装模型' }),
+        pool148,
+        'ok',
+        policy,
+      ).productId,
+      'rg-eva-01-night',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG EVA 初号机 夜战版 拼装模型' }),
+        [byId('rg-eva-01')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG EVA 初号机 拼装模型 现货' }),
+        [byId('rg-eva-01-night')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    for (const multiEditionTitle of [
+      '万代 RG EVA 初号机 普通豪华夜战版 拼装模型',
+      '万代 RG EVA 初号机 普通/豪华/夜战版 拼装模型',
+      '万代 RG EVA 初号机 普通版 豪华版 拼装模型',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: multiEditionTitle }), pool148, 'ok', policy);
+      assert.equal(res.confidence, 'UNMATCHED', `must reject multi-edition: ${multiEditionTitle}`);
+      assert.equal(res.reason, 'all_vetoed');
+    }
+
+    // 6. EVA 关键别名映射（B站联名/哔哩哔哩、输送台/豪华版DX带输送台套装、四号机/EVA-04/四号机白银装甲）
+    const evaAliasCases = [
+      ['万代 RG EVA 初号机 B站联名 彩透版 拼装模型', 'rg-eva-01-bili'],
+      ['万代 RG EVA 初号机 哔哩哔哩 彩透版 拼装模型', 'rg-eva-01-bili'],
+      ['万代 RG EVA 初号机 豪华版DX带输送台套装 拼装模型', 'rg-eva-01-dx'],
+      ['万代 RG EVA 初号机 输送台套装 拼装模型', 'rg-eva-01-dx'],
+      ['万代 RG EVA-04 四号机 拼装模型', 'rg-eva-04'],
+      ['万代 RG EVA 新世纪福音战士 日版现货 四号机白银装甲 拼装模型', 'rg-eva-04'],
+      ['日版现货 四号机白银装甲 拼装模型', 'rg-eva-04'],
+    ];
+    for (const [title, expectedId] of evaAliasCases) {
+      const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+
+    // 7. 跨系列官方套装/连接件豁免 RG+HG 冲突，普通单系列仍拦 title_internal_conflict
+    const crossSeriesCases = [
+      ['万代 RG 1/144 拂晓高达用不知火背包 HG宙斯魅影用连接件', 'rg-akatsuki-shiranui'],
+      ['万代 PB限定 RG 1/144 拂晓高达用不知火背包＆HG宙斯魅影用连接件', 'rg-akatsuki-shiranui'],
+      ['万代 RG 1/144 拂晓高达 大鹫装备 HG 1/144 宙斯魅影 连接件套装', 'rg-akatsuki-zeus-set'],
+      ['万代 RG 1/144 SEED 20周年纪念MS套装 自由正义神意 金属色', 'rg-seed-20th'],
+      ['万代 RG自由 RG正义 HG神意 20周年纪念MS套装 金属漆', 'rg-seed-20th'],
+      ['万代 RG自由 RG正义 HG神意 金属漆 拼装模型', 'rg-seed-20th'],
+    ];
+    for (const [title, expectedId] of crossSeriesCases) {
+      const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+    const nonCrossSeriesConflict = classifyOffer(
+      makeOffer({ title: '万代 RG HG 1/144 自由高达 拼装模型' }),
+      pool148,
+      'ok',
+      policy,
+    );
+    assert.equal(nonCrossSeriesConflict.confidence, 'AMBIGUOUS');
+    assert.equal(nonCrossSeriesConflict.reason, 'title_internal_conflict');
+
+    // 8. 电镀/机械透明电镀/会场彩透/神高达明镜止水/艾比安EW电镀/特殊涂层无歧义/官方豪华版支架套装
+    const finishAndEditionCases = [
+      ['万代 RG 1/144 沙扎比 机械透明电镀 基地限定 拼装模型', 'rg-sazabi-mcp'],
+      ['万代 RG 1/144 沙扎比 彩色机械透明电镀 拼装模型', 'rg-sazabi-mcp'],
+      ['万代 RG 1/144 MSN-04 沙扎比 特殊涂层版 拼装模型', 'rg-sazabi-special-coating'],
+      ['万代 RG 1/144 MSN-04 沙扎比 彩色透明 会场限定 拼装模型', 'rg-sazabi-clear'],
+      ['万代 RG 1/144 艾比安EW 电镀 基地限定 拼装模型', 'rg-epyon-coated'],
+      ['万代 RG 1/144 神高达 明镜止水超级模式 金色电镀 拼装模型', 'rg-god-hyper'],
+      ['万代 RG 1/144 牛高达 支架浮游炮特效豪华版 拼装模型', 'rg-nu-effect-set'],
+    ];
+    for (const [title, expectedId] of finishAndEditionCases) {
+      const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+    // 机械透明电镀与特殊涂层版互不串台；神高达明镜止水电镀不串台到普通版或实色透明版
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 沙扎比 机械透明电镀' }),
+        [byId('rg-sazabi-special-coating'), byId('rg-sazabi-clear'), byId('rg-sazabi')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 神高达 明镜止水超级模式 金色电镀' }),
+        [byId('rg-god-base'), byId('rg-god-clear')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+
+    // 9. 地区/活动限定彩透（广州限定/动客广州/高达动客）与初次出厂配色Ver. 硬隔离
+    const guangzhouRes = classifyOffer(
+      makeOffer({
+        title: '万代 RG 1/144 牛高达 广州限定 透明 拼装模型',
+        originalPriceAmount: 35500,
+      }),
+      pool148,
+      'ok',
+      policy,
+    );
+    assert.equal(guangzhouRes.confidence, 'MATCHED');
+    assert.equal(guangzhouRes.productId, 'rg-nu-gz');
+
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 沙扎比 动客广州 彩透 拼装模型' }),
+        pool148,
+        'ok',
+        policy,
+      ).productId,
+      'rg-sazabi-gz',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 ν高达 初次出厂配色Ver. 基地限定' }),
+        pool148,
+        'ok',
+        policy,
+      ).productId,
+      'rg-nu-first-lot',
+    );
+    for (const gzTitle of [
+      '万代 RG 1/144 牛高达 广州限定 透明 拼装模型',
+      '万代 RG 1/144 牛高达 动客广州 彩透 拼装模型',
+      '万代 RG 1/144 牛高达 高达动客 拼装模型',
+    ]) {
+      const vsFirstLot = classifyOffer(
+        makeOffer({ title: gzTitle }),
+        [byId('rg-nu-first-lot')],
+        'ok',
+        policy,
+      );
+      assert.equal(
+        vsFirstLot.confidence,
+        'UNMATCHED',
+        `must hard-isolate from first-lot: ${gzTitle}`,
+      );
+      assert.equal(vsFirstLot.reason, 'all_vetoed');
+    }
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 ν高达 初次出厂配色Ver.' }),
+        [byId('rg-nu-gz'), byId('rg-nu-clear'), byId('rg-nu')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+  });
 });
