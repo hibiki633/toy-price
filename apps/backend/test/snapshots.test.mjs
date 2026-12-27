@@ -55,7 +55,42 @@ describe('SnapshotsService', () => {
       {
         name: 'RG 1/144 ν高达（牛高达）',
         modelCode: 'RX-93',
-        expected: 'RG ν高达',
+        expected: 'RG 牛高达',
+      },
+      {
+        name: 'PG UNLEASHED 1/60 RX-93 ν高达',
+        modelCode: 'RX-93',
+        expected: 'PG UNLEASHED RX-93 牛高达',
+      },
+      {
+        name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）',
+        modelCode: 'RX-178',
+        expected: 'PG RX-178 高达MK-II 泰坦斯',
+      },
+      {
+        name: 'PG 1/60 能天使高达 豪华版（GEP）',
+        modelCode: 'GN-001',
+        expected: 'PG 能天使高达 豪华版 GEP',
+      },
+      {
+        name: 'PG UNLEASHED 1/60 RX-78-2 高达(星夜涂装版)',
+        modelCode: 'RX-78-2',
+        expected: 'PG UNLEASHED RX-78-2 高达 星夜涂装版',
+      },
+      {
+        name: 'PG UNLEASHED 1/60 RX-78-2高达(偏光涂层版)',
+        modelCode: 'RX-78-2',
+        expected: 'PG UNLEASHED RX-78-2高达 偏光涂层版',
+      },
+      {
+        name: 'RG EVA 初号机 (新·福音战士剧场版)',
+        modelCode: null,
+        expected: 'RG EVA 初号机 新·福音战士剧场版',
+      },
+      {
+        name: 'PG 1/60 MBF-02+AQM/E-X01 空装强袭嫣红 + FX-550 空中霸王',
+        modelCode: 'MBF-02',
+        expected: 'PG 空装强袭嫣红 空中霸王',
       },
       {
         name: 'THE MONSTERS 心动马卡龙搪胶脸盲盒（单盒）',

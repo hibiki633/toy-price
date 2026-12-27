@@ -15,6 +15,7 @@ import {
   accumulateByPlatform,
   buildCatalogTargets,
   buildDiscoverRequestBody,
+  buildSearchKeyword,
   classifyMatchBreakdown,
   formatByPlatformSummary,
   formatDiscoverRow,
@@ -238,10 +239,16 @@ describe('discover-catalog target product resolution', () => {
       reason: 'exact_name',
     });
 
-    assert.deepEqual(resolveTargetProduct('RG ν高达', catalog), {
+    assert.deepEqual(resolveTargetProduct('RG 牛高达', catalog), {
       productId: 'prod-rg-nu',
       productName: 'RG 1/144 ν高达（牛高达）',
       reason: 'exact_keyword',
+    });
+
+    assert.deepEqual(resolveTargetProduct('RG ν高达', catalog), {
+      productId: 'prod-rg-nu',
+      productName: 'RG 1/144 ν高达（牛高达）',
+      reason: 'cleaned_keyword',
     });
 
     assert.deepEqual(resolveTargetProduct('RG 1/144 ν高达', catalog), {
@@ -278,29 +285,39 @@ describe('discover-catalog target product resolution', () => {
     assert.equal(notFound.reason, 'not_found');
   });
 
-  it('builds catalog targets with collision detection and missing-id safety', () => {
+  it('builds catalog targets preserving per-product targetProductId even on shared keywords and missing-id safety', () => {
     const products = [
       { id: 'p-1', name: 'METAL BUILD 异端高达红色机改', modelCode: 'MBF-P02KAI' },
       { id: 'p-2', name: 'MG 1/100 自由高达（初版）', modelCode: 'ZGMF-X10A' },
       { id: 'p-3', name: 'MG 1/100 自由高达（再版）', modelCode: 'ZGMF-X10A' },
+      { id: 'p-2', name: 'MG 1/100 自由高达（初版）', modelCode: 'ZGMF-X10A' },
       { id: '', name: '缺ID商品', modelCode: 'NO-ID' },
       { id: 'p-empty', name: '', modelCode: '' },
     ];
 
     const targets = buildCatalogTargets(products);
 
-    assert.equal(targets.length, 3);
+    assert.equal(targets.length, 4);
     assert.deepEqual(targets[0], {
       name: 'METAL BUILD 异端高达红色机改',
       keyword: 'METAL BUILD 异端高达红色机改',
       targetProductId: 'p-1',
       targetStatus: 'unique',
     });
-    assert.equal(targets[1].targetProductId, null);
-    assert.equal(targets[1].targetStatus, 'ambiguous_keyword');
-    assert.match(targets[1].name, /同关键词2款商品/);
-    assert.equal(targets[2].targetProductId, null);
-    assert.equal(targets[2].targetStatus, 'missing_id');
+    assert.deepEqual(targets[1], {
+      name: 'MG 1/100 自由高达（初版）',
+      keyword: 'MG 自由高达',
+      targetProductId: 'p-2',
+      targetStatus: 'unique',
+    });
+    assert.deepEqual(targets[2], {
+      name: 'MG 1/100 自由高达（再版）',
+      keyword: 'MG 自由高达',
+      targetProductId: 'p-3',
+      targetStatus: 'unique',
+    });
+    assert.equal(targets[3].targetProductId, null);
+    assert.equal(targets[3].targetStatus, 'missing_id');
   });
 });
 
@@ -407,8 +424,7 @@ describe('discover-catalog runDiscover formatting and end-to-end orchestration',
         adminToken: 'tok',
         fetchAllProducts: async () => [
           { id: 'p-a', name: '商品A' },
-          { id: 'p-b1', name: '商品B（一版）' },
-          { id: 'p-b2', name: '商品B（二版）' },
+          { id: '', name: '商品B（无ID）' },
           { id: 'p-c', name: '商品C' },
         ],
         discoverKeyword: async (_apiUrl, _token, keyword) => {
@@ -1587,5 +1603,93 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
     );
 
     assert.equal(discoverCalled, false);
+  });
+
+  it('normalizes special chars, preserves core parentheticals, simplifies combo keywords, and forwards direct targetProductId under pagination (146 #6/#7/#9)', async () => {
+    // Item 6: 特殊字符规范化与核心括号区分词保留
+    assert.equal(
+      buildSearchKeyword({ name: 'PG UNLEASHED 1/60 RX-93 ν高达' }),
+      'PG UNLEASHED RX-93 牛高达',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）' }),
+      'PG RX-178 高达MK-II 泰坦斯',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'PG 1/60 能天使高达 豪华版（GEP）' }),
+      'PG 能天使高达 豪华版 GEP',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'PG UNLEASHED 1/60 RX-78-2 高达(星夜涂装版)' }),
+      'PG UNLEASHED RX-78-2 高达 星夜涂装版',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'PG UNLEASHED 1/60 RX-78-2高达(偏光涂层版)' }),
+      'PG UNLEASHED RX-78-2高达 偏光涂层版',
+    );
+    assert.equal(
+      buildSearchKeyword({ name: 'RG EVA 初号机 (新·福音战士剧场版)' }),
+      'RG EVA 初号机 新·福音战士剧场版',
+    );
+
+    // Item 7: 超长双型号 + 组合词精简
+    assert.equal(
+      buildSearchKeyword({
+        name: 'PG 1/60 MBF-02+AQM/E-X01 空装强袭嫣红 + FX-550 空中霸王',
+      }),
+      'PG 空装强袭嫣红 空中霸王',
+    );
+    assert.equal(
+      buildSearchKeyword({
+        name: 'PG 1/60 FX-550 空中霸王 + AQM/E-X01 强袭空装',
+      }),
+      'PG 空中霸王 强袭空装',
+    );
+
+    // Item 9: 即使两个 SKU 派生出相同关键词，目录遍历动态分页仍直接透传各自唯一 product.id，不再报 ambiguous_keyword 跳过
+    const calls = [];
+    const errors = [];
+    await runDiscover(
+      parseArgs(['--series', 'RG', '--target-valid-per-platform', '3', '--delay', '0']),
+      {
+        adminToken: 'tok',
+        fetchAllProducts: async () => [
+          {
+            id: 'prod-eva01-regular',
+            name: 'RG EVA 初号机（初版）',
+            series: 'RG EVANGELION',
+          },
+          {
+            id: 'prod-eva01-reissue',
+            name: 'RG EVA 初号机（再版）',
+            series: 'RG EVANGELION',
+          },
+          {
+            id: 'prod-eva01-movie',
+            name: 'RG EVA 初号机 (新·福音战士剧场版)',
+            series: 'RG EVANGELION',
+          },
+        ],
+        discoverKeyword: async (_apiUrl, _token, keyword, _limit, _apply, requestOptions) => {
+          calls.push({ keyword, targetProductId: requestOptions?.targetProductId });
+          return {
+            totalInput: 5,
+            matched: [makeMatchedEntry(requestOptions.targetProductId, 'TAOBAO:1')],
+            persistedCount: 0,
+            coversUpdated: 0,
+          };
+        },
+        log: () => {},
+        warn: () => {},
+        error: (line) => errors.push(line),
+      },
+    );
+
+    assert.equal(errors.length, 0);
+    assert.deepEqual(calls, [
+      { keyword: 'RG EVA 初号机', targetProductId: 'prod-eva01-regular' },
+      { keyword: 'RG EVA 初号机', targetProductId: 'prod-eva01-reissue' },
+      { keyword: 'RG EVA 初号机 新·福音战士剧场版', targetProductId: 'prod-eva01-movie' },
+    ]);
   });
 });

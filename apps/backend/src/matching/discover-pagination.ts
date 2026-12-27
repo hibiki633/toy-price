@@ -185,6 +185,7 @@ export interface TargetValidityEvalContext {
   readonly productById: ReadonlyMap<string, ProductSignals>;
   readonly categoryCounts: ReadonlyMap<OfferCategory, number>;
   readonly historicalMedianByProduct: ReadonlyMap<string, number>;
+  readonly historicalMedianByProductPlatform?: ReadonlyMap<string, number>;
   readonly policy: MatchPolicy;
   readonly filterOptions?: OfferFilterOptions;
 }
@@ -210,12 +211,14 @@ export function countValidTargetMatches(
   }
 
   const prepared: Array<{
+    platform: PlatformCode;
     offerKey: string;
     cnyPriceCents: number;
     signals: ReturnType<typeof parseOfferSignals>;
     ranked: ReturnType<typeof rankCandidates>;
     categoryCount: number;
   }> = [];
+  const batchPricesByProductPlatform = new Map<string, number[]>();
   const batchPricesByProduct = new Map<string, number[]>();
 
   for (const offer of filtered.kept) {
@@ -232,8 +235,19 @@ export function countValidTargetMatches(
       const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
       list.push(cnyPriceCents);
       batchPricesByProduct.set(prePriceDecision.productId, list);
+      const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
+      const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
+      platformList.push(cnyPriceCents);
+      batchPricesByProductPlatform.set(platformKey, platformList);
     }
-    prepared.push({ offerKey, cnyPriceCents, signals, ranked, categoryCount });
+    prepared.push({
+      platform: offer.platform,
+      offerKey,
+      cnyPriceCents,
+      signals,
+      ranked,
+      categoryCount,
+    });
   }
 
   let validCount = 0;
@@ -243,10 +257,23 @@ export function countValidTargetMatches(
       continue;
     }
     const topProduct = ctx.productById.get(topId);
-    const batchPrices = batchPricesByProduct.get(topId);
-    const batchMedian = batchPrices && batchPrices.length >= 3 ? computeMedian(batchPrices) : null;
-    const historicalMedian = ctx.historicalMedianByProduct.get(topId) ?? null;
-    const effectiveMedian = historicalMedian ?? batchMedian;
+    const platformKey = `${topId}::${item.platform}`;
+    const samePlatformHist = ctx.historicalMedianByProductPlatform?.get(platformKey) ?? null;
+    const samePlatformBatchPrices = batchPricesByProductPlatform.get(platformKey);
+    const samePlatformBatch =
+      samePlatformBatchPrices && samePlatformBatchPrices.length >= 2
+        ? computeMedian(samePlatformBatchPrices)
+        : null;
+    const samePlatformMedian = samePlatformHist ?? samePlatformBatch;
+
+    const overallHist = ctx.historicalMedianByProduct.get(topId) ?? null;
+    const allBatchPrices = batchPricesByProduct.get(topId);
+    const overallBatch =
+      allBatchPrices && allBatchPrices.length >= 3 ? computeMedian(allBatchPrices) : null;
+    const crossPlatformMedian = overallHist ?? overallBatch;
+
+    const effectiveMedian = samePlatformMedian ?? crossPlatformMedian;
+    const isCrossPlatformMedian = samePlatformMedian === null && crossPlatformMedian !== null;
 
     const priceGuard = topProduct
       ? applyPriceGuard(
@@ -256,6 +283,7 @@ export function countValidTargetMatches(
           isSpecialProductSignals(topProduct),
           ctx.policy,
           topProduct,
+          isCrossPlatformMedian,
         )
       : 'ok';
 

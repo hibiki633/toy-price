@@ -7,6 +7,7 @@ export const GUNDAM_BRAND_PATTERNS: ReadonlyArray<{ key: string; patterns: reado
   { key: 'GAOGAO', patterns: ['高高', 'GAOGAO'] },
   { key: 'MJH', patterns: ['模匠魂', 'MJH'] },
   { key: 'MOTOR_NUCLEAR', patterns: ['摩动核', '魔动核'] },
+  { key: 'TIEXUE_TECH', patterns: ['铁血科技'] },
   { key: 'KUKU', patterns: ['库库'] },
   { key: 'XINGDONG', patterns: ['星动'] },
   { key: 'SEGA', patterns: ['SEGA', '世嘉'] },
@@ -347,7 +348,41 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       /全装甲/g,
       /全武装/g,
       /全装备(?=独角兽)/g,
+      /(?<![A-Z0-9-])FA(?![A-Z0-9-])/gi,
       /(?<![A-Z0-9])FULL\s*ARMOR(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'BARBATOS_LUPUS_REX',
+    patterns: [
+      /天狼座\s*帝王(?:形态)?/g,
+      /巴巴托斯\s*狼王/g,
+      /狼王(?:形态)?/g,
+      /帝王形态/g,
+      /(?<![A-Z0-9])LUPUS\s*REX(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'BARBATOS_LUPUS',
+    patterns: [],
+    fallbackPatterns: [/天狼座/g, /(?<![A-Z0-9])LUPUS(?![A-Z0-9])/gi],
+    fallbackExcludeKeys: ['BARBATOS_LUPUS_REX'],
+  },
+  {
+    key: 'NT_VER',
+    patterns: [
+      /(?<![A-Z0-9])NT\s*VER\.?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])NARRATIVE(?:\s*VER\.?)?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])NT\s*版/gi,
+      /(?<=(?:菲尼克斯|PHENEX|[3三]号机)\s*)NT(?![A-Z0-9-])/gi,
+    ],
+  },
+  {
+    key: 'DX_SET',
+    patterns: [
+      /运输台套装/g,
+      /阳电子炮套装/g,
+      /(?<!高达\s*)(?<![A-Z0-9])DX(?!\s*超合金)(?![A-Z0-9])/gi,
     ],
   },
   {
@@ -451,6 +486,16 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [/光之翼/g, /光翼/g, /(?<![A-Z0-9])WINGS?\s*OF\s*LIGHT(?![A-Z0-9])/gi],
   },
   {
+    key: 'LED_UNIT',
+    patterns: [
+      /(?<!(?:含|带|附|配|送|赠|附带|附赠)\s*)LED\s*发光(?:组件|单元|灯组?)/gi,
+      /(?<!(?:含|带|附|配|送|赠|附带|附赠)\s*)(?:原装|官方|专用|万代)\s*(?:LED\s*)?灯组/gi,
+      /(?<!(?:含|带|附|配|送|赠|附带|附赠)\s*)LED\s*(?:灯组?|组件|单元|UNIT)/gi,
+      /(?<!(?:含|带|附|配|送|赠|附带|附赠)\s*)发光(?:组件|单元)/g,
+      /(?<!(?:含|带|附|配|送|赠|附带|附赠)\s*(?:原装|官方|专用)?\s*)(?<![A-Z0-9])LED(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'EXPANSION_PACK',
     patterns: [],
     fallbackPatterns: [
@@ -459,6 +504,7 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       /扩张套装/g,
       /扩张单元/g,
       /拓展装备/g,
+      /扩展装备/g,
       /扩展套装/g,
       /武器套装/g,
       /武装套装/g,
@@ -473,11 +519,6 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       /闪电背包/g,
       /高能米加粒子(?:发射器|炮)/g,
       /超绝米加发射器/g,
-      /LED发光组件/gi,
-      /(?<![A-Z0-9])LED(?![A-Z0-9])/gi,
-      /原装灯组/g,
-      /官方灯组/g,
-      /专用灯组/g,
       /武装装甲/g,
       /豪华特典/g,
       /用配件/g,
@@ -495,6 +536,7 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       /(?<![A-Z0-9])EXPANSION\s*(?:PACK|SET|UNIT|PARTS?)(?![A-Z0-9])/gi,
     ],
     fallbackExcludeKeys: [
+      'LED_UNIT',
       'DOUBLE_FIN_FUNNEL',
       'HYPER_MEGA_BAZOOKA',
       'FLIGHT_UNIT',
@@ -637,6 +679,18 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [/(?<![非无不])星夜涂装(?:版)?/g],
   },
   {
+    key: 'CYBER_COLOR',
+    patterns: [/赛博配色/g, /(?<![A-Z0-9])CYBER\s*COLOR(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'NIGHT_COMBAT',
+    patterns: [/夜间战斗(?:式样|版)?/g, /(?<![A-Z0-9])NIGHT\s*COMBAT(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'SHIN_EVA_MOVIE',
+    patterns: [/新[·・.\s]?福音战士剧场版/g],
+  },
+  {
     key: 'VER_GCP',
     patterns: [/(?<![A-Z0-9])VER\.?\s*GCP(?![A-Z0-9])/gi],
   },
@@ -737,7 +791,9 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'DELUXE',
     patterns: [
-      /(?<![非无不])豪华[版款]/g,
+      /(?<![非无不])豪华(?:灯光|亮灯|发光|带灯)?[版款]/g,
+      /(?<![非无不])(?:灯光|亮灯|发光|带灯)版/g,
+      /(?<![A-Z0-9])LIGHTING\s*MODEL(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])DELUXE(?:\s*(?:EDITION|VER\.?))?(?![A-Z0-9])/gi,
     ],
   },
@@ -1325,6 +1381,15 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     fallbackExcludeKeys: ['COMBATTLER_V'],
   },
   {
+    key: 'PATLABOR_INGRAM',
+    patterns: [
+      /英格拉姆(?:\s*[·・.\s]*PLUS)?/gi,
+      /机动警察/g,
+      /(?<![A-Z0-9])INGRAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])AV[\s-]*98(?:\s*PLUS)?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
     key: 'EVANGELION_13',
     patterns: [
       /新世纪福音战士\s*(?:十三|13)号机/g,
@@ -1333,6 +1398,44 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
       /十三号机/g,
       /(?<![A-Z0-9])EVANGELION[\s-]*13(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])EVA[\s-]*13(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'EVANGELION_MARK06',
+    patterns: [
+      /(?:新世纪福音战士|(?<![A-Z0-9])EVA)\s*(?:MARK\.?\s*0?6|六号机|0?6号机)/gi,
+      /(?<![A-Z0-9])MARK\.?\s*0?6(?![A-Z0-9])/gi,
+      /马克[六6]号/g,
+    ],
+    fallbackPatterns: [/(?<!(?:高达|敢达|试[作做]|独角兽|盖塔)\s*)(?:六|(?<![1-9])0?6)号机/g],
+    fallbackExcludeKeys: ['PATLABOR_INGRAM'],
+  },
+  {
+    key: 'EVANGELION_08',
+    patterns: [
+      /(?:新世纪福音战士|(?<![A-Z0-9])EVA)\s*(?:正规实用型\s*)?(?:八|0?8)号机\s*[αa]?/gi,
+      /(?<![A-Z0-9])EVANGELION[\s-]*0?8(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*0?8(?![A-Z0-9])/gi,
+      /(?<!(?:高达|敢达|试[作做]|独角兽|盖塔)\s*)(?:八|(?<![1-9])0?8)号机\s*[αa]/gi,
+    ],
+  },
+  {
+    key: 'EVANGELION_04',
+    patterns: [
+      /(?:新世纪福音战士|(?<![A-Z0-9])EVA)\s*(?:四|0?4)号机/gi,
+      /(?<![A-Z0-9])EVANGELION[\s-]*0?4(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*0?4(?![A-Z0-9])/gi,
+    ],
+    fallbackPatterns: [/(?<!(?:高达|敢达|试[作做]|独角兽|盖塔)\s*)(?:四|(?<![1-9])0?4)号机/g],
+    fallbackExcludeKeys: ['PATLABOR_INGRAM'],
+  },
+  {
+    key: 'EVANGELION_03',
+    patterns: [
+      /(?:新世纪福音战士|(?<![A-Z0-9])EVA)\s*(?:正规实用型\s*)?(?:三|0?3)号机/gi,
+      /(?<![A-Z0-9])EVANGELION[\s-]*0?3(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])EVA[\s-]*0?3(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])ESV盾牌/gi,
     ],
   },
   {
@@ -1348,19 +1451,22 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'EVANGELION_02',
     patterns: [
-      /新世纪福音战士\s*(?:二|0?2)号机/g,
-      /(?<![A-Z0-9])EVA\s*(?:二|0?2)号机/gi,
-      /(?<!(?:高达|试作|独角兽|盖塔)\s*)二号机/g,
-      /(?<!(?:高达|试作|独角兽|盖塔)\s*)(?<![1-9])0?2号机/g,
+      /新世纪福音战士\s*(?:正规实用型\s*)?(?:二|0?2)号机/g,
+      /(?<![A-Z0-9])EVA\s*(?:正规实用型\s*)?(?:二|0?2)号机/gi,
       /(?<![A-Z0-9])EVANGELION[\s-]*02(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])EVA[\s-]*02(?![A-Z0-9])/gi,
     ],
+    fallbackPatterns: [
+      /(?<!(?:高达|敢达|试[作做]|独角兽|盖塔)\s*)二号机/g,
+      /(?<!(?:高达|敢达|试[作做]|独角兽|盖塔)\s*)(?<![1-9])0?2号机/g,
+    ],
+    fallbackExcludeKeys: ['PATLABOR_INGRAM'],
   },
   {
     key: 'EVANGELION_00',
     patterns: [
-      /新世纪福音战士\s*零号机/g,
-      /(?<![A-Z0-9])EVA\s*零号机/gi,
+      /新世纪福音战士\s*(?:试[作做]\s*)?零号机/g,
+      /(?<![A-Z0-9])EVA\s*(?:试[作做]\s*)?零号机/gi,
       /零号机/g,
       /(?<![A-Z0-9])EVANGELION[\s-]*00(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])EVA[\s-]*00(?![A-Z0-9])/gi,
@@ -1383,8 +1489,24 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     patterns: [/(?<![A-Z0-9])VF-?1[SJA](?![A-Z0-9])/gi, /女武神/g, /超时空要塞/g],
   },
   {
+    key: 'GOLDY_MARG',
+    patterns: [
+      /黄金[玛马]格/g,
+      /高鲁帝[马玛]克/g,
+      /高鲁帝[马玛]格/g,
+      /黄金锤/g,
+      /(?<![A-Z0-9])GOLDY\s*MARG(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'STAR_GAOGAIGAR',
+    patterns: [/星际我王凯牙/g, /(?<![A-Z0-9])STAR\s*GAOGAIGAR(?![A-Z0-9])/gi],
+  },
+  {
     key: 'GAOGAIGAR',
-    patterns: [/勇者王/g, /我王凯牙/g, /(?<![A-Z0-9])GAOGAIGAR(?![A-Z0-9])/gi],
+    patterns: [/我王凯牙/g, /(?<![A-Z0-9])GAOGAIGAR(?![A-Z0-9])/gi],
+    fallbackPatterns: [/勇者王/g],
+    fallbackExcludeKeys: ['GOLDY_MARG', 'STAR_GAOGAIGAR'],
   },
   {
     key: 'DANCUGA',
@@ -1393,14 +1515,6 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'GUNBUSTER',
     patterns: [/飞跃巅峰/g, /钢巴斯达/g, /(?<![A-Z0-9])GUNBUSTER(?![A-Z0-9])/gi],
-  },
-  {
-    key: 'PATLABOR_INGRAM',
-    patterns: [/英格拉姆/g, /机动警察/g, /(?<![A-Z0-9])INGRAM(?![A-Z0-9])/gi],
-  },
-  {
-    key: 'GOLDY_MARG',
-    patterns: [/高鲁帝马克/g, /(?<![A-Z0-9])GOLDY\s*MARG(?![A-Z0-9])/gi],
   },
   {
     key: 'MECHAGODZILLA',
@@ -1779,6 +1893,7 @@ export const GUNDAM_SERIES_SUBTITLE_UNICORN_REGEX =
 /** 扩展包/独立武装/原装灯组变体键集合（用于 L2 隔离与 L4 价格下限分档） */
 export const EXPANSION_VARIANT_KEYS: ReadonlySet<string> = new Set([
   'EXPANSION_PACK',
+  'LED_UNIT',
   'DOUBLE_FIN_FUNNEL',
   'DOUBLE_FIN_FUNNEL_SET',
   'HYPER_MEGA_BAZOOKA',

@@ -75,6 +75,12 @@ export interface GundamSignals {
   readonly flags: readonly GundamFlag[];
   readonly workSeries: string | null;
   readonly aliasKeys: readonly string[];
+  /** 报价标题明确为独立配件包/不含主体（仅允许匹配纯配件/扩展装备 SKU） */
+  readonly isStandaloneAccessory?: boolean;
+  /** 目标 SKU 属于纯配件/扩展装备（非“本体+配件”套装） */
+  readonly isPureExpansion?: boolean;
+  /** 目标 SKU 属于目录限定/网络限定子类（允许报价附带 PB/限定渠道说明） */
+  readonly isLimitedEdition?: boolean;
   readonly internalConflicts: readonly string[];
 }
 
@@ -205,6 +211,8 @@ export interface MatchPolicy {
   readonly specialPriceRatioFloor: number;
   readonly specialPriceRatioCeil: number;
   readonly medianDeviationRatio: number;
+  /** 跨平台回退中位数的最大向下偏离比例（避免拼多多高溢价中位数误杀淘宝正常现货好价） */
+  readonly crossPlatformMedianDeviationRatio: number;
   readonly maxCandidatesReported: number;
 }
 
@@ -219,6 +227,7 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   specialPriceRatioFloor: 0.5,
   specialPriceRatioCeil: 5.0,
   medianDeviationRatio: 0.3,
+  crossPlatformMedianDeviationRatio: 0.5,
   maxCandidatesReported: 3,
 };
 

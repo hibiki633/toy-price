@@ -264,7 +264,17 @@ describe('deriveTaobaoBackfillKeyword', () => {
     );
     assert.equal(
       deriveTaobaoBackfillKeyword({ name: 'RG 1/144 Hi-ν高达（海牛高达）' }),
-      'RG Hi-ν高达',
+      'RG 海牛高达',
+    );
+    assert.equal(
+      deriveTaobaoBackfillKeyword({ name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）' }),
+      'PG RX-178 高达MK-II 泰坦斯',
+    );
+    assert.equal(
+      deriveTaobaoBackfillKeyword({
+        name: 'PG 1/60 MBF-02+AQM/E-X01 空装强袭嫣红 + FX-550 空中霸王',
+      }),
+      'PG 空装强袭嫣红 空中霸王',
     );
     assert.equal(
       deriveTaobaoBackfillKeyword({

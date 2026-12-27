@@ -68,6 +68,27 @@ const DISCOVER_PG_SERIAL_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
+const DISCOVER_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
+  Ⅰ: 'I',
+  Ⅱ: 'II',
+  Ⅲ: 'III',
+  Ⅳ: 'IV',
+  Ⅴ: 'V',
+  ⅰ: 'i',
+  ⅱ: 'ii',
+  ⅲ: 'iii',
+  ⅳ: 'iv',
+  ⅴ: 'v',
+};
+const DISCOVER_CORE_PARENTHETICAL_REGEX =
+  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|AVALANCHE|动画配色|出厂配色|VER\.|式样|样式)/i;
+const DISCOVER_NOISE_PARENTHETICAL_REGEX =
+  /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|限定版|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
+const DISCOVER_COMPOUND_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+)+\s*[+＋]\s*[A-Z]{2,5}(?:[-/][A-Z0-9]+)+(?:[×xX]\d+)?(?![A-Z0-9])/gi;
+const DISCOVER_STANDALONE_COMBO_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+){1,3}(?![A-Z0-9])/g;
+const DISCOVER_PRESERVED_COMBO_CODES: ReadonlySet<string> = new Set(['TRANS-AM', 'MK-II', 'MK-2']);
 const ALL_SYNC_STAGES: readonly SnapshotSyncStage[] = [
   'discover',
   'sync_listings',
@@ -150,19 +171,81 @@ export function shouldPreserveExistingTaobaoJump(
   return !hasProtectedTaobaoPromotionJump(incoming.jumpType, incoming.jumpPayload);
 }
 
-function stripPairedParentheses(text: string): string {
-  let result = text;
+function normalizeDiscoverSpecialChars(text: string): string {
+  return text
+    .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
+    .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
+    .replace(/[νΝ]/g, '牛')
+    .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => DISCOVER_ROMAN_NUMERAL_MAP[ch] ?? ch);
+}
+
+function processDiscoverParentheses(text: string): string {
+  let work = text;
   let prev: string;
   do {
-    prev = result;
-    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
-  } while (result !== prev);
-  return result;
+    prev = work;
+    work = work
+      .replace(/（[^（）]*[（(][^（）()]*[）)][^（）]*）/g, ' ')
+      .replace(/\([^()]*[（(][^（）()]*[）)][^()]*\)/g, ' ');
+  } while (work !== prev);
+
+  const outerLower = work
+    .replace(/（[^（）]*）/g, ' ')
+    .replace(/\([^()]*\)/g, ' ')
+    .toLowerCase();
+
+  return work.replace(
+    /（([^（）]*)）|\(([^()]*)\)/g,
+    (_match, zhInner: string | undefined, enInner: string | undefined) => {
+      const inner = (zhInner ?? enInner ?? '').trim();
+      if (!inner || DISCOVER_NOISE_PARENTHETICAL_REGEX.test(inner)) {
+        return ' ';
+      }
+      if (outerLower.includes(inner.toLowerCase())) {
+        return ' ';
+      }
+      if (DISCOVER_CORE_PARENTHETICAL_REGEX.test(inner)) {
+        return ` ${inner} `;
+      }
+      return ' ';
+    },
+  );
+}
+
+function simplifyDiscoverComboKeyword(text: string): string {
+  if (!/[+＋]/.test(text)) {
+    return text;
+  }
+  const hasCompoundCode = DISCOVER_COMPOUND_MODEL_CODE_REGEX.test(text);
+  DISCOVER_COMPOUND_MODEL_CODE_REGEX.lastIndex = 0;
+  const standaloneCodes = (text.match(DISCOVER_STANDALONE_COMBO_MODEL_CODE_REGEX) ?? []).filter(
+    (code) => !DISCOVER_PRESERVED_COMBO_CODES.has(code.toUpperCase()),
+  );
+  const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+
+  let simplified = text;
+  if (hasCompoundCode || (standaloneCodes.length >= 2 && cjkCount >= 4)) {
+    simplified = simplified.replace(DISCOVER_COMPOUND_MODEL_CODE_REGEX, ' ');
+    simplified = simplified.replace(DISCOVER_STANDALONE_COMBO_MODEL_CODE_REGEX, (token) =>
+      DISCOVER_PRESERVED_COMBO_CODES.has(token.toUpperCase()) ? token : ' ',
+    );
+  }
+  simplified = simplified
+    .replace(/\s*[+＋]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return simplified.length >= 4
+    ? simplified
+    : text
+        .replace(/\s*[+＋]\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 /**
  * 构造自动发现阶段使用的电商检索词（与 scripts/discover-catalog.mjs 的 buildSearchKeyword 保持一致）
- * - 优先使用清洗后的中文商品名：去除中/英文括号及说明、去除比例词、压缩空白
+ * - 优先使用清洗后的中文商品名：规范化 ν → 牛 与全角罗马数字 Ⅱ → II，保留括号内核心区分词并去除噪声括号与比例词
+ * - 针对超长双型号 + 组合套装精简冗余编号与 + 拼接
  * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则末尾追加「端盒」
  * - 仅当清洗后为空时回退 modelCode
  */
@@ -170,13 +253,15 @@ export function buildDiscoverKeyword(name?: string | null, modelCode?: string | 
   const rawName = typeof name === 'string' ? name.trim() : '';
   const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
-    ? stripPairedParentheses(rawName)
-        .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
-        .replace(DISCOVER_SERIAL_PREFIX_REGEX, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(DISCOVER_PG_SERIAL_REGEX, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
+    ? simplifyDiscoverComboKeyword(
+        processDiscoverParentheses(normalizeDiscoverSpecialChars(rawName))
+          .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
+          .replace(DISCOVER_SERIAL_PREFIX_REGEX, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(DISCOVER_PG_SERIAL_REGEX, ' ')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      )
     : '';
   let keywordFromName = cleanedName;
   if (cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)) {

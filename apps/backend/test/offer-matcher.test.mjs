@@ -3691,4 +3691,494 @@ describe('offer-matcher pure functions', () => {
       assert.equal(res.reason, 'title_internal_conflict');
     }
   });
+
+  it('resolves Task 146 matching accuracy, isolation, disambiguation, and non-Gundam RG recall fixes', () => {
+    const pool146 = [
+      extractProductSignals({
+        id: 'mgsd-barbatos',
+        name: 'MGSD 高达巴巴托斯',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'MGSD' } },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ASW-G-08',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mr-barbatos-lupus',
+        name: 'METAL ROBOT魂 高达巴巴托斯 天狼座',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'METAL_ROBOT_SPIRITS' } },
+        category: 'GUNDAM',
+        series: 'METAL ROBOT魂',
+        modelCode: 'ASW-G-08',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'mr-barbatos-lupus-rex',
+        name: 'METAL ROBOT魂 高达巴巴托斯 天狼座 帝王',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'METAL_ROBOT_SPIRITS' } },
+        category: 'GUNDAM',
+        series: 'METAL ROBOT魂',
+        modelCode: 'ASW-G-08',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-unicorn-base',
+        name: 'PG 1/60 PG15 RX-0 独角兽高达',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'PG', scale: '1/60' } },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-unicorn-fa-exp',
+        name: 'PG 1/60 RX-0 独角兽高达用FA扩展包',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '定制部件' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-unicorn-led',
+        name: 'PG 1/60 独角兽高达用LED发光组件',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '定制部件' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-phenex-uc',
+        name: 'PG 1/60 独角兽3号机PHENEX',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '网络限定版' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-phenex-nt',
+        name: 'PG 1/60 独角兽高达3号机菲尼克斯(NT ver.)',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '网络限定版' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-perfectibility',
+        name: 'PG 1/60 完美独角兽高达',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '网络限定版' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'RX-0',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-perfectibility-divine',
+        name: 'PG 1/60 完美独角兽高达用神圣扩展套装',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '定制部件' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-exia-regular',
+        name: 'PG 1/60 能天使高达',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'PG', scale: '1/60' } },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'GN-001',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-exia-gep',
+        name: 'PG 1/60 能天使高达 豪华版（GEP）',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'PG', scale: '1/60' } },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'GN-001',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-exia-cyber-set',
+        name: 'PG 1/60 能天使高达+战损用配件(赛博配色)',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '其他限定版' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'GN-001',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'pg-strike-rouge-sky',
+        name: 'PG 1/60 MBF-02+AQM/E-X01 空装强袭嫣红 + FX-550 空中霸王',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'PG', scale: '1/60' } },
+        category: 'GUNDAM',
+        series: 'PG 1/60',
+        modelCode: 'MBF-02',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-01',
+        name: 'RG EVA 初号机',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-01-movie',
+        name: 'RG EVA 初号机 (新·福音战士剧场版)',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-01-night',
+        name: 'RG EVA 初号机 (夜间战斗式样)',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-01-dx',
+        name: 'RG EVA 初号机 DX 运输台套装',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-mark06',
+        name: 'RG EVA Mark.06',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-04',
+        name: 'RG EVA 4号机',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-03',
+        name: 'RG EVA 3号机 ESV盾牌套装',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-eva-08',
+        name: 'RG EVA 正规实用型 8号机α',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-av98-plus',
+        name: 'RG AV-98Plus(英格拉姆·Plus)',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG 机动警察',
+        modelCode: 'AV-98Plus',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-goldy-marg',
+        name: 'RG 黄金玛格',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG 勇者王',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+      extractProductSignals({
+        id: 'rg-gaogaigar',
+        name: 'RG 勇者王我王凯牙（GAOGAIGAR）',
+        aliases: { v: 2, brandKey: 'BANDAI', gundam: { grade: 'RG' } },
+        category: 'GUNDAM',
+        series: 'RG 勇者王',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      }),
+    ];
+
+    // Item 1: 巴巴托斯狼王/天狼座/帝王形态与 MGSD 常规巴巴托斯硬隔离
+    for (const lupusTitle of [
+      '万代 MGSD 巴巴托斯狼王 拼装模型',
+      '万代 MGSD 巴巴托斯 天狼座 拼装模型',
+      '万代 MGSD 巴巴托斯 帝王形态 拼装模型',
+      '铁血科技 MGSD 巴巴托斯狼王 拼装模型',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: lupusTitle }), pool146, 'ok', policy);
+      assert.equal(res.confidence, 'UNMATCHED', `must hard-isolate: ${lupusTitle}`);
+    }
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 MGSD 高达巴巴托斯 第四形态 拼装模型' }),
+        pool146,
+        'ok',
+        policy,
+      ).productId,
+      'mgsd-barbatos',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL ROBOT魂 巴巴托斯狼王 天狼座帝王形态' }),
+        pool146,
+        'ok',
+        policy,
+      ).productId,
+      'mr-barbatos-lupus-rex',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL ROBOT魂 巴巴托斯 天狼座 成品' }),
+        pool146,
+        'ok',
+        policy,
+      ).productId,
+      'mr-barbatos-lupus',
+    );
+
+    // Item 2: applyPriceGuard 跨平台回退中位数阈值（淘宝 231 元对比拼多多 380 元中位数放行，明显低价 150 元仍拦截）
+    assert.equal(applyPriceGuard(23100, null, 38000, true, policy, undefined, true), 'ok');
+    assert.equal(
+      applyPriceGuard(15000, null, 38000, true, policy, undefined, true),
+      'price_suspicious',
+    );
+    // 同平台中位数保持严格 0.3 偏离阈值
+    assert.equal(
+      applyPriceGuard(23100, null, 38000, true, policy, undefined, false),
+      'price_suspicious',
+    );
+
+    // Item 3 & 4: PG 独角兽 FA 扩展包 vs PG 独角兽 LED 发光组件完全隔离、零 ambiguous_margin
+    const faAndLedCases = [
+      ['【万代】 PB限定 PG 1/60 RX-0 独角兽高达用FA扩展包 拼装模型', 'pg-unicorn-fa-exp'],
+      ['万代 PB PG 1/60 独角兽高达 FA 全装甲 扩展包', 'pg-unicorn-fa-exp'],
+      ['万代 PG 1/60 独角兽二号机 报丧女妖 独角兽高达 LED发光灯30枚 拼装模型', 'pg-unicorn-led'],
+      ['万代 PG 1/60 独角兽二号机 报丧女妖 LED发光灯30枚 灯组', 'pg-unicorn-led'],
+      ['现货 万代 PG 1/60 独角兽高达 LED发光组件 拼装模型', 'pg-unicorn-led'],
+    ];
+    for (const [title, expectedId] of faAndLedCases) {
+      const res = classifyOffer(makeOffer({ title }), pool146, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+
+    // Item 5: 菲尼克斯 NT ver. / PHENEX / 完美独角兽 / 能天使豪华版(GEP) 精准归类无互杀
+    const item5Cases = [
+      ['【万代】 PB限定 PG 1/60 独角兽高达3号机 菲尼克斯 NT ver. 电镀金色', 'pg-phenex-nt'],
+      ['顺丰 万代 PG菲尼克斯 NT 1/60 独角兽3号机金鸟电镀高达拼装', 'pg-phenex-nt'],
+      ['【万代】 PB限定 PG 1/60 独角兽3号机 PHENEX 金鸟', 'pg-phenex-uc'],
+      ['万代 PG 1/60 独角兽3号机 PHENEX 金鸟电镀', 'pg-phenex-uc'],
+      ['【万代】 PB限定 PG 1/60 完美独角兽高达 RX-0 拼装模型', 'pg-perfectibility'],
+      ['万代 PG 1/60 完美独角兽高达 拼装模型', 'pg-perfectibility'],
+      ['现货 万代 PG 1/60 能天使高达 豪华版 GEP 带LED灯组 拼装模型', 'pg-exia-gep'],
+      ['现货 万代 PG 1/60 能天使高达 灯光版 拼装模型', 'pg-exia-gep'],
+      ['现货 万代 PG 1/60 能天使高达 GEP 拼装模型', 'pg-exia-gep'],
+      ['现货 万代 PG 1/60 能天使高达 普通版 拼装模型', 'pg-exia-regular'],
+    ];
+    for (const [title, expectedId] of item5Cases) {
+      const res = classifyOffer(makeOffer({ title }), pool146, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+
+    // Item 7: PG 空装强袭嫣红 + 空中霸王组合套装正常匹配，不触发 multi_model
+    const strikeRougeSkyRes = classifyOffer(
+      makeOffer({ title: '万代 PG 1/60 空装强袭嫣红 空中霸王 拼装模型' }),
+      pool146,
+      'ok',
+      policy,
+    );
+    assert.equal(strikeRougeSkyRes.confidence, 'MATCHED');
+    assert.equal(strikeRougeSkyRes.productId, 'pg-strike-rouge-sky');
+
+    // Item 8: 单配件包严禁串台到「本体 + 配件」套装 SKU，仅允许纯配件/扩展装备匹配
+    for (const standaloneAccessoryTitle of [
+      '【万代】 PG 1/60 能天使高达 战损用配件 赛博配色 配件包 不含主体',
+      '万代 PG 1/60 能天使高达 战损 赛博配色 仅配件 不含本体',
+      '万代 PG 1/60 能天使高达 战损用配件 赛博配色 单配件',
+      '万代 PG 1/60 能天使高达 战损 赛博配色 配件包',
+    ]) {
+      const evalVsBodySet = evaluateCandidate(
+        parseOfferSignals(standaloneAccessoryTitle),
+        pool146.find((p) => p.productId === 'pg-exia-cyber-set'),
+        policy,
+      );
+      assert.ok(
+        evalVsBodySet.hardVetoes.includes('standalone_accessory_vs_body'),
+        `expected standalone_accessory_vs_body veto for: ${standaloneAccessoryTitle}`,
+      );
+      const clsRes = classifyOffer(
+        makeOffer({ title: standaloneAccessoryTitle }),
+        pool146,
+        'ok',
+        policy,
+      );
+      assert.notEqual(clsRes.productId, 'pg-exia-cyber-set');
+    }
+    // 正品「本体 + 配件」套装报价正常命中本体+配件 SKU；纯配件包仍可命中纯扩展装备 SKU
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 PG 1/60 能天使高达+战损用配件 赛博配色 拼装模型' }),
+        pool146,
+        'ok',
+        policy,
+      ).productId,
+      'pg-exia-cyber-set',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 PB限定 PG 1/60 神圣 完美独角兽高达 RX-0 配件包 不含本体' }),
+        pool146,
+        'ok',
+        policy,
+      ).productId,
+      'pg-perfectibility-divine',
+    );
+
+    // Item 10: 非高达 RG（EVA / 勇者王 / 机动警察等）全部精准召回且互不串台
+    const nonGundamRgCases = [
+      ['万代 RG EVA Mark.06 新世纪福音战士 拼装模型', 'rg-eva-mark06'],
+      ['万代 RG EVA 4号机 拼装模型', 'rg-eva-04'],
+      ['万代 RG EVA 3号机 ESV盾牌套装 拼装模型', 'rg-eva-03'],
+      ['万代 RG EVA 8号机α 新世纪福音战士 拼装模型', 'rg-eva-08'],
+      ['万代 RG AV-98Plus 英格拉姆 Plus 机动警察 拼装模型', 'rg-av98-plus'],
+      ['万代 RG 机动警察 AV-98Plus 英格拉姆 1号机 2号机 拼装模型', 'rg-av98-plus'],
+      ['万代 RG AV-98Plus 拼装模型', 'rg-av98-plus'],
+      ['万代 RG 黄金玛格 高鲁帝马克 勇者王 拼装模型', 'rg-goldy-marg'],
+      ['万代 RG 黄金玛格 勇者王 拼装模型', 'rg-goldy-marg'],
+      ['万代 RG 勇者王 我王凯牙 GAOGAIGAR 拼装模型', 'rg-gaogaigar'],
+      ['万代 RG EVA 初号机 新·福音战士剧场版 拼装模型', 'rg-eva-01-movie'],
+      ['万代 RG EVA 初号机 夜间战斗式样 拼装模型', 'rg-eva-01-night'],
+      ['万代 RG EVA 初号机 DX 运输台套装 拼装模型', 'rg-eva-01-dx'],
+      ['万代 RG EVA 初号机 拼装模型', 'rg-eva-01'],
+    ];
+    for (const [title, expectedId] of nonGundamRgCases) {
+      const res = classifyOffer(makeOffer({ title }), pool146, 'ok', policy);
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId);
+    }
+  });
 });

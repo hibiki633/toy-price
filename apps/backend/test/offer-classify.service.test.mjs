@@ -1545,4 +1545,199 @@ describe('OfferClassifyService dynamic per-platform pagination & early-stop', ()
     assert.equal(report.totalInput, 1);
     assert.equal(report.matched.length, 1);
   });
+
+  it('prevents inflated PDD median from misclassifying normal Taobao spot deals as price_suspicious while still catching deposits (146 #2)', async () => {
+    const products = [
+      {
+        id: 'prod-mgsd-freedom-clear',
+        name: 'MGSD 自由高达 [彩色透明]',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'MGSD' },
+        },
+        category: 'GUNDAM',
+        series: 'MGSD',
+        modelCode: 'ZGMF-X10A',
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+    // 历史快照仅有拼多多高价样本（中位数 380 元）
+    const pddSnapshots = [
+      { productId: 'prod-mgsd-freedom-clear', platform: 'PINDUODUO', cnyPriceCents: 37500 },
+      { productId: 'prod-mgsd-freedom-clear', platform: 'PINDUODUO', cnyPriceCents: 38000 },
+      { productId: 'prod-mgsd-freedom-clear', platform: 'PINDUODUO', cnyPriceCents: 41000 },
+    ];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return pddSnapshots;
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    // 场景 A：拼多多高溢价 380~420 元 + 淘宝单条正常现货好价 231 元 + 淘宝异常低价 80 元
+    const report = await service.classifyOffers(
+      [
+        makeOffer({
+          platform: 'PINDUODUO',
+          externalItemId: 'pdd-1',
+          shopName: '拼多多A店',
+          title: '万代 高达基地限定 MGSD 自由高达 彩色透明版 拼装模型',
+          originalPriceAmount: 38000,
+        }),
+        makeOffer({
+          platform: 'PINDUODUO',
+          externalItemId: 'pdd-2',
+          shopName: '拼多多B店',
+          title: '万代 高达基地限定 MGSD 自由高达 彩色透明版 拼装模型',
+          originalPriceAmount: 40500,
+        }),
+        makeOffer({
+          platform: 'PINDUODUO',
+          externalItemId: 'pdd-3',
+          shopName: '拼多多C店',
+          title: '万代 高达基地限定 MGSD 自由高达 彩色透明版 拼装模型',
+          originalPriceAmount: 42000,
+        }),
+        makeOffer({
+          platform: 'TAOBAO',
+          externalItemId: 'tb-good-231',
+          shopName: '淘宝正规模玩店',
+          title: '万代 高达基地限定 MGSD 自由高达 彩色透明版 拼装模型 现货',
+          originalPriceAmount: 23100,
+        }),
+        makeOffer({
+          platform: 'TAOBAO',
+          externalItemId: 'tb-deposit-80',
+          shopName: '淘宝低价异常店',
+          title: '万代 高达基地限定 MGSD 自由高达 彩色透明版 拼装模型',
+          originalPriceAmount: 8000,
+        }),
+      ],
+      { dryRun: true },
+    );
+
+    const matchedIds = report.matched.map((m) => m.offer.externalItemId);
+    assert.ok(matchedIds.includes('tb-good-231'), '淘宝 231 元彩透自由好价不应被拼多多中位数误杀');
+    assert.equal(matchedIds.includes('tb-deposit-80'), false, '80 元异常低价仍应拦截');
+    const suspicious = report.ambiguous.find((a) => a.offer.externalItemId === 'tb-deposit-80');
+    assert.equal(suspicious?.classification.reason, 'price_suspicious');
+  });
+
+  it('enables official LED L0 context when targetProductId is an official LED SKU while blocking cheap/third-party LEDs (146 #4)', async () => {
+    const products = [
+      {
+        id: 'prod-pg-unicorn-led',
+        name: 'PG 1/60 独角兽高达用LED发光组件',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '定制部件' },
+          gundam: { grade: 'PG', scale: '1/60' },
+        },
+        category: 'GUNDAM',
+        series: 'PG 1/60 扩展装备',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    const report = await service.classifyOffers(
+      [
+        makeOffer({
+          externalItemId: 'tb-official-led-30',
+          shopName: '官方模型店',
+          title: '万代 PG 1/60 独角兽二号机 报丧女妖 LED发光灯30枚 灯组',
+          originalPriceAmount: 78850,
+        }),
+        makeOffer({
+          externalItemId: 'tb-official-led-ctx',
+          shopName: '万代模型专营',
+          title: '万代 PG 1/60 独角兽高达 LED灯组 现货',
+          originalPriceAmount: 69900,
+        }),
+        makeOffer({
+          externalItemId: 'tb-generic-led',
+          shopName: '副厂灯组店',
+          title: '通用 副厂 万代 PG 1/60 独角兽 LED灯组',
+          originalPriceAmount: 19900,
+        }),
+        makeOffer({
+          externalItemId: 'tb-cheap-led',
+          shopName: '廉价灯组店',
+          title: '万代 PG 1/60 独角兽 LED灯组',
+          originalPriceAmount: 5900,
+        }),
+      ],
+      { dryRun: true, targetProductId: 'prod-pg-unicorn-led' },
+    );
+
+    assert.deepEqual(
+      report.matched.map((m) => m.offer.externalItemId),
+      ['tb-official-led-30', 'tb-official-led-ctx'],
+    );
+    assert.deepEqual(
+      report.rejected.map((r) => ({ id: r.offer.externalItemId, reason: r.reason })),
+      [
+        { id: 'tb-generic-led', reason: 'accessory:led' },
+        { id: 'tb-cheap-led', reason: 'accessory:led' },
+      ],
+    );
+  });
 });

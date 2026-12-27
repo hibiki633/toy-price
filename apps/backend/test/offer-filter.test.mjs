@@ -344,4 +344,46 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('RG 沙扎比 金属喷口 金属细节 补品'), 'custom:conversion_kit');
     assert.equal(checkOfferTitle('万代 METAL BUILD 强袭自由 合金骨架 现货'), null);
   });
+
+  it('blocks 铁血科技 bootleg and fine-tunes official Bandai LED & body+parts filtering (146 #1/#4/#8)', () => {
+    // Item 1: 铁血科技加入 L0 盗版词典
+    assert.equal(checkOfferTitle('铁血科技 MGSD 巴巴托斯狼王 拼装模型'), 'bootleg:tiexue_tech');
+    assert.equal(checkOfferTitle('万代 MGSD 巴巴托斯 非铁血科技 现货'), null);
+
+    // Item 4: 万代官方 LED 发光灯30枚 / PB LED组件放行，副厂/通用/适用万代/KOSMOS/廉价 LED 拦截
+    assert.equal(checkOfferTitle('万代 PG 1/60 独角兽二号机 报丧女妖 LED发光灯30枚 灯组'), null);
+    assert.equal(checkOfferTitle('万代 PB PG 1/60 独角兽高达 LED发光组件 灯组'), null);
+    assert.equal(
+      checkOfferTitle('万代 PG 1/60 独角兽高达 LED灯组', { allowOfficialLedContext: true }),
+      null,
+    );
+    assert.equal(checkOfferTitle('万代 PG 1/60 能天使高达 豪华版 GEP 带LED灯组 拼装模型'), null);
+    assert.equal(checkOfferTitle('副厂 万代 PG 1/60 独角兽 LED灯组'), 'accessory:led');
+    assert.equal(checkOfferTitle('通用 PG 1/60 万代 独角兽 LED发光灯组'), 'accessory:led');
+    assert.equal(checkOfferTitle('适用万代 PG 1/60 独角兽 LED发光组件 灯组'), 'accessory:led');
+    assert.equal(checkOfferTitle('KOSMOS PG 1/60 独角兽 LED灯组'), 'bootleg:third_party_led');
+    assert.equal(checkOfferTitle('万代 PG 独角兽 无附赠LED灯组'), 'accessory:led');
+
+    // 廉价独立 LED（< 100 元）即使含万代字样仍在 filterAndDedupeOffers 中拦截，788.50 元正品放行
+    const ledFiltered = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'led-cheap',
+        title: '万代 PG 1/60 独角兽二号机 LED发光灯30枚 灯组',
+        originalPriceAmount: 6900,
+      }),
+      makeOffer({
+        externalItemId: 'led-official',
+        title: '万代 PG 1/60 独角兽二号机 报丧女妖 LED发光灯30枚 灯组',
+        originalPriceAmount: 78850,
+      }),
+    ]);
+    assert.equal(ledFiltered.kept.length, 1);
+    assert.equal(ledFiltered.kept[0].externalItemId, 'led-official');
+    assert.equal(ledFiltered.rejected.length, 1);
+    assert.equal(ledFiltered.rejected[0].reason, 'accessory:led');
+
+    // Item 8: 本体+战损用配件套装通过 L0，配件另拍仍被拦截
+    assert.equal(checkOfferTitle('万代 PG 1/60 能天使高达+战损用配件 赛博配色 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 PG 1/60 能天使高达+战损用配件 另拍'), 'accessory:parts');
+  });
 });

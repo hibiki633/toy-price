@@ -32,6 +32,27 @@ const PG_SERIAL_TOKEN_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
+const ROMAN_NUMERAL_MAP = {
+  Ⅰ: 'I',
+  Ⅱ: 'II',
+  Ⅲ: 'III',
+  Ⅳ: 'IV',
+  Ⅴ: 'V',
+  ⅰ: 'i',
+  ⅱ: 'ii',
+  ⅲ: 'iii',
+  ⅳ: 'iv',
+  ⅴ: 'v',
+};
+const CORE_PARENTHETICAL_REGEX =
+  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|AVALANCHE|动画配色|出厂配色|VER\.|式样|样式)/i;
+const NOISE_PARENTHETICAL_REGEX =
+  /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|限定版|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
+const COMPOUND_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+)+\s*[+＋]\s*[A-Z]{2,5}(?:[-/][A-Z0-9]+)+(?:[×xX]\d+)?(?![A-Z0-9])/gi;
+const STANDALONE_COMBO_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+){1,3}(?![A-Z0-9])/g;
+const PRESERVED_COMBO_CODES = new Set(['TRANS-AM', 'MK-II', 'MK-2']);
 const PLATFORM_DISPLAY_ORDER = ['TAOBAO', 'PINDUODUO'];
 const PLATFORM_SHORT_LABELS = {
   TAOBAO: 'TAOBAO',
@@ -110,31 +131,92 @@ export function sanitizeCliError(raw, maxLength = 120) {
 
 /**
  * 清洗商品名用于电商平台检索（须与后端 SnapshotsService 的 buildDiscoverKeyword 保持同步）
- * - 优先使用中文商品名：移除中/英文括号及其中说明，移除 1/144、1/100、1/60 等比例词，压缩空白
+ * - 优先使用中文商品名：规范化 ν → 牛 与全角罗马数字 Ⅱ → II，保留括号内核心区分词，剥离噪声括号与比例词
+ * - 针对超长双型号 + 组合套装精简冗余编号与 + 拼接
  * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则末尾追加「端盒」
  * - 仅当清洗后为空时回退 modelCode
  */
-function stripPairedParentheses(text) {
-  let result = text;
+function normalizeSpecialCharsForKeyword(text) {
+  return text
+    .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
+    .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
+    .replace(/[νΝ]/g, '牛')
+    .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => ROMAN_NUMERAL_MAP[ch] ?? ch);
+}
+
+function processParenthesesForKeyword(text) {
+  let work = text;
   let prev;
   do {
-    prev = result;
-    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
-  } while (result !== prev);
-  return result;
+    prev = work;
+    work = work
+      .replace(/（[^（）]*[（(][^（）()]*[）)][^（）]*）/g, ' ')
+      .replace(/\([^()]*[（(][^（）()]*[）)][^()]*\)/g, ' ');
+  } while (work !== prev);
+
+  const outerLower = work
+    .replace(/（[^（）]*）/g, ' ')
+    .replace(/\([^()]*\)/g, ' ')
+    .toLowerCase();
+
+  return work.replace(/（([^（）]*)）|\(([^()]*)\)/g, (_match, zhInner, enInner) => {
+    const inner = String(zhInner ?? enInner ?? '').trim();
+    if (!inner || NOISE_PARENTHETICAL_REGEX.test(inner)) {
+      return ' ';
+    }
+    if (outerLower.includes(inner.toLowerCase())) {
+      return ' ';
+    }
+    if (CORE_PARENTHETICAL_REGEX.test(inner)) {
+      return ` ${inner} `;
+    }
+    return ' ';
+  });
+}
+
+function simplifyComboKeyword(text) {
+  if (!/[+＋]/.test(text)) {
+    return text;
+  }
+  const hasCompoundCode = COMPOUND_MODEL_CODE_REGEX.test(text);
+  COMPOUND_MODEL_CODE_REGEX.lastIndex = 0;
+  const standaloneCodes = (text.match(STANDALONE_COMBO_MODEL_CODE_REGEX) ?? []).filter(
+    (code) => !PRESERVED_COMBO_CODES.has(code.toUpperCase()),
+  );
+  const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+
+  let simplified = text;
+  if (hasCompoundCode || (standaloneCodes.length >= 2 && cjkCount >= 4)) {
+    simplified = simplified.replace(COMPOUND_MODEL_CODE_REGEX, ' ');
+    simplified = simplified.replace(STANDALONE_COMBO_MODEL_CODE_REGEX, (token) =>
+      PRESERVED_COMBO_CODES.has(token.toUpperCase()) ? token : ' ',
+    );
+  }
+  simplified = simplified
+    .replace(/\s*[+＋]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return simplified.length >= 4
+    ? simplified
+    : text
+        .replace(/\s*[+＋]\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 export function buildSearchKeyword(item) {
   const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
   const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
-    ? stripPairedParentheses(rawName)
-        .replace(SCALE_TOKEN_REGEX, ' ')
-        .replace(SERIAL_PREFIX_TOKEN_REGEX, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(PG_SERIAL_TOKEN_REGEX, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
+    ? simplifyComboKeyword(
+        processParenthesesForKeyword(normalizeSpecialCharsForKeyword(rawName))
+          .replace(SCALE_TOKEN_REGEX, ' ')
+          .replace(SERIAL_PREFIX_TOKEN_REGEX, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(PG_SERIAL_TOKEN_REGEX, ' ')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      )
     : '';
   let keywordFromName = cleanedName;
   if (cleanedName && isBoxSet && !BOX_SET_KEYWORD_REGEX.test(cleanedName)) {
@@ -999,16 +1081,19 @@ export function selectCatalogTargets(products, options = {}) {
 }
 
 /**
- * 基于单次拉取的标准商品快照构建去重后的检索目标列表：
- * - 同一检索关键词仅对应唯一 1 个有效 productId 时，标记 targetProductId
- * - 同一检索关键词碰撞多个商品（含缺 id 商品）或缺少有效 id 时，targetProductId 置 null 以防误归属
+ * 基于单次拉取的标准商品快照构建检索目标列表：
+ * - 遍历目标 SKU 时商品本身已持有唯一 product.id，直接透传 targetProductId（仅按有效 product.id 去重，不再因关键词相同合并丢失 targetProductId）
+ * - 缺少有效 id 的商品仍按关键词去重并标记 targetStatus: 'missing_id' 以防误归属
  */
 export function buildCatalogTargets(products) {
   if (!Array.isArray(products) || products.length === 0) {
     return [];
   }
 
-  const groups = new Map();
+  const targets = [];
+  const seenProductIds = new Set();
+  const seenMissingIdKeywords = new Set();
+
   for (const item of products) {
     const keyword = buildSearchKeyword(item);
     const dedupeKey = normalizeLookupText(keyword);
@@ -1016,47 +1101,29 @@ export function buildCatalogTargets(products) {
       continue;
     }
 
-    let group = groups.get(dedupeKey);
-    if (!group) {
-      group = {
-        firstName:
-          typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : '(未命名商品)',
-        keyword,
-        distinctIds: new Set(),
-        missingIdCount: 0,
-      };
-      groups.set(dedupeKey, group);
-    }
-
+    const name =
+      typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : '(未命名商品)';
     const id = normalizeProductId(item?.id);
-    if (id) {
-      group.distinctIds.add(id);
-    } else {
-      group.missingIdCount += 1;
-    }
-  }
 
-  const targets = [];
-  for (const group of groups.values()) {
-    const totalDistinctProducts = group.distinctIds.size + group.missingIdCount;
-    if (totalDistinctProducts === 1 && group.distinctIds.size === 1) {
+    if (id) {
+      if (seenProductIds.has(id)) {
+        continue;
+      }
+      seenProductIds.add(id);
       targets.push({
-        name: group.firstName,
-        keyword: group.keyword,
-        targetProductId: [...group.distinctIds][0],
+        name,
+        keyword,
+        targetProductId: id,
         targetStatus: 'unique',
       });
-    } else if (totalDistinctProducts > 1) {
-      targets.push({
-        name: `${group.firstName} (同关键词${totalDistinctProducts}款商品)`,
-        keyword: group.keyword,
-        targetProductId: null,
-        targetStatus: 'ambiguous_keyword',
-      });
     } else {
+      if (seenMissingIdKeywords.has(dedupeKey)) {
+        continue;
+      }
+      seenMissingIdKeywords.add(dedupeKey);
       targets.push({
-        name: group.firstName,
-        keyword: group.keyword,
+        name,
+        keyword,
         targetProductId: null,
         targetStatus: 'missing_id',
       });

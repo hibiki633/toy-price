@@ -15,6 +15,8 @@ export interface OfferFilterOptions {
   minOfficialRatio?: number;
   /** 相对官方价最高倍率（默认 5.0，高于 5 倍视为异常） */
   maxOfficialRatio?: number;
+  /** 目标商品为万代官方 LED 发光组件时启用官方 LED 上下文放行（仍拦截副厂/通用/廉价灯组） */
+  allowOfficialLedContext?: boolean;
 }
 
 export interface RejectedOffer {
@@ -39,24 +41,41 @@ interface TitleBlacklistRule {
   /** 若标题包含这些整体白名单表达，则豁免当前规则（仅放无语义冲突的明确表达） */
   safeContains?: string[];
   /** 若判定为官方万代独立扩展包/原装灯组，放行至 L2 由 EXPANSION_PACK 硬隔离处理 */
-  allowOfficialExpansion?: (normalized: string, idx: number, matchLength: number) => boolean;
+  allowOfficialExpansion?: (
+    normalized: string,
+    idx: number,
+    matchLength: number,
+    options?: OfferFilterOptions,
+  ) => boolean;
+  /** 在检查 safePrefixes 前从关键词前文剥离的中间修饰语（如“带LED灯组”中的“LED”） */
+  safePrefixBridgeRegex?: RegExp;
 }
 
 const NEGATED_PREFIX_PATTERN = /[不无没非另单]$/;
 const STANDALONE_SUFFIX_PATTERN = /^(?:另拍|另售|单拍|单卖|单出|补拍|专拍)/;
 const OFFICIAL_BANDAI_BRAND_REGEX = /(?<![非无不])(?:万代|BANDAI)/i;
+const THIRD_PARTY_FOR_BANDAI_REGEX = /(?:适用(?:于)?|适配|配套|兼容|配|给)\s*(?:万代|BANDAI)/i;
 const OFFICIAL_BANDAI_GRADE_REGEX =
   /(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|MR魂|METAL\s*BUILD|ROBOT\s*(?:魂|SPIRITS)|R魂|GFFMC|超合金魂?|(?<![A-Z0-9])(?:PG(?:\s*UNLEASHED|U|\d{2})?|MGEX|MGSD|MG\d{0,2}|RG\d{0,2}|HG(?:UC|CE|IBO|TWFM|\d{2})?|FM|RE\s*[/-]?\s*100|MB|SHF)(?![A-Z0-9]))/i;
-const OFFICIAL_LED_PREFIX_REGEX = /(?:原装|官方|专用|万代)\s*(?:LED\s*)?$/i;
+const OFFICIAL_LED_PREFIX_REGEX = /(?:原装|官方|专用|万代)\s*(?:LED\s*)?(?:发光\s*)?$/i;
+const OFFICIAL_LED_SIGNAL_REGEX =
+  /(?:(?<![A-Z0-9])PB(?:\s*限定)?(?![A-Z0-9])|魂限定?|万代官方|万代正品|万代原装|LED\s*发光(?:组件|单元|灯组?)|发光(?:组件|单元)|LED\s*组件|(?<![A-Z0-9])LED\s*UNIT(?![A-Z0-9])|发光灯\s*30枚|30枚)/i;
+const THIRD_PARTY_OR_GENERIC_LED_REGEX =
+  /(?:副厂|通用|第三方|平替|替代|兼容|自制|磁控|遥控|点厂|极光|(?<![A-Z0-9])(?:DIY|KOSMOS)(?![A-Z0-9])|适用(?:于)?\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG)|适配\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG))/i;
+const LED_SAFE_PREFIX_BRIDGE_REGEX = /(?:(?:原装|官方|专用)\s*)?(?:LED\s*)?(?:发光\s*)?$/i;
+const MIN_OFFICIAL_STANDALONE_LED_PRICE_CENTS = 10_000;
 
 function isOfficialBandaiExpansionLed(
   normalized: string,
   idx: number,
   matchLength: number,
+  options?: OfferFilterOptions,
 ): boolean {
   if (
     !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
-    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized)
+    THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
+    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized) ||
+    THIRD_PARTY_OR_GENERIC_LED_REGEX.test(normalized)
   ) {
     return false;
   }
@@ -64,13 +83,27 @@ function isOfficialBandaiExpansionLed(
   if (STANDALONE_SUFFIX_PATTERN.test(afterKeyword)) {
     return false;
   }
-  const lookback = normalized.slice(Math.max(0, idx - 12), idx);
-  const match = OFFICIAL_LED_PREFIX_REGEX.exec(lookback);
-  if (!match) {
+  const lookback = normalized.slice(Math.max(0, idx - 16), idx);
+  const immediateBeforeKeyword = lookback.replace(LED_SAFE_PREFIX_BRIDGE_REGEX, '').trimEnd();
+  if (NEGATED_PREFIX_PATTERN.test(immediateBeforeKeyword)) {
     return false;
   }
-  const beforePrefix = lookback.slice(0, match.index).trimEnd();
-  return !NEGATED_PREFIX_PATTERN.test(beforePrefix);
+
+  const prefixMatch = OFFICIAL_LED_PREFIX_REGEX.exec(lookback);
+  if (prefixMatch) {
+    const beforePrefix = lookback.slice(0, prefixMatch.index).trimEnd();
+    return !NEGATED_PREFIX_PATTERN.test(beforePrefix);
+  }
+
+  if (OFFICIAL_LED_SIGNAL_REGEX.test(normalized)) {
+    return true;
+  }
+
+  if (options?.allowOfficialLedContext) {
+    return true;
+  }
+
+  return false;
 }
 
 function isOfficialBandaiExpansionParts(
@@ -80,18 +113,21 @@ function isOfficialBandaiExpansionParts(
 ): boolean {
   if (
     !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
+    THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
     !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized)
   ) {
     return false;
   }
   const afterImmediate = normalized.slice(idx + matchLength, idx + matchLength + 2);
-  const beforeImmediate = normalized.slice(Math.max(0, idx - 2), idx);
+  const beforeImmediate = normalized.slice(Math.max(0, idx - 4), idx);
+  const isBodyPlusPartsBundle = /[+＋]\s*(?:战损用|武装|武器|扩展|扩张)?$/.test(beforeImmediate);
   const isExpansionPhrase =
     afterImmediate.startsWith('包') ||
     afterImmediate.startsWith('套装') ||
     beforeImmediate.endsWith('扩展') ||
     beforeImmediate.endsWith('扩张') ||
-    beforeImmediate.endsWith('选配');
+    beforeImmediate.endsWith('选配') ||
+    isBodyPlusPartsBundle;
   if (!isExpansionPhrase) {
     return false;
   }
@@ -103,6 +139,9 @@ function isOfficialBandaiExpansionParts(
   const afterPhrase = normalized.slice(suffixStart, suffixStart + 4).trim();
   if (STANDALONE_SUFFIX_PATTERN.test(afterPhrase)) {
     return false;
+  }
+  if (isBodyPlusPartsBundle) {
+    return true;
   }
   const beforeStart =
     beforeImmediate.endsWith('扩展') ||
@@ -191,6 +230,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   },
   { keyword: '大班', reason: 'bootleg:daban', safeContains: ['非大班'] },
   { keyword: '星辉模玩', reason: 'bootleg:xinghui', safeContains: ['非星辉模玩'] },
+  { keyword: '铁血科技', reason: 'bootleg:tiexue_tech', safeContains: ['非铁血科技'] },
   {
     pattern: /(?<![正成新景精商产藏赠单饰出绝极奖物限])品高(?!达|敢|度|质|级|端|清|配|仿|价)/g,
     reason: 'bootleg:pingao',
@@ -201,6 +241,11 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     pattern: /(?<![A-Z0-9])UA牌/gi,
     reason: 'bootleg:third_party_led',
     safeContains: ['非UA牌'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])KOSMOS(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_led',
+    safeContains: ['非KOSMOS', '不是KOSMOS'],
   },
   {
     keyword: '雪焰',
@@ -227,6 +272,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '灯组',
     reason: 'accessory:led',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safePrefixBridgeRegex: LED_SAFE_PREFIX_BRIDGE_REGEX,
     allowOfficialExpansion: isOfficialBandaiExpansionLed,
   },
   {
@@ -420,23 +466,12 @@ function isCoveredBySafeContains(
   return false;
 }
 
-/**
- * 检查关键词的某一次出现是否处于安全的“随本体附赠”上下文
- */
-function isSafeOccurrence(
+function isSafePrefixOccurrence(
   normalized: string,
   rule: TitleBlacklistRule,
   idx: number,
   matchLength: number,
 ): boolean {
-  if (isCoveredBySafeContains(normalized, rule, idx, matchLength)) {
-    return true;
-  }
-
-  if (rule.allowOfficialExpansion?.(normalized, idx, matchLength)) {
-    return true;
-  }
-
   if (!rule.safePrefixes || idx === 0) {
     return false;
   }
@@ -446,7 +481,10 @@ function isSafeOccurrence(
     return false;
   }
 
-  const lookback = normalized.slice(Math.max(0, idx - 6), idx).trimEnd();
+  let lookback = normalized.slice(Math.max(0, idx - 12), idx).trimEnd();
+  if (rule.safePrefixBridgeRegex) {
+    lookback = lookback.replace(rule.safePrefixBridgeRegex, '').trimEnd();
+  }
   // 按前缀长度降序匹配，确保“附带”/“附赠”优先于“带”/“赠”，防止“另附带支架”/“单附赠水贴”绕过否定前缀检查
   let matchedPrefix: string | undefined;
   for (const prefix of rule.safePrefixes) {
@@ -467,10 +505,56 @@ function isSafeOccurrence(
 }
 
 /**
+ * 检查关键词的某一次出现是否处于安全的“随本体附赠”或官方扩展包上下文
+ */
+function isSafeOccurrence(
+  normalized: string,
+  rule: TitleBlacklistRule,
+  idx: number,
+  matchLength: number,
+  options?: OfferFilterOptions,
+): boolean {
+  if (isCoveredBySafeContains(normalized, rule, idx, matchLength)) {
+    return true;
+  }
+
+  if (isSafePrefixOccurrence(normalized, rule, idx, matchLength)) {
+    return true;
+  }
+
+  if (rule.allowOfficialExpansion?.(normalized, idx, matchLength, options)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 判断标题是否仅因“官方独立 LED 扩展包豁免”通过了 L0 灯组检查（用于结合价格拦截廉价灯组）
+ */
+function isStandaloneOfficialLedTitle(normalized: string, options?: OfferFilterOptions): boolean {
+  const ledRule = TITLE_BLACKLIST_RULES.find((r) => r.keyword === '灯组');
+  if (!ledRule) return false;
+  let idx = normalized.indexOf('灯组');
+  let sawOfficialStandalone = false;
+  while (idx !== -1) {
+    if (
+      !isCoveredBySafeContains(normalized, ledRule, idx, 2) &&
+      !isSafePrefixOccurrence(normalized, ledRule, idx, 2) &&
+      ledRule.allowOfficialExpansion?.(normalized, idx, 2, options)
+    ) {
+      sawOfficialStandalone = true;
+    }
+    idx = normalized.indexOf('灯组', idx + 2);
+  }
+  return sawOfficialStandalone;
+}
+
+/**
  * 判定标题是否为非本体/盗版/改色/残缺商品（定金/尾款/配件/盗版/改色/补件等）
  * 会逐一检查关键词的所有出现位置，只要存在任一非安全出现即拦截
  */
-export function checkOfferTitle(title: string): string | null {
+export function checkOfferTitle(title: string, options?: OfferFilterOptions): string | null {
   const normalized = normalizeOfferTitle(title);
   if (!normalized) {
     return 'empty_title';
@@ -488,7 +572,7 @@ export function checkOfferTitle(title: string): string | null {
           regex.lastIndex += 1;
           continue;
         }
-        if (!isSafeOccurrence(normalized, rule, match.index, match[0].length)) {
+        if (!isSafeOccurrence(normalized, rule, match.index, match[0].length, options)) {
           return rule.reason;
         }
       }
@@ -501,7 +585,7 @@ export function checkOfferTitle(title: string): string | null {
 
     let idx = normalized.indexOf(rule.keyword);
     while (idx !== -1) {
-      if (!isSafeOccurrence(normalized, rule, idx, rule.keyword.length)) {
+      if (!isSafeOccurrence(normalized, rule, idx, rule.keyword.length, options)) {
         return rule.reason;
       }
       idx = normalized.indexOf(rule.keyword, idx + rule.keyword.length);
@@ -576,7 +660,7 @@ export function filterAndDedupeOffers(
   const keyByTaobaoStableId = new Map<string, string>();
 
   for (const offer of offers) {
-    const titleReason = checkOfferTitle(offer.title);
+    const titleReason = checkOfferTitle(offer.title, options);
     if (titleReason) {
       rejected.push({ offer, reason: titleReason });
       continue;
@@ -593,6 +677,16 @@ export function filterAndDedupeOffers(
     const priceReason = checkOfferPrice(cnyPriceCents, options);
     if (priceReason) {
       rejected.push({ offer, reason: priceReason });
+      continue;
+    }
+
+    // 廉价独立 LED 灯组（< 100 元）即使含万代字样也视为副厂/廉价灯组拦截
+    const normalizedTitle = normalizeOfferTitle(offer.title);
+    if (
+      cnyPriceCents < MIN_OFFICIAL_STANDALONE_LED_PRICE_CENTS &&
+      isStandaloneOfficialLedTitle(normalizedTitle, options)
+    ) {
+      rejected.push({ offer, reason: 'accessory:led' });
       continue;
     }
 

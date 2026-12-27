@@ -66,6 +66,98 @@ const BACKFILL_BOX_SET_REGEX = /(?:端盒|整盒|整端)/;
 const BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
 const BACKFILL_EXCESS_PUNCTUATION_REGEX = /[【】[\]()（）|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
+const KEYWORD_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
+  Ⅰ: 'I',
+  Ⅱ: 'II',
+  Ⅲ: 'III',
+  Ⅳ: 'IV',
+  Ⅴ: 'V',
+  ⅰ: 'i',
+  ⅱ: 'ii',
+  ⅲ: 'iii',
+  ⅳ: 'iv',
+  ⅴ: 'v',
+};
+const KEYWORD_CORE_PARENTHETICAL_REGEX =
+  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|AVALANCHE|动画配色|出厂配色|VER\.|式样|样式)/i;
+const KEYWORD_NOISE_PARENTHETICAL_REGEX =
+  /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|限定版|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
+const KEYWORD_COMPOUND_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+)+\s*[+＋]\s*[A-Z]{2,5}(?:[-/][A-Z0-9]+)+(?:[×xX]\d+)?(?![A-Z0-9])/gi;
+const KEYWORD_STANDALONE_COMBO_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+){1,3}(?![A-Z0-9])/g;
+const KEYWORD_PRESERVED_COMBO_CODES: ReadonlySet<string> = new Set(['TRANS-AM', 'MK-II', 'MK-2']);
+
+function normalizeKeywordSpecialChars(text: string): string {
+  return text
+    .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
+    .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
+    .replace(/[νΝ]/g, '牛')
+    .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => KEYWORD_ROMAN_NUMERAL_MAP[ch] ?? ch);
+}
+
+function processParenthesesForKeyword(text: string): string {
+  let work = text;
+  let prev: string;
+  do {
+    prev = work;
+    work = work
+      .replace(/（[^（）]*[（(][^（）()]*[）)][^（）]*）/g, ' ')
+      .replace(/\([^()]*[（(][^（）()]*[）)][^()]*\)/g, ' ');
+  } while (work !== prev);
+
+  const outerLower = work
+    .replace(/（[^（）]*）/g, ' ')
+    .replace(/\([^()]*\)/g, ' ')
+    .toLowerCase();
+
+  return work.replace(
+    /（([^（）]*)）|\(([^()]*)\)/g,
+    (_match, zhInner: string | undefined, enInner: string | undefined) => {
+      const inner = (zhInner ?? enInner ?? '').trim();
+      if (!inner || KEYWORD_NOISE_PARENTHETICAL_REGEX.test(inner)) {
+        return ' ';
+      }
+      if (outerLower.includes(inner.toLowerCase())) {
+        return ' ';
+      }
+      if (KEYWORD_CORE_PARENTHETICAL_REGEX.test(inner)) {
+        return ` ${inner} `;
+      }
+      return ' ';
+    },
+  );
+}
+
+function simplifyComboKeyword(text: string): string {
+  if (!/[+＋]/.test(text)) {
+    return text;
+  }
+  const hasCompoundCode = KEYWORD_COMPOUND_MODEL_CODE_REGEX.test(text);
+  KEYWORD_COMPOUND_MODEL_CODE_REGEX.lastIndex = 0;
+  const standaloneCodes = (text.match(KEYWORD_STANDALONE_COMBO_MODEL_CODE_REGEX) ?? []).filter(
+    (code) => !KEYWORD_PRESERVED_COMBO_CODES.has(code.toUpperCase()),
+  );
+  const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+
+  let simplified = text;
+  if (hasCompoundCode || (standaloneCodes.length >= 2 && cjkCount >= 4)) {
+    simplified = simplified.replace(KEYWORD_COMPOUND_MODEL_CODE_REGEX, ' ');
+    simplified = simplified.replace(KEYWORD_STANDALONE_COMBO_MODEL_CODE_REGEX, (token) =>
+      KEYWORD_PRESERVED_COMBO_CODES.has(token.toUpperCase()) ? token : ' ',
+    );
+  }
+  simplified = simplified
+    .replace(/\s*[+＋]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return simplified.length >= 4
+    ? simplified
+    : text
+        .replace(/\s*[+＋]\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
 
 function hasValidTaobaoCopyCode(jumpType?: string | null, jumpPayload?: string | null): boolean {
   if (jumpType !== JumpType.COPY_CODE || typeof jumpPayload !== 'string') {
@@ -89,19 +181,10 @@ export function isPollutedTaobaoListing(listing: {
   return extractTaobaoPromotionUrl(listing.jumpPayload) === undefined;
 }
 
-function stripPairedParentheses(text: string): string {
-  let result = text;
-  let prev: string;
-  do {
-    prev = result;
-    result = result.replace(/（[^（）]*）/g, ' ').replace(/\([^()]*\)/g, ' ');
-  } while (result !== prev);
-  return result;
-}
-
 /**
  * 为淘宝定向回填派生简洁、确定性的搜索关键词：
- * - 去除成对中/英文括号说明，去除 1/144、1/100 等易膨胀查询的比例词与多余标点，保留 Ver.2.0 / RX-78-2 等有效版本与型号
+ * - 规范化 ν → 牛、全角罗马数字 Ⅱ → II，保留括号内核心区分词（如泰坦斯、GEP、星夜涂装版等），剥离噪声括号与比例词
+ * - 针对超长“双型号 +”组合套装精简冗余型号与 + 拼接
  * - 若原始名称含端盒/整盒/整端语义且清洗后丢失，则在精简后的核心词末尾追加「端盒」
  * - 清洗结果为空时安全回退至去空白后的 product.name（若仍为空则回退 modelCode / series / brand / id）
  */
@@ -109,12 +192,15 @@ export function deriveTaobaoBackfillKeyword(product: TaobaoBackfillProductInput)
   const rawName = typeof product.name === 'string' ? product.name.trim() : '';
   const isBoxSet = BACKFILL_BOX_SET_REGEX.test(rawName);
   const cleanedName = rawName
-    ? stripPairedParentheses(rawName)
-        .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
-        .replace(BACKFILL_SERIAL_PREFIX_REGEX, ' ')
+    ? simplifyComboKeyword(
+        processParenthesesForKeyword(normalizeKeywordSpecialChars(rawName))
+          .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
+          .replace(BACKFILL_SERIAL_PREFIX_REGEX, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(BACKFILL_PG_SERIAL_REGEX, ' ')
+          .trim(),
+      )
         .replace(BACKFILL_EXCESS_PUNCTUATION_REGEX, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(BACKFILL_PG_SERIAL_REGEX, ' ')
         .replace(/(?:^|\s)[-_.]+(?=\s|$)/g, ' ')
         .replace(/\.{2,}/g, ' ')
         .replace(/\s+/g, ' ')
@@ -659,19 +745,29 @@ export class OfferClassifyService {
     for (const product of pool) {
       categoryCounts.set(product.category, (categoryCounts.get(product.category) ?? 0) + 1);
     }
-    const historicalMedianByProduct = await this.loadHistoricalMedians([targetProductId]);
+    const historicalMedians = await this.loadHistoricalMedians([targetProductId]);
     const existingCountsByPlatform = topUpExisting
       ? await this.countExistingInStockByPlatform(targetProductId, DISCOVER_PAGINATION_PLATFORMS)
       : new Map<PlatformCode, number>();
+    const targetProduct = productById.get(targetProductId);
+    const isTargetOfficialLed = Boolean(
+      targetProduct?.category === 'GUNDAM' &&
+      targetProduct.gundam?.isPureExpansion &&
+      targetProduct.gundam.variantKey === 'LED_UNIT',
+    );
+    const effectiveFilterOptions: OfferFilterOptions | undefined = isTargetOfficialLed
+      ? { ...options.filterOptions, allowOfficialLedContext: true }
+      : options.filterOptions;
 
     const evalContext = {
       targetProductId,
       productPool: pool,
       productById,
       categoryCounts,
-      historicalMedianByProduct,
+      historicalMedianByProduct: historicalMedians.overall,
+      historicalMedianByProductPlatform: historicalMedians.byPlatform,
       policy,
-      filterOptions: options.filterOptions,
+      filterOptions: effectiveFilterOptions,
     };
 
     // 各平台独立并行翻页：淘宝早停不影响拼多多，反之亦然
@@ -712,7 +808,10 @@ export class OfferClassifyService {
     }
 
     // 所有平台翻页结束后对合并去重池统一执行一次权威分类与落库，确保跨平台价格中位数一致且无重复写库
-    const report = await this.classifyOffers(combinedOffers, options);
+    const report = await this.classifyOffers(combinedOffers, {
+      ...options,
+      ...(effectiveFilterOptions ? { filterOptions: effectiveFilterOptions } : {}),
+    });
 
     const finalValidByPlatform = new Map<PlatformCode, number>();
     for (const entry of report.matched) {
@@ -1021,9 +1120,20 @@ export class OfferClassifyService {
 
     const now = options.now ?? new Date();
     const policy = createMatchPolicy(options.policyOverrides);
-    const filtered = filterAndDedupeOffers(offers, options.filterOptions);
     const pool = await this.loadProductSignals(now.getTime());
     const productById = new Map<string, ProductSignals>(pool.map((p) => [p.productId, p]));
+    const targetProduct = options.targetProductId
+      ? productById.get(options.targetProductId.trim())
+      : undefined;
+    const isTargetOfficialLed = Boolean(
+      targetProduct?.category === 'GUNDAM' &&
+      targetProduct.gundam?.isPureExpansion &&
+      targetProduct.gundam.variantKey === 'LED_UNIT',
+    );
+    const effectiveFilterOptions: OfferFilterOptions | undefined = isTargetOfficialLed
+      ? { ...options.filterOptions, allowOfficialLedContext: true }
+      : options.filterOptions;
+    const filtered = filterAndDedupeOffers(offers, effectiveFilterOptions);
 
     interface PreparedOffer {
       offer: NormalizedOffer;
@@ -1037,6 +1147,7 @@ export class OfferClassifyService {
     const prepared: PreparedOffer[] = [];
     const candidateProductIds = new Set<string>();
     const batchPricesByProduct = new Map<string, number[]>();
+    const batchPricesByProductPlatform = new Map<string, number[]>();
     const categoryCounts = new Map<OfferCategory, number>();
     for (const product of pool) {
       categoryCounts.set(product.category, (categoryCounts.get(product.category) ?? 0) + 1);
@@ -1058,6 +1169,10 @@ export class OfferClassifyService {
         const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
         list.push(cnyPriceCents);
         batchPricesByProduct.set(prePriceDecision.productId, list);
+        const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
+        const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
+        platformList.push(cnyPriceCents);
+        batchPricesByProductPlatform.set(platformKey, platformList);
       }
       prepared.push({
         offer,
@@ -1069,9 +1184,7 @@ export class OfferClassifyService {
       });
     }
 
-    const historicalMedianByProduct = await this.loadHistoricalMedians(
-      Array.from(candidateProductIds),
-    );
+    const historicalMedians = await this.loadHistoricalMedians(Array.from(candidateProductIds));
     const existingListings = options.dryRun
       ? new ExistingListingIndex()
       : await this.loadExistingListings(filtered.kept, Array.from(candidateProductIds));
@@ -1091,12 +1204,26 @@ export class OfferClassifyService {
     for (const item of prepared) {
       const topId = item.ranked[0]?.productId;
       const topProduct = topId ? productById.get(topId) : undefined;
-      const batchMedian =
+      const platformKey = topId ? `${topId}::${item.offer.platform}` : '';
+      const samePlatformHistorical = topId
+        ? (historicalMedians.byPlatform.get(platformKey) ?? null)
+        : null;
+      const samePlatformBatchPrices = topId
+        ? (batchPricesByProductPlatform.get(platformKey) ?? [])
+        : [];
+      const samePlatformBatch =
+        samePlatformBatchPrices.length >= 2 ? computeMedian(samePlatformBatchPrices) : null;
+      const samePlatformMedian = samePlatformHistorical ?? samePlatformBatch;
+
+      const overallHistorical = topId ? (historicalMedians.overall.get(topId) ?? null) : null;
+      const overallBatch =
         topId && (batchPricesByProduct.get(topId)?.length ?? 0) >= 3
           ? computeMedian(batchPricesByProduct.get(topId) ?? [])
           : null;
-      const historicalMedian = topId ? (historicalMedianByProduct.get(topId) ?? null) : null;
-      const effectiveMedian = historicalMedian ?? batchMedian;
+      const crossPlatformMedian = overallHistorical ?? overallBatch;
+
+      const effectiveMedian = samePlatformMedian ?? crossPlatformMedian;
+      const isCrossPlatformMedian = samePlatformMedian === null && crossPlatformMedian !== null;
 
       const priceGuard = topProduct
         ? applyPriceGuard(
@@ -1106,6 +1233,7 @@ export class OfferClassifyService {
             isSpecialProductSignals(topProduct),
             policy,
             topProduct,
+            isCrossPlatformMedian,
           )
         : 'ok';
 
@@ -1451,29 +1579,50 @@ export class OfferClassifyService {
     };
   }
 
-  private async loadHistoricalMedians(productIds: string[]): Promise<Map<string, number>> {
-    const result = new Map<string, number>();
-    if (productIds.length === 0) return result;
+  private async loadHistoricalMedians(
+    productIds: string[],
+  ): Promise<{ overall: Map<string, number>; byPlatform: Map<string, number> }> {
+    const overall = new Map<string, number>();
+    const byPlatform = new Map<string, number>();
+    if (productIds.length === 0) return { overall, byPlatform };
 
     const perProductSnapshots = await Promise.all(
       productIds.map((productId) =>
         this.prisma.priceSnapshot.findMany({
           where: { productId },
-          select: { productId: true, cnyPriceCents: true },
+          select: { productId: true, platform: true, cnyPriceCents: true },
           orderBy: { snapshotDate: 'desc' },
-          take: 30,
+          take: 60,
         }),
       ),
     );
 
     for (let i = 0; i < productIds.length; i += 1) {
-      const prices = perProductSnapshots[i].map((snap) => snap.cnyPriceCents);
-      const median = computeMedian(prices);
-      if (median !== null) {
-        result.set(productIds[i], median);
+      const productId = productIds[i];
+      const rows = perProductSnapshots[i];
+      const allPrices: number[] = [];
+      const pricesByPlatform = new Map<string, number[]>();
+      for (const snap of rows) {
+        allPrices.push(snap.cnyPriceCents);
+        const plat = (snap as { platform?: string }).platform;
+        if (typeof plat === 'string' && plat.trim()) {
+          const list = pricesByPlatform.get(plat) ?? [];
+          list.push(snap.cnyPriceCents);
+          pricesByPlatform.set(plat, list);
+        }
+      }
+      const overallMedian = computeMedian(allPrices);
+      if (overallMedian !== null) {
+        overall.set(productId, overallMedian);
+      }
+      for (const [platform, prices] of pricesByPlatform.entries()) {
+        const platMedian = computeMedian(prices);
+        if (platMedian !== null) {
+          byPlatform.set(`${productId}::${platform}`, platMedian);
+        }
       }
     }
-    return result;
+    return { overall, byPlatform };
   }
 
   private async loadExistingListings(
