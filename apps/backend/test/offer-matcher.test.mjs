@@ -12,6 +12,7 @@ import {
   extractCollabKey,
   extractProductSignals,
   extractVariantKey,
+  isSpecialProductSignals,
   isValidEan13,
   parseGundamSignals,
   parseOfferSignals,
@@ -4612,6 +4613,586 @@ describe('offer-matcher pure functions', () => {
         policy,
       ).reason,
       'all_vetoed',
+    );
+  });
+
+  it('covers Task 151 global matching rules: multi-option isolation, regional/variant/family isolation, mis-reject fixes, and normalization (151)', () => {
+    const policy = createMatchPolicy();
+    const mkProduct = (id, name, opts = {}) =>
+      extractProductSignals({
+        id,
+        name,
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          ...(opts.classification ? { classification: opts.classification } : {}),
+          ...(opts.subCategory ? { source: { subCategory: opts.subCategory } } : {}),
+          gundam: {
+            grade: opts.grade ?? 'RG',
+            ...(opts.scale !== undefined ? { scale: opts.scale } : {}),
+          },
+        },
+        category: 'GUNDAM',
+        series: opts.series ?? 'RG 1/144',
+        modelCode: opts.modelCode ?? null,
+        barcode: null,
+        officialPriceCents: opts.officialPriceCents ?? null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      });
+
+    const pool151 = [
+      mkProduct('rg-eva01', 'RG EVA 初号机', {
+        series: 'RG EVANGELION',
+        subCategory: 'EVANGELION系列',
+        officialPriceCents: 21600,
+      }),
+      mkProduct('rg-eva01-dx', 'RG EVA 初号机 DX 运输台套装', {
+        series: 'RG EVANGELION',
+        subCategory: 'EVANGELION系列',
+        officialPriceCents: 31200,
+      }),
+      mkProduct('rg-eva01-bili', 'RG EVA 初号机 彩透联名版 bilibili Ver.', {
+        series: 'RG EVANGELION',
+        subCategory: 'EVANGELION系列',
+        officialPriceCents: 33300,
+      }),
+      mkProduct('rg-eva02', 'RG EVA 正规实用型 2号机', {
+        series: 'RG EVANGELION',
+        subCategory: 'EVANGELION系列',
+        officialPriceCents: 21600,
+      }),
+      mkProduct('rg-eva04', 'RG EVA 4号机', {
+        series: 'RG EVANGELION',
+        subCategory: 'EVANGELION系列',
+        officialPriceCents: 28800,
+      }),
+      mkProduct('mb-eva00', 'METAL BUILD EVA零号机/零号机(改)', {
+        grade: 'METAL_BUILD',
+        series: 'METAL BUILD',
+        subCategory: '普通版',
+        officialPriceCents: 132000,
+      }),
+      mkProduct('rg-sazabi-clear', 'RG 1/144 MSN-04 沙扎比[彩色透明版]', {
+        modelCode: 'MSN-04',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 21600,
+      }),
+      mkProduct('rg-sazabi-gz', 'RG 1/144 沙扎比 [彩色透明版] 高达动客广州', {
+        modelCode: 'MSN-04',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 44200,
+      }),
+      mkProduct('rg-nu-clear', 'RG 1/144 RX-93 ν高达[彩色透明版]', {
+        modelCode: 'RX-93',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 22560,
+      }),
+      mkProduct('rg-nu-hws-clear', 'RG 1/144 ν高达HWS 透明版', {
+        modelCode: 'FA-93HWS',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 28800,
+      }),
+      mkProduct('rg-nu-ti', 'RG 1/144 RX-93 ν高达 [Titanium Finish]', {
+        modelCode: 'RX-93',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 40800,
+      }),
+      mkProduct('rg-00r-clear', 'RG 1/144 GN-0000+GNR-010 00 RAISER 彩色透明Ver.', {
+        modelCode: 'GN-0000+GNR-010',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 14400,
+      }),
+      mkProduct('rg-00r-ta-clear', 'RG 1/144 00高达+00 Raiser (TRANS-AM彩透)', {
+        modelCode: 'GN-0000+GNR-010',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 15840,
+      }),
+      mkProduct('rg-00r-ta-trans', 'RG 1/144 GN-0000+GNR-010 00 RAISER Trans-AM 透明Ver.', {
+        modelCode: 'GN-0000+GNR-010',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 14400,
+      }),
+      mkProduct('rg-gold-mina', 'RG 1/144 #24 异端高达金色机天 蜜纳', {
+        modelCode: 'MBF-P01',
+        scale: '1/144',
+        subCategory: '普通版',
+        officialPriceCents: 14400,
+      }),
+      mkProduct('rg-gold-amatsu', 'RG 1/144 MBF-P01-Re 异端高达金色机 天', {
+        modelCode: 'MBF-P01-Re',
+        scale: '1/144',
+        subCategory: '网络限定版',
+        officialPriceCents: 15360,
+      }),
+      mkProduct('mgsd-wing-clear', 'MGSD 飞翼高达零式EW [透明配色]', {
+        grade: 'MGSD',
+        series: 'MGSD',
+        modelCode: 'XXXG-00W0',
+        subCategory: '限定版',
+        officialPriceCents: 26400,
+      }),
+      mkProduct('rg-unicorn-twc', 'RG 1/144 RX-0 独角兽高达 Ver.TWC', {
+        modelCode: 'RX-0',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 19200,
+      }),
+      mkProduct('rg-unicorn-twc-light', 'RG 1/144 RX-0 独角兽高达[毁灭模式] Ver.TWC 发光不可动版', {
+        modelCode: 'RX-0',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 48000,
+      }),
+      mkProduct('rg-unicorn-gold', 'RG 1/144 RX-0 独角兽高达 金色电镀限定版', {
+        modelCode: 'RX-0',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 38400,
+      }),
+      mkProduct('rg-unicorn-bili10', 'RG 1/144 RX-0 独角兽高达 哔哩哔哩10周年Ver.', {
+        modelCode: 'RX-0',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 29900,
+      }),
+      mkProduct('rg-phenex-nt', 'RG 1/144 RX-0 独角兽高达3号机 菲尼克斯(Narrative Ver.)', {
+        modelCode: 'RX-0',
+        scale: '1/144',
+        subCategory: '网络限定版',
+        officialPriceCents: 55680,
+      }),
+      mkProduct('rg-zeta3', 'RG 1/144 MSZ-006-3 Z高达3号机', {
+        modelCode: 'MSZ-006-3',
+        scale: '1/144',
+        subCategory: '网络限定版',
+        officialPriceCents: 15360,
+      }),
+      mkProduct('rg-strike-sky-clear', 'RG 1/144 空装强袭高达&空中霸王 炮装/剑装背包套装[彩透版]', {
+        modelCode: 'GAT-X105',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 24000,
+      }),
+      mkProduct('rg-06-skygrasper', 'RG 1/144 #06 空中霸王+强袭高达炮击/剑装背包', {
+        series: 'RG 1/144 扩展装备',
+        scale: '1/144',
+        classification: 'EXPANSION_PACK',
+        subCategory: '普通版',
+        officialPriceCents: 12000,
+      }),
+      mkProduct('rg-exia-r2', 'RG 1/144 GN-001REII 能天使高达 R2', {
+        modelCode: 'GN-001REII',
+        scale: '1/144',
+        subCategory: '网络限定版',
+        officialPriceCents: 12000,
+      }),
+      mkProduct('rg-perfect-strike-sh', 'RG 1/144 完美强袭[机械光泽注塑版] Ver.高达动客上海', {
+        modelCode: 'GAT-X105',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 39900,
+      }),
+      mkProduct('rg-rouge-grand-slam', 'RG 1/144 MBF-02 嫣红强袭高达 Grand Slam装备型', {
+        modelCode: 'MBF-02',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 14400,
+      }),
+      mkProduct('mb-rouge-grand-slam', 'METAL BUILD 嫣红强袭高达 斩舰刀装备型', {
+        grade: 'METAL_BUILD',
+        series: 'METAL BUILD',
+        modelCode: 'MBF-02',
+        subCategory: '限定版',
+        officialPriceCents: 142560,
+      }),
+      mkProduct('rg-00q-fs-clear', 'RG 1/144 GNT-0000/FS 量子型00全刃式 透明Ver.', {
+        modelCode: 'GNT-0000/FS',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 16320,
+      }),
+      mkProduct('rg-blue-frame', 'RG 1/144 MBF-P03 异端高达蓝色机', {
+        modelCode: 'MBF-P03',
+        scale: '1/144',
+        subCategory: '网络限定版',
+        officialPriceCents: 13440,
+      }),
+      mkProduct('rg-blue-frame-plated', 'RG 1/144 MBF-P03 异端高达蓝色机 珍珠电镀Ver.', {
+        modelCode: 'MBF-P03',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 19200,
+      }),
+      mkProduct('rg-x1-ti', 'RG 1/144 XM-X1 海盗高达X1 [Titanium Finish]', {
+        modelCode: 'XM-X1',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 26400,
+      }),
+      mkProduct('rg-x1-clear', 'RG 1/144 海盗高达 X-1 彩色透明版', {
+        modelCode: 'XM-X1',
+        scale: '1/144',
+        subCategory: '其他限定版',
+        officialPriceCents: 12000,
+      }),
+    ];
+    const byId = (id) => pool151.find((p) => p.productId === id);
+
+    // #1 多选项与空格缩写多机体拦截（不误伤单品 DX 套装和 MB 零号机/零号机(改)）
+    for (const badTitle of [
+      '万代 RG EVA 初号机 普通版 DX豪华版 拼装模型',
+      '万代 RG EVA 初号机 普通版 DX豪华版输送台 拼装模型',
+      '万代 RG EVA 初号机 零 八号 DX 运输台 拼装模型',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: badTitle }), pool151, 'ok', policy);
+      assert.equal(res.confidence, 'UNMATCHED', `must block multi-option/unit: ${badTitle}`);
+      assert.equal(res.reason, 'all_vetoed');
+    }
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD EVA零号机/零号机(改) 现货' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva00',
+    );
+
+    // #2 广州会场 -> 高达动客广州，并与普通彩透版硬隔离
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 Rg 沙扎比 彩透 广州会场基地限定 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-sazabi-gz',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 Rg 沙扎比 彩透 广州会场基地限定' }),
+        [byId('rg-sazabi-clear')],
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+
+    // #3 NuHWS / 重牛 与 三红 / TRANS-AM 硬隔离与精准归类
+    for (const hwsTitle of [
+      '万代 RG 1/144 NuHWS 彩透 透明版 拼装模型',
+      '万代 RG 1/144 重牛 彩色透明 拼装模型',
+      '万代 RG 1/144 RX-93 ν高达 NuHWS 透明版',
+    ]) {
+      assert.equal(
+        classifyOffer(makeOffer({ title: hwsTitle }), pool151, 'ok', policy).productId,
+        'rg-nu-hws-clear',
+      );
+      assert.equal(
+        classifyOffer(makeOffer({ title: hwsTitle }), [byId('rg-nu-clear')], 'ok', policy).reason,
+        'all_vetoed',
+      );
+    }
+    for (const taTitle of [
+      '万代 RG 1/144 00 RAISER 三红 彩色透明Ver.',
+      '万代 RG 00R 00 RAISER 三红彩色透带地台 拼装模型',
+    ]) {
+      assert.equal(
+        classifyOffer(makeOffer({ title: taTitle }), pool151, 'ok', policy).productId,
+        'rg-00r-ta-clear',
+      );
+      assert.equal(
+        classifyOffer(makeOffer({ title: taTitle }), [byId('rg-00r-clear')], 'ok', policy).reason,
+        'all_vetoed',
+      );
+    }
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 00 RAISER 三红 透明Ver.' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00r-ta-trans',
+    );
+
+    // #4 金色异端炮击型硬隔离 + 连字符归一化 MBF-P-01-Re <-> MBF-P01-Re + 金异端 天
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 异端高达金色机 金色异端 炮击型 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 MBF-P-01-Re 金异端 天 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-gold-amatsu',
+    );
+    assert.equal(
+      classifyOffer(makeOffer({ title: '万代 RG 1/144 金异端 天 拼装模型' }), pool151, 'ok', policy)
+        .productId,
+      'rg-gold-amatsu',
+    );
+
+    // #5 SDCS 在 L2 也硬隔离不漂移进 MGSD
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 SDCS 飞翼高达零式 掉毛 EW 彩色透明' }),
+        pool151,
+        'ok',
+        policy,
+      ).reason,
+      'all_vetoed',
+    );
+
+    // #6 常规款官价锚定保护：高价直邮拉高空库/历史中位数至 600 元时，202-398 元正品放行，80 元异常低价仍拦截
+    const evaRegular = byId('rg-eva01');
+    assert.equal(
+      applyPriceGuard(20200, 21600, 60000, false, policy, evaRegular, false, true),
+      'ok',
+    );
+    assert.equal(
+      applyPriceGuard(39800, 21600, 60000, false, policy, evaRegular, false, true),
+      'ok',
+    );
+    assert.equal(
+      applyPriceGuard(9500, 21600, 60000, false, policy, evaRegular, false, false),
+      'price_suspicious',
+    );
+
+    // #10 Ver.TWC 与 发光不可动版 精准区分且兼容粘连/空格写法
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-0 独角兽高达TWC 基地限定' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-unicorn-twc',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-0 独角兽高达 TWC 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-unicorn-twc',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-0 独角兽高达 Ver.TWC 发光不可动版' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-unicorn-twc-light',
+    );
+
+    // #11 金色电镀版、菲尼克斯NT、阿姆罗Z3 误杀修复
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-0 独角兽高达 金色电镀版' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-unicorn-gold',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG RX-0 电镀3号机 菲尼克斯NT拼装独角兽' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-phenex-nt',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 MSZ-006-3 ZETA高达三号机 阿姆罗Z3高达' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-zeta3',
+    );
+
+    // #12 强袭&空中霸王彩透套装 与 #06 FX-550 空中霸王 误杀修复
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 强袭 突击 彩透 剑炮 空装背包 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-strike-sky-clear',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 06 FX-550 空中霸王 重炮+巨剑强袭背包 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-06-skygrasper',
+    );
+
+    // #13 PB/会场限定溢价上限放宽：RG 能天使 R2（官价 120 元）378 元放行，超 6x（750 元）仍拦截
+    const exiaR2 = byId('rg-exia-r2');
+    assert.equal(isSpecialProductSignals(exiaR2), true);
+    assert.equal(applyPriceGuard(37800, 12000, null, true, policy, exiaR2), 'ok');
+    assert.equal(applyPriceGuard(75000, 12000, null, true, policy, exiaR2), 'price_outlier');
+
+    // #14 RG EVA 4号机 召回修复（含无 PB 与带 PB限定 两种写法）
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '新世纪福音战士4号机 RG EVA四号机白银装甲' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-eva04',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 PB限定 新世纪福音战士4号机 RG EVA四号机白银装甲' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-eva04',
+    );
+
+    // #15 B站联名 EVA 初号机 彩透省略豁免
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG EVA 初号机 B站联名 bilibili 限定 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-eva01-bili',
+    );
+
+    // #16 限定后缀与装备别名补齐（RG + METAL BUILD 全库生效）
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 完美强袭 机械光泽注塑 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-perfect-strike-sh',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 MBF-02 嫣红强袭高达 斩舰刀 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-rouge-grand-slam',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD 嫣红强袭高达 Grand Slam装备型 现货' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'mb-rouge-grand-slam',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 全刃式00Q 透明版 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00q-fs-clear',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 00Q全刃 彩透版 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00q-fs-clear',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 蓝色异端 异端高达蓝色机 电镀透明版' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-blue-frame-plated',
+    );
+
+    // #17 Titanium Finish <-> 钛电镀 / 钛合金钛电镀色 双向等价
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 海盗高达X1 钛合金钛电镀色 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-x1-ti',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 RX-93 牛高达 钛电镀 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-nu-ti',
+    );
+
+    // #18 中文数字与型号符号全局归一化
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 独角兽高达 哔哩哔哩十周年Ver.' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-unicorn-bili10',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG EVA 二号机 正规实用型 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-eva02',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 海盗X1 彩色透明版 拼装模型' }),
+        pool151,
+        'ok',
+        policy,
+      ).productId,
+      'rg-x1-clear',
     );
   });
 });

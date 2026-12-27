@@ -232,13 +232,26 @@ export function countValidTargetMatches(
     const ranked = rankCandidates(signals, ctx.productPool, ctx.policy);
     const prePriceDecision = decide(offerKey, signals, ranked, 'ok', ctx.policy, categoryCount);
     if (prePriceDecision.confidence === 'MATCHED' && prePriceDecision.productId) {
-      const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
-      list.push(cnyPriceCents);
-      batchPricesByProduct.set(prePriceDecision.productId, list);
-      const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
-      const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
-      platformList.push(cnyPriceCents);
-      batchPricesByProductPlatform.set(platformKey, platformList);
+      const preProduct = ctx.productById.get(prePriceDecision.productId);
+      const preStaticPriceGuard = preProduct
+        ? applyPriceGuard(
+            cnyPriceCents,
+            preProduct.officialPriceCents,
+            null,
+            isSpecialProductSignals(preProduct),
+            ctx.policy,
+            preProduct,
+          )
+        : 'ok';
+      if (preStaticPriceGuard === 'ok') {
+        const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
+        list.push(cnyPriceCents);
+        batchPricesByProduct.set(prePriceDecision.productId, list);
+        const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
+        const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
+        platformList.push(cnyPriceCents);
+        batchPricesByProductPlatform.set(platformKey, platformList);
+      }
     }
     prepared.push({
       platform: offer.platform,
@@ -274,6 +287,10 @@ export function countValidTargetMatches(
 
     const effectiveMedian = samePlatformMedian ?? crossPlatformMedian;
     const isCrossPlatformMedian = samePlatformMedian === null && crossPlatformMedian !== null;
+    const isBatchMedian =
+      samePlatformMedian !== null
+        ? samePlatformHist === null
+        : crossPlatformMedian !== null && overallHist === null;
 
     const priceGuard = topProduct
       ? applyPriceGuard(
@@ -284,6 +301,7 @@ export function countValidTargetMatches(
           ctx.policy,
           topProduct,
           isCrossPlatformMedian,
+          isBatchMedian,
         )
       : 'ok';
 

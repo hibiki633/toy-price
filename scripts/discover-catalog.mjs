@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_API_URL = 'http://127.0.0.1:3000/api/v1';
@@ -29,7 +29,23 @@ const MAX_KEYWORD_LENGTH = 100;
 const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const SERIAL_PREFIX_TOKEN_REGEX = /(?:^|\s)#\d{1,3}(?=\s|$)/g;
 const PG_SERIAL_TOKEN_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
-const BRACKET_AMP_SYMBOL_REGEX = /[[\]<>《》【】&＆]+/g;
+const BRACKET_AMP_SYMBOL_REGEX = /[[\]［］<>＜＞《》【】（）()“”‘’"&＆]+/g;
+const EDGE_HYPHEN_START_REGEX = /(?:^|\s)-+(?=[^\s-])/g;
+const EDGE_HYPHEN_END_REGEX = /(?<=[^\s-])-(?=\s|$)/g;
+const OVERLONG_COMPLEX_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X42S-REVOULTION|RX-0\[N\]|[A-Z]{2,5}-[A-Z0-9]{2,}\/[A-Z0-9-]{2,}|[A-Z]{2,5}-[A-Z0-9]{6,}\/[A-Z0-9-]+)(?![A-Z0-9])/gi;
+const REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X\d{2}[A-Z]?|XXXG-00W0|XXXG-01W|MSN-0[246]S?|GN-00[12]|GNT-0000|GAT-X105[BE]?|MBF-P0[23]|MBF-02|OZ-00MS2?B?|OZ-13MS|RX-178|RX-0|MSZ-006)(?![A-Z0-9-])/gi;
+const MAX_COMPACT_KEYWORD_LENGTH = 30;
+const ENGLISH_EDITION_ZH_REPLACEMENTS = [
+  [/\bTITANIUM\s*FINISH\b/gi, '钛电镀'],
+  [/\bMETALLIC\s*GLOSS\s*INJECTION\b/gi, '机械光泽注塑'],
+  [/\bBANDE\s*DESSINEE(?:\s*VER\.?)?/gi, 'BD'],
+  [/\bTRANS-?AM(?:\s*MODE)?\b/gi, '三红'],
+  [/\bEXTRA\s*FINI?SH(?:\s*VER\.?)?(?:版)?/gi, '电镀'],
+  [/\bCLEAR\s*COLOR(?:\s*VER\.?)?/gi, '彩透'],
+  [/\bCLEAR\s*VER\.?/gi, '彩透'],
+];
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
@@ -71,6 +87,9 @@ export const DISCOVER_HELP_TEXT = [
   '',
   '选项:',
   '  --apply                    实际落库（默认 dry-run 演练，不写数据库）',
+  '  --platform <all|taobao|pdd> 限定运行平台（默认 all；单平台模式自动将另一平台条数置 0，严防误触限流）',
+  '  --save-raw <path>          将各 SKU 原始抓价结果落盘为本地 JSON/JSONL 快照（便于后续离线回放）',
+  '  --replay-raw <path>        从本地 JSON/JSONL 快照离线回放匹配引擎（零外部淘宝/拼多多 API 请求）',
   '  --limit <1..50>            全平台默认每关键词检索条数（默认 10）',
   '  --taobao-limit <0..50>     覆盖淘宝单次检索条数（0 表示跳过淘宝；默认沿用 --limit）',
   '  --pdd-limit <0..50>        覆盖拼多多单次检索条数（0 表示跳过拼多多；省略时保守封顶 min(--limit, 10)）',
@@ -138,11 +157,51 @@ export function sanitizeCliError(raw, maxLength = 120) {
  * - 仅当清洗后为空时回退 modelCode
  */
 function normalizeSpecialCharsForKeyword(text) {
-  return text
+  let result = text
+    .replace(/[“”‘’"]/g, '')
     .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
     .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
     .replace(/[νΝ]/g, '牛')
     .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => ROMAN_NUMERAL_MAP[ch] ?? ch);
+
+  for (const [pattern, replacement] of ENGLISH_EDITION_ZH_REPLACEMENTS) {
+    result = result.replace(pattern, ` ${replacement} `);
+  }
+  return result;
+}
+
+function compactOverlongKeyword(text) {
+  let work = text.replace(/\s+/g, ' ').trim();
+  const cjkCount = (work.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+  if (cjkCount >= 4) {
+    work = work.replace(OVERLONG_COMPLEX_MODEL_CODE_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  }
+  if (work.length <= MAX_COMPACT_KEYWORD_LENGTH || cjkCount < 4) {
+    return work;
+  }
+
+  work = work.replace(REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  if (work.length <= MAX_COMPACT_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  work = work
+    .replace(/(?<![A-Z0-9])VER\.(?=\s|$)/gi, ' ')
+    .replace(/(?<![A-Z0-9])EDITION(?=\s|$)/gi, ' ')
+    .replace(/·/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (work.length <= MAX_COMPACT_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  if (/Ver\.?TWC|发光不可动/i.test(work)) {
+    work = work
+      .replace(/毁灭模式/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return work;
 }
 
 function processParenthesesForKeyword(text) {
@@ -209,15 +268,24 @@ export function buildSearchKeyword(item) {
   const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
   const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
-    ? simplifyComboKeyword(
-        processParenthesesForKeyword(normalizeSpecialCharsForKeyword(rawName))
-          .replace(BRACKET_AMP_SYMBOL_REGEX, ' ')
-          .replace(SCALE_TOKEN_REGEX, ' ')
-          .replace(SERIAL_PREFIX_TOKEN_REGEX, ' ')
-          .replace(/\s+/g, ' ')
-          .replace(PG_SERIAL_TOKEN_REGEX, ' ')
-          .replace(/\s+/g, ' ')
-          .trim(),
+    ? compactOverlongKeyword(
+        simplifyComboKeyword(
+          processParenthesesForKeyword(
+            normalizeSpecialCharsForKeyword(rawName).replace(
+              OVERLONG_COMPLEX_MODEL_CODE_REGEX,
+              (match) => ((rawName.match(/[\u4e00-\u9fa5]/g) ?? []).length >= 4 ? ' ' : match),
+            ),
+          )
+            .replace(BRACKET_AMP_SYMBOL_REGEX, ' ')
+            .replace(EDGE_HYPHEN_START_REGEX, ' ')
+            .replace(EDGE_HYPHEN_END_REGEX, ' ')
+            .replace(SCALE_TOKEN_REGEX, ' ')
+            .replace(SERIAL_PREFIX_TOKEN_REGEX, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(PG_SERIAL_TOKEN_REGEX, ' ')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        ),
       )
     : '';
   let keywordFromName = cleanedName;
@@ -302,11 +370,25 @@ function parseSeriesList(raw, label) {
   return parsed;
 }
 
+function parsePlatformMode(raw, label) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw new Error(`参数 ${label} 缺少平台值（可选: all, taobao, pdd）`);
+  }
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'all') return 'all';
+  if (normalized === 'taobao' || normalized === 'tb') return 'taobao';
+  if (normalized === 'pdd' || normalized === 'pinduoduo') return 'pdd';
+  throw new Error(`参数 ${label} 仅支持 all / taobao / pdd，收到: ${raw}`);
+}
+
 export function parseArgs(argv) {
   const options = {
     help: false,
     apply: false,
     verbose: false,
+    platform: 'all',
+    saveRaw: undefined,
+    replayRaw: undefined,
     limit: DEFAULT_LIMIT,
     taobaoLimit: undefined,
     pddLimit: undefined,
@@ -340,6 +422,34 @@ export function parseArgs(argv) {
       options.verbose = true;
     } else if (token === '--apply') {
       options.apply = true;
+    } else if (token === '--platform') {
+      options.platform = parsePlatformMode(argv[++i], '--platform');
+    } else if (token.startsWith('--platform=')) {
+      options.platform = parsePlatformMode(token.slice('--platform='.length), '--platform');
+    } else if (token === '--save-raw') {
+      const value = argv[++i];
+      if (!value || !String(value).trim()) {
+        throw new Error('参数 --save-raw 缺少快照文件路径');
+      }
+      options.saveRaw = String(value).trim();
+    } else if (token.startsWith('--save-raw=')) {
+      const value = token.slice('--save-raw='.length).trim();
+      if (!value) {
+        throw new Error('参数 --save-raw 缺少快照文件路径');
+      }
+      options.saveRaw = value;
+    } else if (token === '--replay-raw') {
+      const value = argv[++i];
+      if (!value || !String(value).trim()) {
+        throw new Error('参数 --replay-raw 缺少快照文件路径');
+      }
+      options.replayRaw = String(value).trim();
+    } else if (token.startsWith('--replay-raw=')) {
+      const value = token.slice('--replay-raw='.length).trim();
+      if (!value) {
+        throw new Error('参数 --replay-raw 缺少快照文件路径');
+      }
+      options.replayRaw = value;
     } else if (token === '--limit') {
       options.limit = parseBoundedInt(argv[++i], 1, 50, '--limit');
     } else if (token.startsWith('--limit=')) {
@@ -484,6 +594,9 @@ export function parseArgs(argv) {
   }
 
   options.apiUrl = (options.apiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
+  if (options.saveRaw && options.replayRaw) {
+    throw new Error('参数 --save-raw 与 --replay-raw 不能同时使用');
+  }
   return options;
 }
 
@@ -718,15 +831,27 @@ export function resolveTargetPaginationConfig(target, cliOptions, overrides, pro
 }
 
 /**
- * 解析按平台最终生效的抓取条数与目标间延迟配置
+ * 解析按平台最终生效的抓取条数与目标间延迟配置（支持 --platform taobao / pdd 单平台隔离模式）
  */
 export function resolveEffectivePlatformConfig(options) {
+  const platform = options?.platform ?? 'all';
   const limit = Number.isFinite(options?.limit) ? options.limit : DEFAULT_LIMIT;
-  const taobaoLimit = options?.taobaoLimit !== undefined ? options.taobaoLimit : limit;
+
+  if (platform === 'taobao' && options?.pddLimit !== undefined && options.pddLimit > 0) {
+    throw new Error('单平台模式 --platform taobao 不能与 --pdd-limit > 0 同时使用');
+  }
+  if (platform === 'pdd' && options?.taobaoLimit !== undefined && options.taobaoLimit > 0) {
+    throw new Error('单平台模式 --platform pdd 不能与 --taobao-limit > 0 同时使用');
+  }
+
+  const taobaoLimit =
+    platform === 'pdd' ? 0 : options?.taobaoLimit !== undefined ? options.taobaoLimit : limit;
   const pddLimit =
-    options?.pddLimit !== undefined
-      ? options.pddLimit
-      : Math.min(limit, DEFAULT_PDD_CONSERVATIVE_LIMIT);
+    platform === 'taobao'
+      ? 0
+      : options?.pddLimit !== undefined
+        ? options.pddLimit
+        : Math.min(limit, DEFAULT_PDD_CONSERVATIVE_LIMIT);
   const baseDelay = Number.isFinite(options?.delay) ? options.delay : DEFAULT_DELAY_MS;
   const pddActive = pddLimit > 0;
 
@@ -740,14 +865,15 @@ export function resolveEffectivePlatformConfig(options) {
   }
 
   const limitByPlatform = {};
-  if (options?.taobaoLimit !== undefined || taobaoLimit !== limit) {
+  if (platform === 'pdd' || options?.taobaoLimit !== undefined || taobaoLimit !== limit) {
     limitByPlatform.TAOBAO = taobaoLimit;
   }
-  if (options?.pddLimit !== undefined || pddLimit !== limit) {
+  if (platform === 'taobao' || options?.pddLimit !== undefined || pddLimit !== limit) {
     limitByPlatform.PINDUODUO = pddLimit;
   }
 
   return {
+    platform,
     limit,
     taobaoLimit,
     pddLimit,
@@ -870,6 +996,212 @@ async function discoverKeyword(apiUrl, adminToken, keyword, limit, apply, reques
     headers,
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * 调用后端 /matching/classify 对本地原始报价列表执行纯匹配归类（零外部淘宝/拼多多 API 请求）
+ */
+async function classifyRawOffers(apiUrl, adminToken, offers, apply, requestOptions = {}) {
+  const safeOffers = Array.isArray(offers) ? offers : [];
+  if (safeOffers.length === 0) {
+    return {
+      totalInput: 0,
+      matched: [],
+      ambiguous: [],
+      unmatched: [],
+      rejected: [],
+      persistedCount: 0,
+      snapshotsUpserted: 0,
+      coversUpdated: 0,
+      warnings: [],
+    };
+  }
+  const headers = {
+    'content-type': 'application/json',
+    ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+  };
+  const body = {
+    offers: safeOffers,
+    dryRun: !apply,
+    ...(requestOptions?.targetProductId ? { targetProductId: requestOptions.targetProductId } : {}),
+  };
+  return fetchJson(`${apiUrl}/matching/classify`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * 从单次 discover 报告的 matched / ambiguous / unmatched / rejected 完整还原原始 NormalizedOffer 列表
+ */
+export function extractRawOffersFromReport(report) {
+  const offers = [];
+  const sections = [report?.matched, report?.ambiguous, report?.unmatched, report?.rejected];
+  for (const section of sections) {
+    if (!Array.isArray(section)) continue;
+    for (const entry of section) {
+      if (entry?.offer && typeof entry.offer === 'object') {
+        offers.push(entry.offer);
+      }
+    }
+  }
+  return offers;
+}
+
+function sanitizeByPlatformForSnapshot(byPlatform) {
+  if (!byPlatform || typeof byPlatform !== 'object') {
+    return undefined;
+  }
+  const sanitized = {};
+  for (const [platform, stat] of Object.entries(byPlatform)) {
+    if (!stat || typeof stat !== 'object') continue;
+    sanitized[platform] = {
+      ...stat,
+      ...(stat.errorMessage ? { errorMessage: sanitizeCliError(stat.errorMessage, 120) } : {}),
+    };
+  }
+  return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+}
+
+/**
+ * 构建单条 SKU 原始快照记录（用于 --save-raw 落盘与 --replay-raw 离线回放）
+ */
+export function buildRawSnapshotRecord(target, report, savedAt = new Date().toISOString()) {
+  return {
+    version: 1,
+    savedAt,
+    target: {
+      name: target?.name ?? '',
+      keyword: target?.keyword ?? '',
+      targetProductId: normalizeProductId(target?.targetProductId),
+      targetStatus: target?.targetStatus ?? 'unknown',
+    },
+    rawOffers: extractRawOffersFromReport(report),
+    ...(report?.byPlatform ? { byPlatform: sanitizeByPlatformForSnapshot(report.byPlatform) } : {}),
+    ...(report?.paginationByPlatform ? { paginationByPlatform: report.paginationByPlatform } : {}),
+  };
+}
+
+function isJsonlPath(filePath) {
+  return typeof filePath === 'string' && /\.jsonl$/i.test(filePath.trim());
+}
+
+/**
+ * 读取本地 raw 快照文件（自动兼容 JSONL 按行与 JSON { records } / 数组格式）
+ */
+export function loadRawSnapshotFile(filePath) {
+  const resolvedPath = resolve(process.cwd(), filePath);
+  if (!existsSync(resolvedPath)) {
+    throw new Error(`找不到 --replay-raw 快照文件: ${filePath}`);
+  }
+  const content = readFileSync(resolvedPath, 'utf8');
+  const trimmed = content.trim();
+  if (!trimmed) {
+    return [];
+  }
+
+  if (isJsonlPath(resolvedPath) || (!trimmed.startsWith('[') && !trimmed.startsWith('{'))) {
+    const records = [];
+    const lines = content.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx].trim();
+      if (!line) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch (error) {
+        throw new Error(
+          `解析 --replay-raw JSONL 第 ${idx + 1} 行失败: ${sanitizeCliError(error)}`,
+          { cause: error },
+        );
+      }
+    }
+    return records;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    // 兼容无 .jsonl 扩展名但实际为 JSONL 多行对象的文件
+    const records = [];
+    for (const line of content.split(/\r?\n/)) {
+      const item = line.trim();
+      if (!item) continue;
+      records.push(JSON.parse(item));
+    }
+    return records;
+  }
+
+  if (Array.isArray(parsed)) {
+    return parsed;
+  }
+  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.records)) {
+    return parsed.records;
+  }
+  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.rawOffers)) {
+    return [parsed];
+  }
+  throw new Error('--replay-raw 快照文件格式无效，需要 JSONL、记录数组或包含 records 的 JSON 对象');
+}
+
+/**
+ * 按 --platform 过滤离线回放中的 rawOffers，并生成离线按平台统计
+ */
+export function filterRawOffersByPlatform(rawOffers, platformMode = 'all') {
+  const safeOffers = Array.isArray(rawOffers) ? rawOffers : [];
+  if (platformMode === 'taobao') {
+    return safeOffers.filter((offer) => offer?.platform === 'TAOBAO');
+  }
+  if (platformMode === 'pdd') {
+    return safeOffers.filter((offer) => offer?.platform === 'PINDUODUO');
+  }
+  return safeOffers;
+}
+
+function buildReplayByPlatformStats(offers, platformMode = 'all') {
+  const counts = { TAOBAO: 0, PINDUODUO: 0 };
+  for (const offer of offers) {
+    if (offer?.platform === 'TAOBAO' || offer?.platform === 'PINDUODUO') {
+      counts[offer.platform] += 1;
+    }
+  }
+  return {
+    TAOBAO:
+      platformMode === 'pdd'
+        ? {
+            platform: 'TAOBAO',
+            status: 'skipped',
+            rawCount: 0,
+            durationMs: 0,
+            retryCount: 0,
+            errorCode: 'LIMIT_ZERO',
+          }
+        : {
+            platform: 'TAOBAO',
+            status: 'ok',
+            rawCount: counts.TAOBAO,
+            durationMs: 0,
+            retryCount: 0,
+          },
+    PINDUODUO:
+      platformMode === 'taobao'
+        ? {
+            platform: 'PINDUODUO',
+            status: 'skipped',
+            rawCount: 0,
+            durationMs: 0,
+            retryCount: 0,
+            errorCode: 'LIMIT_ZERO',
+          }
+        : {
+            platform: 'PINDUODUO',
+            status: 'ok',
+            rawCount: counts.PINDUODUO,
+            durationMs: 0,
+            retryCount: 0,
+          },
+  };
 }
 
 export const DISCOVER_TABLE_HEADER =
@@ -1533,12 +1865,20 @@ export function formatDiscoverSummary(totals, modeLabel) {
 export async function runDiscover(options, deps = {}) {
   const fetchProducts = deps.fetchAllProducts ?? fetchAllProducts;
   const discoverFn = deps.discoverKeyword ?? discoverKeyword;
+  const classifyFn = deps.classifyRawOffers ?? classifyRawOffers;
   const sleepFn = deps.sleep ?? sleep;
   const log = deps.log ?? console.log;
   const warn = deps.warn ?? console.warn;
   const logError = deps.error ?? console.error;
   const adminToken = deps.adminToken ?? loadAdminTokenFromEnv();
-  const modeLabel = options.apply ? 'APPLY' : 'DRY-RUN';
+  const isReplayMode = Boolean(options.replayRaw);
+  const modeLabel = isReplayMode
+    ? options.apply
+      ? 'APPLY/REPLAY'
+      : 'DRY-RUN/REPLAY'
+    : options.apply
+      ? 'APPLY'
+      : 'DRY-RUN';
 
   if (options.help) {
     log(DISCOVER_HELP_TEXT);
@@ -1550,10 +1890,12 @@ export async function runDiscover(options, deps = {}) {
     deps.targetOverrides ??
     (options.targetOverrides ? loadTargetOverrides(options.targetOverrides) : null);
   const paginationConfiguredGlobally =
-    options.targetValidPerPlatform !== undefined || loadedOverrides !== null;
+    !isReplayMode && (options.targetValidPerPlatform !== undefined || loadedOverrides !== null);
 
-  const startupBase = `[db:discover] 启动模式=${modeLabel} apiUrl=${options.apiUrl} limit=${effective.limit} taobaoLimit=${effective.taobaoLimit} pddLimit=${effective.pddLimit} delay=${effective.effectiveDelay}ms`;
-  if (paginationConfiguredGlobally) {
+  const startupBase = `[db:discover] 启动模式=${modeLabel} platform=${effective.platform} apiUrl=${options.apiUrl} limit=${effective.limit} taobaoLimit=${effective.taobaoLimit} pddLimit=${effective.pddLimit} delay=${isReplayMode ? 0 : effective.effectiveDelay}ms`;
+  if (isReplayMode) {
+    log(`${startupBase} replayRaw=${options.replayRaw} (零外部API请求)`);
+  } else if (paginationConfiguredGlobally) {
     const targetValidLabel =
       options.targetValidPerPlatform !== undefined
         ? String(options.targetValidPerPlatform)
@@ -1563,11 +1905,13 @@ export async function runDiscover(options, deps = {}) {
     const pageDelayLabel = options.pageDelayMs ?? DEFAULT_PAGE_DELAY_MS;
     const topUpSuffix = options.topUpExisting ? ' topUpExisting=true' : '';
     const overridesSuffix = options.targetOverrides ? ` overrides=${options.targetOverrides}` : '';
+    const saveRawSuffix = options.saveRaw ? ` saveRaw=${options.saveRaw}` : '';
     log(
-      `${startupBase} targetValid=${targetValidLabel} maxPages=${maxPagesLabel} emptyPageStop=${emptyStopLabel} pageDelay=${pageDelayLabel}ms${topUpSuffix}${overridesSuffix}`,
+      `${startupBase} targetValid=${targetValidLabel} maxPages=${maxPagesLabel} emptyPageStop=${emptyStopLabel} pageDelay=${pageDelayLabel}ms${topUpSuffix}${overridesSuffix}${saveRawSuffix}`,
     );
   } else {
-    log(startupBase);
+    const saveRawSuffix = options.saveRaw ? ` saveRaw=${options.saveRaw}` : '';
+    log(`${startupBase}${saveRawSuffix}`);
   }
 
   let targets;
@@ -1587,7 +1931,72 @@ export async function runDiscover(options, deps = {}) {
     }
   };
 
-  if (options.keyword) {
+  if (isReplayMode) {
+    try {
+      const products = await fetchProducts(options.apiUrl);
+      indexProducts(products);
+    } catch (error) {
+      warn(
+        `[db:discover] 提示: 离线回放阶段拉取商品目录失败，将直接使用快照内目标信息: ${sanitizeCliError(error)}`,
+      );
+    }
+
+    const rawRecords = deps.replayRecords ?? loadRawSnapshotFile(options.replayRaw);
+    const normalizedFilterKeyword = normalizeLookupText(options.keyword);
+    let filteredRecords = rawRecords.filter((rec) => {
+      const recTarget = rec?.target ?? {};
+      const recName = typeof recTarget.name === 'string' ? recTarget.name : '';
+      const recKeyword = typeof recTarget.keyword === 'string' ? recTarget.keyword : '';
+      const recProductId = normalizeProductId(recTarget.targetProductId);
+      const productItem = recProductId ? productById.get(recProductId) : undefined;
+
+      if (normalizedFilterKeyword) {
+        const kwHit =
+          normalizeLookupText(recKeyword) === normalizedFilterKeyword ||
+          normalizeLookupText(recName) === normalizedFilterKeyword ||
+          normalizeLookupText(recName).includes(normalizedFilterKeyword) ||
+          normalizeLookupText(recKeyword).includes(normalizedFilterKeyword);
+        if (!kwHit) return false;
+      }
+
+      if (Array.isArray(options.series) && options.series.length > 0) {
+        const candidateItem = productItem ?? { name: recName, series: recTarget.series };
+        if (!matchesSeriesFilter(candidateItem, options.series)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const offset = Number.isInteger(options.offset) && options.offset > 0 ? options.offset : 0;
+    if (offset > 0) {
+      filteredRecords = filteredRecords.slice(offset);
+    }
+    if (Number.isInteger(options.maxSkus) && options.maxSkus > 0) {
+      filteredRecords = filteredRecords.slice(0, options.maxSkus);
+    }
+
+    targets = filteredRecords.map((rec) => {
+      const recTarget = rec?.target ?? {};
+      return {
+        name:
+          typeof recTarget.name === 'string' && recTarget.name.trim()
+            ? recTarget.name.trim()
+            : recTarget.keyword || '(快照目标)',
+        keyword:
+          typeof recTarget.keyword === 'string' && recTarget.keyword.trim()
+            ? recTarget.keyword.trim()
+            : recTarget.name || '',
+        targetProductId: normalizeProductId(recTarget.targetProductId),
+        targetStatus: recTarget.targetStatus ?? (recTarget.targetProductId ? 'unique' : 'unknown'),
+        replayRawOffers: Array.isArray(rec?.rawOffers) ? rec.rawOffers : [],
+      };
+    });
+
+    log(
+      `[db:discover] 离线回放加载: snapshotRecords=${rawRecords.length} selected=${targets.length} platform=${effective.platform}`,
+    );
+  } else if (options.keyword) {
     const keyword = options.keyword.slice(0, MAX_KEYWORD_LENGTH).trim();
     if (!keyword) {
       log('[db:discover] 未找到可检索的商品或关键词');
@@ -1674,17 +2083,24 @@ export async function runDiscover(options, deps = {}) {
     }
   }
 
+  const saveRawPath = options.saveRaw ? resolve(process.cwd(), options.saveRaw) : null;
+  const saveRawAsJsonl = saveRawPath ? isJsonlPath(saveRawPath) : false;
+  const savedRawRecords = [];
+  if (saveRawPath) {
+    mkdirSync(dirname(saveRawPath), { recursive: true });
+    if (saveRawAsJsonl) {
+      writeFileSync(saveRawPath, '', 'utf8');
+    }
+  }
+
   for (let i = 0; i < targets.length; i += 1) {
     const target = targets[i];
     const targetProduct = target.targetProductId
       ? productById.get(target.targetProductId)
       : undefined;
-    const targetPagination = resolveTargetPaginationConfig(
-      target,
-      options,
-      loadedOverrides,
-      targetProduct,
-    );
+    const targetPagination = isReplayMode
+      ? null
+      : resolveTargetPaginationConfig(target, options, loadedOverrides, targetProduct);
 
     if (targetPagination && !normalizeProductId(target.targetProductId)) {
       totals.failed += 1;
@@ -1712,14 +2128,41 @@ export async function runDiscover(options, deps = {}) {
         : undefined;
 
     try {
-      const report = await discoverFn(
-        options.apiUrl,
-        adminToken,
-        target.keyword,
-        effective.limit,
-        options.apply,
-        requestOptions,
-      );
+      let report;
+      if (isReplayMode) {
+        const filteredOffers = filterRawOffersByPlatform(
+          target.replayRawOffers,
+          effective.platform,
+        );
+        const rawReport = await classifyFn(
+          options.apiUrl,
+          adminToken,
+          filteredOffers,
+          options.apply,
+          { targetProductId: target.targetProductId },
+        );
+        report = {
+          ...rawReport,
+          byPlatform:
+            rawReport?.byPlatform ?? buildReplayByPlatformStats(filteredOffers, effective.platform),
+        };
+      } else {
+        report = await discoverFn(
+          options.apiUrl,
+          adminToken,
+          target.keyword,
+          effective.limit,
+          options.apply,
+          requestOptions,
+        );
+        if (saveRawPath) {
+          const snapshotRecord = buildRawSnapshotRecord(target, report);
+          savedRawRecords.push(snapshotRecord);
+          if (saveRawAsJsonl) {
+            appendFileSync(saveRawPath, `${JSON.stringify(snapshotRecord)}\n`, 'utf8');
+          }
+        }
+      }
       const breakdown = classifyMatchBreakdown(report, target.targetProductId);
 
       totals.input += breakdown.input;
@@ -1750,9 +2193,22 @@ export async function runDiscover(options, deps = {}) {
       logError(`${target.name} | ${target.keyword} | ERROR: ${message}`);
     }
 
-    if (effective.effectiveDelay > 0 && i < targets.length - 1) {
+    if (!isReplayMode && effective.effectiveDelay > 0 && i < targets.length - 1) {
       await sleepFn(effective.effectiveDelay);
     }
+  }
+
+  if (saveRawPath) {
+    if (!saveRawAsJsonl) {
+      const payload = {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        platform: effective.platform,
+        records: savedRawRecords,
+      };
+      writeFileSync(saveRawPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    }
+    log(`[db:discover] 原始快照已落盘: path=${options.saveRaw} records=${savedRawRecords.length}`);
   }
 
   log(formatDiscoverSummary(totals, modeLabel));

@@ -66,7 +66,23 @@ const BACKFILL_BOX_SET_REGEX = /(?:端盒|整盒|整端)/;
 const BACKFILL_BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BACKFILL_BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
 const BACKFILL_EXCESS_PUNCTUATION_REGEX =
-  /[【】[\]()（）<>《》&＆|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
+  /[【】[\]［］()（）<>＜＞《》“”‘’"&＆|｜、，,；;：:！!？?·•—–~～/／\\]+/g;
+const BACKFILL_EDGE_HYPHEN_START_REGEX = /(?:^|\s)-+(?=[^\s-])/g;
+const BACKFILL_EDGE_HYPHEN_END_REGEX = /(?<=[^\s-])-(?=\s|$)/g;
+const BACKFILL_OVERLONG_COMPLEX_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X42S-REVOULTION|RX-0\[N\]|[A-Z]{2,5}-[A-Z0-9]{2,}\/[A-Z0-9-]{2,}|[A-Z]{2,5}-[A-Z0-9]{6,}\/[A-Z0-9-]+)(?![A-Z0-9])/gi;
+const BACKFILL_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X\d{2}[A-Z]?|XXXG-00W0|XXXG-01W|MSN-0[246]S?|GN-00[12]|GNT-0000|GAT-X105[BE]?|MBF-P0[23]|MBF-02|OZ-00MS2?B?|OZ-13MS|RX-178|RX-0|MSZ-006)(?![A-Z0-9-])/gi;
+const MAX_COMPACT_BACKFILL_KEYWORD_LENGTH = 30;
+const BACKFILL_ENGLISH_EDITION_ZH_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bTITANIUM\s*FINISH\b/gi, '钛电镀'],
+  [/\bMETALLIC\s*GLOSS\s*INJECTION\b/gi, '机械光泽注塑'],
+  [/\bBANDE\s*DESSINEE(?:\s*VER\.?)?/gi, 'BD'],
+  [/\bTRANS-?AM(?:\s*MODE)?\b/gi, '三红'],
+  [/\bEXTRA\s*FINI?SH(?:\s*VER\.?)?(?:版)?/gi, '电镀'],
+  [/\bCLEAR\s*COLOR(?:\s*VER\.?)?/gi, '彩透'],
+  [/\bCLEAR\s*VER\.?/gi, '彩透'],
+];
 const KEYWORD_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
   Ⅰ: 'I',
   Ⅱ: 'II',
@@ -90,11 +106,56 @@ const KEYWORD_STANDALONE_COMBO_MODEL_CODE_REGEX =
 const KEYWORD_PRESERVED_COMBO_CODES: ReadonlySet<string> = new Set(['TRANS-AM', 'MK-II', 'MK-2']);
 
 function normalizeKeywordSpecialChars(text: string): string {
-  return text
+  let result = text
+    .replace(/[“”‘’"]/g, '')
     .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
     .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
     .replace(/[νΝ]/g, '牛')
     .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => KEYWORD_ROMAN_NUMERAL_MAP[ch] ?? ch);
+
+  for (const [pattern, replacement] of BACKFILL_ENGLISH_EDITION_ZH_REPLACEMENTS) {
+    result = result.replace(pattern, ` ${replacement} `);
+  }
+  return result;
+}
+
+function compactOverlongBackfillKeyword(text: string): string {
+  let work = text.replace(/\s+/g, ' ').trim();
+  const cjkCount = (work.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+  if (cjkCount >= 4) {
+    work = work
+      .replace(BACKFILL_OVERLONG_COMPLEX_MODEL_CODE_REGEX, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  if (work.length <= MAX_COMPACT_BACKFILL_KEYWORD_LENGTH || cjkCount < 4) {
+    return work;
+  }
+
+  work = work
+    .replace(BACKFILL_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (work.length <= MAX_COMPACT_BACKFILL_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  work = work
+    .replace(/(?<![A-Z0-9])VER\.(?=\s|$)/gi, ' ')
+    .replace(/(?<![A-Z0-9])EDITION(?=\s|$)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (work.length <= MAX_COMPACT_BACKFILL_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  if (/Ver\.?TWC|发光不可动/i.test(work)) {
+    work = work
+      .replace(/毁灭模式/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return work;
 }
 
 function processParenthesesForKeyword(text: string): string {
@@ -193,19 +254,28 @@ export function deriveTaobaoBackfillKeyword(product: TaobaoBackfillProductInput)
   const rawName = typeof product.name === 'string' ? product.name.trim() : '';
   const isBoxSet = BACKFILL_BOX_SET_REGEX.test(rawName);
   const cleanedName = rawName
-    ? simplifyComboKeyword(
-        processParenthesesForKeyword(normalizeKeywordSpecialChars(rawName))
-          .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
-          .replace(BACKFILL_SERIAL_PREFIX_REGEX, ' ')
+    ? compactOverlongBackfillKeyword(
+        simplifyComboKeyword(
+          processParenthesesForKeyword(
+            normalizeKeywordSpecialChars(rawName).replace(
+              BACKFILL_OVERLONG_COMPLEX_MODEL_CODE_REGEX,
+              (match) => ((rawName.match(/[\u4e00-\u9fa5]/g) ?? []).length >= 4 ? ' ' : match),
+            ),
+          )
+            .replace(BACKFILL_SCALE_TOKEN_REGEX, ' ')
+            .replace(BACKFILL_SERIAL_PREFIX_REGEX, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(BACKFILL_PG_SERIAL_REGEX, ' ')
+            .trim(),
+        )
+          .replace(BACKFILL_EXCESS_PUNCTUATION_REGEX, ' ')
+          .replace(BACKFILL_EDGE_HYPHEN_START_REGEX, ' ')
+          .replace(BACKFILL_EDGE_HYPHEN_END_REGEX, ' ')
+          .replace(/(?:^|\s)[-_.]+(?=\s|$)/g, ' ')
+          .replace(/\.{2,}/g, ' ')
           .replace(/\s+/g, ' ')
-          .replace(BACKFILL_PG_SERIAL_REGEX, ' ')
           .trim(),
       )
-        .replace(BACKFILL_EXCESS_PUNCTUATION_REGEX, ' ')
-        .replace(/(?:^|\s)[-_.]+(?=\s|$)/g, ' ')
-        .replace(/\.{2,}/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
     : '';
 
   let keywordFromName = cleanedName;
@@ -1167,13 +1237,27 @@ export class OfferClassifyService {
 
       if (prePriceDecision.confidence === 'MATCHED' && prePriceDecision.productId) {
         candidateProductIds.add(prePriceDecision.productId);
-        const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
-        list.push(cnyPriceCents);
-        batchPricesByProduct.set(prePriceDecision.productId, list);
-        const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
-        const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
-        platformList.push(cnyPriceCents);
-        batchPricesByProductPlatform.set(platformKey, platformList);
+        const preProduct = productById.get(prePriceDecision.productId);
+        // 仅将通过官价上下限与线别底价校验的报价纳入批次中位数，防止极端高价/低价污染基准价
+        const preStaticPriceGuard = preProduct
+          ? applyPriceGuard(
+              cnyPriceCents,
+              preProduct.officialPriceCents,
+              null,
+              isSpecialProductSignals(preProduct),
+              policy,
+              preProduct,
+            )
+          : 'ok';
+        if (preStaticPriceGuard === 'ok') {
+          const list = batchPricesByProduct.get(prePriceDecision.productId) ?? [];
+          list.push(cnyPriceCents);
+          batchPricesByProduct.set(prePriceDecision.productId, list);
+          const platformKey = `${prePriceDecision.productId}::${offer.platform}`;
+          const platformList = batchPricesByProductPlatform.get(platformKey) ?? [];
+          platformList.push(cnyPriceCents);
+          batchPricesByProductPlatform.set(platformKey, platformList);
+        }
       }
       prepared.push({
         offer,
@@ -1225,6 +1309,10 @@ export class OfferClassifyService {
 
       const effectiveMedian = samePlatformMedian ?? crossPlatformMedian;
       const isCrossPlatformMedian = samePlatformMedian === null && crossPlatformMedian !== null;
+      const isBatchMedian =
+        samePlatformMedian !== null
+          ? samePlatformHistorical === null
+          : crossPlatformMedian !== null && overallHistorical === null;
 
       const priceGuard = topProduct
         ? applyPriceGuard(
@@ -1235,6 +1323,7 @@ export class OfferClassifyService {
             policy,
             topProduct,
             isCrossPlatformMedian,
+            isBatchMedian,
           )
         : 'ok';
 

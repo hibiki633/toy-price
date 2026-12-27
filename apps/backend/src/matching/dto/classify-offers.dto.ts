@@ -123,4 +123,14 @@ export class ClassifyOffersDto {
   @IsOptional()
   @IsBoolean()
   writeSnapshots?: boolean = true;
+
+  @ApiPropertyOptional({
+    description: '目标商品 ID（离线回放官方 LED 等特定商品时用于透传目标上下文）',
+    maxLength: 64,
+  })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  targetProductId?: string;
 }

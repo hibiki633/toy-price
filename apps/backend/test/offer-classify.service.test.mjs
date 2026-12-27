@@ -1864,4 +1864,100 @@ describe('OfferClassifyService dynamic per-platform pagination & early-stop', ()
       ['eva-multi-1', 'eva-multi-2'],
     );
   });
+
+  it('prevents high-priced direct-mail/outlier offers from triggering price_suspicious on normal RG EVA-01 (202-398 CNY) in empty-DB batch (151 #6)', async () => {
+    const products = [
+      {
+        id: 'rg-eva-01-regular',
+        name: 'RG EVA 初号机',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: 'EVANGELION系列' },
+          gundam: { grade: 'RG' },
+        },
+        category: 'GUNDAM',
+        series: 'RG EVANGELION',
+        modelCode: null,
+        barcode: null,
+        officialPriceCents: 21600,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    const normalPrices = [
+      20200, 21500, 22800, 24500, 25900, 26800, 28500, 29900, 31800, 34500, 36900, 39800,
+    ];
+    const inflatedDirectMailPrices = [
+      58000, 59900, 61000, 62000, 63000, 64000, 64500, 72000, 88000, 99900, 120000, 128000, 135000,
+    ];
+    const offers = [
+      ...normalPrices.map((price, idx) =>
+        makeOffer({
+          externalItemId: `eva-normal-${idx + 1}`,
+          shopName: `国内现货店${idx + 1}`,
+          title: '万代 RG EVA 初号机 新世纪福音战士 拼装模型 现货',
+          originalPriceAmount: price,
+        }),
+      ),
+      ...inflatedDirectMailPrices.map((price, idx) =>
+        makeOffer({
+          externalItemId: `eva-jp-${idx + 1}`,
+          shopName: `日本直邮高价店${idx + 1}`,
+          title: '日本直邮 万代 RG EVA 初号机 拼装模型',
+          originalPriceAmount: price,
+        }),
+      ),
+    ];
+
+    const report = await service.classifyOffers(offers, { dryRun: true });
+    const matchedIds = new Set(report.matched.map((m) => m.offer.externalItemId));
+
+    // 全部 12 条 202-398 元正常市价正品必须顺利放行，0 条触发 price_suspicious
+    for (let i = 1; i <= normalPrices.length; i += 1) {
+      assert.ok(
+        matchedIds.has(`eva-normal-${i}`),
+        `expected normal RG EVA-01 offer eva-normal-${i} (${normalPrices[i - 1] / 100} CNY) to be MATCHED`,
+      );
+    }
+    const suspicious = report.ambiguous.filter(
+      (entry) => entry.classification.reason === 'price_suspicious',
+    );
+    assert.equal(suspicious.length, 0);
+
+    // 超官价 3 倍（> 648 元）的高价链接仍被拦为 price_outlier
+    const outlierIds = report.ambiguous
+      .filter((entry) => entry.classification.reason === 'price_outlier')
+      .map((entry) => entry.offer.externalItemId);
+    assert.ok(outlierIds.includes('eva-jp-8'));
+    assert.ok(outlierIds.includes('eva-jp-13'));
+  });
 });

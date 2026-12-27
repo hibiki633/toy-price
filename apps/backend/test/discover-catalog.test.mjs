@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OfferClassifyService } from '../dist/matching/offer-classify.service.js';
+import {
+  OfferClassifyService,
+  deriveTaobaoBackfillKeyword,
+} from '../dist/matching/offer-classify.service.js';
+import { buildDiscoverKeyword } from '../dist/snapshots/snapshots.service.js';
+import {
+  DIRTY_OFFER_CLEANUP_RULES,
+  matchDirtyListingRule,
+  parseCleanArgs,
+  runCleanup,
+} from '../../../scripts/clean-misbound-offers-151.mjs';
 import {
   DEFAULT_EMPTY_PAGE_STOP,
   DEFAULT_MAX_PAGES,
@@ -15,8 +25,11 @@ import {
   accumulateByPlatform,
   buildCatalogTargets,
   buildDiscoverRequestBody,
+  buildRawSnapshotRecord,
   buildSearchKeyword,
   classifyMatchBreakdown,
+  extractRawOffersFromReport,
+  filterRawOffersByPlatform,
   formatByPlatformSummary,
   formatDiscoverRow,
   formatDiscoverSummary,
@@ -24,6 +37,7 @@ import {
   formatPlatformStatusInline,
   formatVerboseDetails,
   isEmptyOfferProduct,
+  loadRawSnapshotFile,
   loadTargetOverrides,
   matchesSeriesFilter,
   normalizeTargetOverridesConfig,
@@ -1714,5 +1728,434 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
       buildSearchKeyword({ name: 'RG 1/144 XXXG-00W0 飞翼高达零式EW&矮星炮 [钛电镀]' }),
       'RG XXXG-00W0 飞翼高达零式EW 矮星炮 钛电镀',
     );
+  });
+
+  it('cleans full-width quotes/brackets, collab hyphens, English edition terms, and overlong prefixes consistently across all 3 builders (151 #17, #20-22)', () => {
+    const expectedCases = [
+      ['RG 1/144 XM-X1 海盗高达X1 [Titanium Finish]', 'RG XM-X1 海盗高达X1 钛电镀'],
+      ['RG 1/144 RX-93 ν高达 [Titanium Finish]', 'RG RX-93 牛高达 钛电镀'],
+      ['RG 1/144 MSN-06S 新安洲 METALLIC GLOSS INJECTION', 'RG MSN-06S 新安洲 机械光泽注塑'],
+      ['RG 1/144 RX-0 独角兽高达 BANDE DESSINEE Ver.', 'RG RX-0 独角兽高达 BD'],
+      ['RG 1/144 GN-001 能天使高达 Trans-AM Mode', 'RG GN-001 能天使高达 三红'],
+      ['RG 1/144 ZGMF-X10A 自由高达 EXTRA FINISH Ver.', 'RG ZGMF-X10A 自由高达 电镀'],
+      ['RG 1/144 ZGMF-X20A 强袭自由高达 Clear Ver.', 'RG ZGMF-X20A 强袭自由高达 彩透'],
+      ['RG 1/144 自由高达 -APEX LEGENDS(TM) 暗码士 Ver.-', 'RG 自由高达 APEX LEGENDS 暗码士 Ver.'],
+      ['RG 1/144 独角兽高达【豪华“独角兽模式”包装版】', 'RG 独角兽高达 豪华独角兽模式包装版'],
+      ['RG 1/144 #41 拂晓高达(“大鹫”装备)', 'RG 拂晓高达 大鹫装备'],
+      ['RG 1/144 ZGMF-X42S-REVOULTION 海涅专用命运高达 电镀Ver.', 'RG 海涅专用命运高达 电镀Ver.'],
+      [
+        'RG 1/144 GNT-0000/FS 量子型00全刃式 Trans-AM Mode 透明Ver.',
+        'RG 量子型00全刃式 三红 透明Ver.',
+      ],
+      [
+        'RG 1/144 RX-0[N] 独角兽高达2号机 报丧女妖·命运女神 ［毁灭模式］Ver.TWC 发光不可动版',
+        'RG 独角兽高达2号机 报丧女妖 命运女神 Ver.TWC 发光不可动版',
+      ],
+      [
+        'METAL BUILD EVA 初号机 -STORE LIMITED EDITION-',
+        'METAL BUILD EVA 初号机 STORE LIMITED EDITION',
+      ],
+    ];
+
+    for (const [rawName, expected] of expectedCases) {
+      assert.equal(buildSearchKeyword({ name: rawName }), expected, `CLI builder: ${rawName}`);
+      assert.equal(buildDiscoverKeyword(rawName), expected, `SnapshotsService builder: ${rawName}`);
+      assert.equal(
+        deriveTaobaoBackfillKeyword({ name: rawName }),
+        expected,
+        `Backfill builder: ${rawName}`,
+      );
+    }
+  });
+
+  it('supports --platform taobao / pdd single-platform isolation mode and rejects conflicting overrides (151 #23)', async () => {
+    const tbOpts = parseArgs(['--platform', 'taobao', '--limit', '20']);
+    assert.equal(tbOpts.platform, 'taobao');
+    const tbEff = resolveEffectivePlatformConfig(tbOpts);
+    assert.equal(tbEff.taobaoLimit, 20);
+    assert.equal(tbEff.pddLimit, 0);
+    assert.deepEqual(tbEff.limitByPlatform, { PINDUODUO: 0 });
+    assert.equal(tbEff.effectiveDelay, 400);
+
+    const pddOpts = parseArgs(['--platform=pdd', '--limit=15']);
+    assert.equal(pddOpts.platform, 'pdd');
+    const pddEff = resolveEffectivePlatformConfig(pddOpts);
+    assert.equal(pddEff.taobaoLimit, 0);
+    assert.equal(pddEff.pddLimit, 10);
+    assert.deepEqual(pddEff.limitByPlatform, { TAOBAO: 0, PINDUODUO: 10 });
+    assert.equal(pddEff.effectiveDelay, DEFAULT_PDD_CONSERVATIVE_DELAY_MS);
+
+    assert.throws(() => parseArgs(['--platform', 'invalid']), /仅支持 all \/ taobao \/ pdd/);
+    assert.throws(
+      () => resolveEffectivePlatformConfig(parseArgs(['--platform', 'taobao', '--pdd-limit', '5'])),
+      /不能与 --pdd-limit > 0 同时使用/,
+    );
+    assert.throws(
+      () => resolveEffectivePlatformConfig(parseArgs(['--platform', 'pdd', '--taobao-limit', '5'])),
+      /不能与 --taobao-limit > 0 同时使用/,
+    );
+
+    // 验证 runDiscover 在 --platform taobao 下透传 PINDUODUO: 0，不触发拼多多
+    const seenRequests = [];
+    await runDiscover(parseArgs(['--platform', 'taobao', '--limit', '15']), {
+      fetchAllProducts: async () => [{ id: 'p-1', name: 'RG EVA 初号机', series: 'RG EVANGELION' }],
+      discoverKeyword: async (_apiUrl, _token, keyword, limit, apply, reqOpts) => {
+        seenRequests.push({ keyword, limit, apply, reqOpts });
+        return {
+          totalInput: 1,
+          matched: [makeMatchedEntry('p-1', 'TAOBAO:1')],
+          persistedCount: 0,
+          coversUpdated: 0,
+          byPlatform: {
+            TAOBAO: {
+              platform: 'TAOBAO',
+              status: 'ok',
+              rawCount: 1,
+              durationMs: 50,
+              retryCount: 0,
+            },
+            PINDUODUO: {
+              platform: 'PINDUODUO',
+              status: 'skipped',
+              rawCount: 0,
+              durationMs: 0,
+              retryCount: 0,
+              errorCode: 'LIMIT_ZERO',
+            },
+          },
+        };
+      },
+      log: () => {},
+      warn: () => {},
+      error: () => {},
+    });
+    assert.equal(seenRequests.length, 1);
+    assert.deepEqual(seenRequests[0].reqOpts?.limitByPlatform, { PINDUODUO: 0 });
+  });
+
+  it('saves raw offers with --save-raw (JSONL & JSON) and replays offline via --replay-raw with zero external API calls (151 #24)', async () => {
+    assert.throws(
+      () => parseArgs(['--save-raw', 'a.jsonl', '--replay-raw', 'b.jsonl']),
+      /不能同时使用/,
+    );
+
+    const tempDir = mkdtempSync(join(tmpdir(), 'discover-raw-151-'));
+    try {
+      const jsonlPath = join(tempDir, 'snapshot.jsonl');
+      const jsonPath = join(tempDir, 'snapshot.json');
+      const tbOffer = {
+        platform: 'TAOBAO',
+        externalItemId: 'tb-raw-1',
+        title: '万代 RG EVA 初号机 拼装模型 现货',
+        shopName: '模玩店A',
+        condition: 'NEW',
+        currency: 'CNY',
+        originalPriceAmount: 22500,
+        inStock: true,
+        jumpType: 'H5_LINK',
+        jumpPayload: 'https://s.click.taobao.com/t?e=abc',
+      };
+      const pddOffer = {
+        platform: 'PINDUODUO',
+        externalItemId: 'pdd-raw-2',
+        title: '万代 RG EVA 初号机 定金链接',
+        shopName: '拼多多店B',
+        condition: 'NEW',
+        currency: 'CNY',
+        originalPriceAmount: 5000,
+        inStock: true,
+        jumpType: 'MINI_PROGRAM',
+        jumpPayload: 'pdd://item/2',
+      };
+      const sampleReport = {
+        totalInput: 2,
+        matched: [
+          {
+            offer: tbOffer,
+            cnyPriceCents: 22500,
+            classification: {
+              offerKey: 'TAOBAO:tb-raw-1',
+              confidence: 'MATCHED',
+              category: 'GUNDAM',
+              productId: 'p-eva01',
+              score: 0.96,
+              margin: 0.3,
+              reason: 'ok',
+              candidates: [],
+              warnings: [],
+            },
+            action: 'dry_run',
+          },
+        ],
+        ambiguous: [],
+        unmatched: [],
+        rejected: [{ offer: pddOffer, reason: 'non_full_payment:deposit' }],
+        persistedCount: 0,
+        snapshotsUpserted: 0,
+        coversUpdated: 0,
+        byPlatform: {
+          TAOBAO: { platform: 'TAOBAO', status: 'ok', rawCount: 1, durationMs: 30, retryCount: 0 },
+          PINDUODUO: {
+            platform: 'PINDUODUO',
+            status: 'ok',
+            rawCount: 1,
+            durationMs: 40,
+            retryCount: 0,
+          },
+        },
+      };
+
+      assert.equal(extractRawOffersFromReport(sampleReport).length, 2);
+      const builtRecord = buildRawSnapshotRecord(
+        {
+          name: 'RG EVA 初号机',
+          keyword: 'RG EVA 初号机',
+          targetProductId: 'p-eva01',
+          targetStatus: 'unique',
+        },
+        sampleReport,
+      );
+      assert.equal(builtRecord.rawOffers.length, 2);
+
+      // 1. --save-raw 写入 JSONL 与 JSON
+      for (const targetFile of [jsonlPath, jsonPath]) {
+        await runDiscover(parseArgs(['--save-raw', targetFile]), {
+          fetchAllProducts: async () => [
+            { id: 'p-eva01', name: 'RG EVA 初号机', series: 'RG EVANGELION' },
+          ],
+          discoverKeyword: async () => sampleReport,
+          log: () => {},
+          warn: () => {},
+          error: () => {},
+        });
+        const loaded = loadRawSnapshotFile(targetFile);
+        assert.equal(loaded.length, 1);
+        assert.equal(loaded[0].target.targetProductId, 'p-eva01');
+        assert.equal(loaded[0].rawOffers.length, 2);
+      }
+
+      // 2. --replay-raw 离线回放（支持 --platform taobao 过滤 + --verbose 明细，严禁触发 discoverKeyword）
+      assert.equal(filterRawOffersByPlatform([tbOffer, pddOffer], 'taobao').length, 1);
+      assert.equal(filterRawOffersByPlatform([tbOffer, pddOffer], 'pdd').length, 1);
+
+      let discoverCallCount = 0;
+      const classifyCalls = [];
+      const logs = [];
+      const replayResult = await runDiscover(
+        parseArgs(['--replay-raw', jsonlPath, '--platform', 'taobao', '--verbose']),
+        {
+          fetchAllProducts: async () => [
+            { id: 'p-eva01', name: 'RG EVA 初号机', series: 'RG EVANGELION' },
+          ],
+          discoverKeyword: async () => {
+            discoverCallCount += 1;
+            throw new Error('replay mode must NEVER call external discoverKeyword');
+          },
+          classifyRawOffers: async (_apiUrl, _token, offers, apply, reqOpts) => {
+            classifyCalls.push({ offers, apply, reqOpts });
+            return {
+              totalInput: offers.length,
+              matched: sampleReport.matched,
+              ambiguous: [],
+              unmatched: [],
+              rejected: [],
+              persistedCount: 0,
+              snapshotsUpserted: 0,
+              coversUpdated: 0,
+              warnings: [],
+            };
+          },
+          sleep: async () => {
+            throw new Error('replay mode should not sleep between offline targets');
+          },
+          log: (line) => logs.push(line),
+          warn: () => {},
+          error: (line) => {
+            throw new Error(`unexpected replay error: ${line}`);
+          },
+        },
+      );
+
+      assert.equal(discoverCallCount, 0);
+      assert.equal(classifyCalls.length, 1);
+      assert.equal(classifyCalls[0].offers.length, 1);
+      assert.equal(classifyCalls[0].offers[0].platform, 'TAOBAO');
+      assert.equal(classifyCalls[0].reqOpts.targetProductId, 'p-eva01');
+      assert.equal(replayResult.totals.matched, 1);
+      assert.equal(replayResult.totals.targetMatched, 1);
+      assert.ok(logs.some((line) => line.includes('零外部API请求')));
+      assert.ok(logs.some((line) => line.includes('status=MATCHED -> RG EVA 初号机 (0.96)')));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies clean-misbound-offers-151.mjs targeted cleanup rules, dry-run safety, and idempotent --apply (151 §5)', async () => {
+    assert.equal(DIRTY_OFFER_CLEANUP_RULES.length, 5);
+    assert.equal(parseCleanArgs([]).apply, false);
+    assert.equal(parseCleanArgs(['--apply']).apply, true);
+    assert.throws(() => parseCleanArgs(['--unknown']), /未知参数/);
+
+    // 规则精确匹配与负向保护
+    assert.ok(
+      matchDirtyListingRule(
+        'RG EVA 初号机 DX 运输台套装',
+        '万代 RG EVA 初号机 普通版 DX豪华版输送台 拼装模型',
+      ),
+    );
+    assert.ok(
+      matchDirtyListingRule(
+        'RG EVA 初号机 DX 运输台套装',
+        '万代 RG EVA 初号机 零 八号 DX 运输台 拼装模型',
+      ),
+    );
+    assert.equal(
+      matchDirtyListingRule('RG EVA 初号机 DX 运输台套装', '万代 RG EVA 初号机 DX 运输台套装 现货'),
+      null,
+    );
+    assert.ok(
+      matchDirtyListingRule(
+        'RG 1/144 MSN-04 沙扎比[彩色透明版]',
+        '万代 Rg 沙扎比 彩透 广州会场基地限定',
+      ),
+    );
+    assert.ok(
+      matchDirtyListingRule('RG 1/144 RX-93 ν高达[彩色透明版]', '万代 RG NuHWS 彩透 透明版'),
+    );
+    assert.ok(matchDirtyListingRule('RG 1/144 RX-93 ν高达[彩色透明版]', '万代 RG 重牛 彩色透明版'));
+    assert.ok(
+      matchDirtyListingRule(
+        'RG 1/144 GN-0000+GNR-010 00 RAISER 彩色透明Ver.',
+        '万代 RG 00 RAISER 三红 彩色透明',
+      ),
+    );
+    assert.ok(
+      matchDirtyListingRule(
+        'RG 1/144 #24 异端高达金色机天 蜜纳',
+        '万代 RG 金色异端 炮击型 拼装模型',
+      ),
+    );
+    assert.equal(
+      matchDirtyListingRule(
+        'RG 1/144 #24 异端高达金色机天 蜜纳',
+        '万代 RG 24 异端高达金色机天 蜜纳 拼装模型',
+      ),
+      null,
+    );
+
+    // 内存 Prisma 验证 dry-run 零删除 + --apply 精准按 ID 删除 + 二次执行幂等
+    const mockProducts = [
+      { id: 'p-dx', name: 'RG EVA 初号机 DX 运输台套装' },
+      { id: 'p-sazabi', name: 'RG 1/144 MSN-04 沙扎比[彩色透明版]' },
+      { id: 'p-nu', name: 'RG 1/144 RX-93 ν高达[彩色透明版]' },
+      { id: 'p-00r', name: 'RG 1/144 GN-0000+GNR-010 00 RAISER 彩色透明Ver.' },
+      { id: 'p-gold', name: 'RG 1/144 #24 异端高达金色机天 蜜纳' },
+    ];
+    let mockListings = [
+      {
+        id: 'l-dirty-1',
+        productId: 'p-dx',
+        platform: 'TAOBAO',
+        externalItemId: 'e1',
+        title: '万代 RG EVA 初号机 普通版 DX豪华版 拼装',
+        cnyPriceCents: 19900,
+        inStock: true,
+      },
+      {
+        id: 'l-clean-1',
+        productId: 'p-dx',
+        platform: 'TAOBAO',
+        externalItemId: 'e2',
+        title: '万代 RG EVA 初号机 DX 运输台套装 现货',
+        cnyPriceCents: 31200,
+        inStock: true,
+      },
+      {
+        id: 'l-dirty-2',
+        productId: 'p-sazabi',
+        platform: 'TAOBAO',
+        externalItemId: 'e3',
+        title: '万代 Rg 沙扎比 彩透 广州会场基地限定',
+        cnyPriceCents: 38000,
+        inStock: true,
+      },
+      {
+        id: 'l-dirty-3',
+        productId: 'p-nu',
+        platform: 'TAOBAO',
+        externalItemId: 'e4',
+        title: '万代 RG NuHWS 彩透 透明版',
+        cnyPriceCents: 35000,
+        inStock: true,
+      },
+      {
+        id: 'l-dirty-4',
+        productId: 'p-00r',
+        platform: 'TAOBAO',
+        externalItemId: 'e5',
+        title: '万代 RG 00R 三红 彩色透明Ver.',
+        cnyPriceCents: 26000,
+        inStock: true,
+      },
+      {
+        id: 'l-dirty-5',
+        productId: 'p-gold',
+        platform: 'TAOBAO',
+        externalItemId: 'e6',
+        title: '万代 RG 金色异端 炮击型 拼装模型',
+        cnyPriceCents: 17000,
+        inStock: true,
+      },
+    ];
+    const deleteCalls = [];
+    const mockPrisma = {
+      toyProduct: {
+        async findMany({ where }) {
+          return mockProducts.filter((p) => where.name.in.includes(p.name));
+        },
+      },
+      platformListing: {
+        async findMany({ where }) {
+          return mockListings.filter((l) => l.productId === where.productId);
+        },
+        async deleteMany({ where }) {
+          deleteCalls.push(where);
+          const idSet = new Set(where.id.in);
+          const before = mockListings.length;
+          mockListings = mockListings.filter((l) => !idSet.has(l.id));
+          return { count: before - mockListings.length };
+        },
+      },
+    };
+
+    const dryRes = await runCleanup(
+      { help: false, apply: false },
+      { prisma: mockPrisma, log: () => {} },
+    );
+    assert.equal(dryRes.matchedListings.length, 5);
+    assert.equal(dryRes.deletedCount, 0);
+    assert.equal(deleteCalls.length, 0);
+    assert.equal(mockListings.length, 6);
+
+    const applyRes = await runCleanup(
+      { help: false, apply: true },
+      { prisma: mockPrisma, log: () => {} },
+    );
+    assert.equal(applyRes.deletedCount, 5);
+    assert.deepEqual(deleteCalls[0], {
+      id: { in: ['l-dirty-1', 'l-dirty-2', 'l-dirty-3', 'l-dirty-4', 'l-dirty-5'] },
+    });
+    assert.deepEqual(
+      mockListings.map((l) => l.id),
+      ['l-clean-1'],
+    );
+
+    const secondApply = await runCleanup(
+      { help: false, apply: true },
+      { prisma: mockPrisma, log: () => {} },
+    );
+    assert.equal(secondApply.matchedListings.length, 0);
+    assert.equal(secondApply.deletedCount, 0);
+    assert.equal(deleteCalls.length, 1);
   });
 });

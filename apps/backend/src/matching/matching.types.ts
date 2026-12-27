@@ -83,6 +83,8 @@ export interface GundamSignals {
   readonly isPureExpansion?: boolean;
   /** 目标 SKU 属于目录限定/网络限定子类（允许报价附带 PB/限定渠道说明） */
   readonly isLimitedEdition?: boolean;
+  /** TRANS-AM 语境下是否显式标明“彩透/彩色透”（用于区分 TRANS-AM彩透 与老款 Trans-AM 透明Ver.） */
+  readonly isTransAmColorClear?: boolean;
   readonly internalConflicts: readonly string[];
 }
 
@@ -228,7 +230,7 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   priceRatioFloor: 0.4,
   priceRatioCeil: 3.0,
   specialPriceRatioFloor: 0.5,
-  specialPriceRatioCeil: 5.0,
+  specialPriceRatioCeil: 6.0,
   medianDeviationRatio: 0.3,
   crossPlatformMedianDeviationRatio: 0.5,
   maxCandidatesReported: 3,

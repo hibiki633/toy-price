@@ -63,12 +63,16 @@ const OFFICIAL_LED_SIGNAL_REGEX =
 const THIRD_PARTY_OR_GENERIC_LED_REGEX =
   /(?:副厂|通用|第三方|平替|替代|兼容|自制|磁控|遥控|点厂|极光|(?<![A-Z0-9])(?:DIY|KOSMOS)(?![A-Z0-9])|适用(?:于)?\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG)|适配\s*(?:万代|BANDAI|PG|MGEX|MG|RG|HG))/i;
 const LED_SAFE_PREFIX_BRIDGE_REGEX = /(?:(?:原装|官方|专用)\s*)?(?:LED\s*)?(?:发光\s*)?$/i;
+const STAND_BASE_SAFE_PREFIX_BRIDGE_REGEX =
+  /(?:(?:原装|官方|专用|透明|可动|展示|黑色|白色|彩色|行动|简易|简易展示|底座|支架|地台|发光|浮游炮|特效)\s*){1,2}$/i;
+const NEGATED_ACCESSORY_BEFORE_REGEX =
+  /(?:不送|不含|不带|不赠|不配|没有|未含|未带|未配|未送|无配|无送|无)\s*(?:(?:透明|专用|展示|原装|官方|可动|底座)\s*){0,2}$/;
 const MIN_OFFICIAL_STANDALONE_LED_PRICE_CENTS = 10_000;
 const MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS = 10_000;
 const PURE_OR_THIRD_PARTY_STAND_REGEX =
-  /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖)/;
+  /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖|纯地台|单地台|仅地台|只有地台|地台单卖|透明地台|展示地台|专用地台|发光地台)/;
 const OFFICIAL_DELUXE_STAND_BUNDLE_REGEX =
-  /(?:支架\s*(?:浮游炮|特效|水贴){1,2}(?:件)?\s*(?:豪华)?(?:版|套装)|浮游炮特效(?:件)?[^\n]{0,8}支架[^\n]{0,8}(?:豪华|套装)|支架[^\n]{0,8}浮游炮特效(?:件)?[^\n]{0,8}(?:豪华|套装))/;
+  /(?:支架\s*(?:浮游炮|特效|水贴|地台){1,3}(?:件)?\s*(?:豪华)?(?:版|套装)|浮游炮特效(?:件)?[^\n]{0,8}(?:支架|地台)[^\n]{0,8}(?:豪华|套装)|(?:支架|地台)[^\n]{0,8}浮游炮特效(?:件)?[^\n]{0,8}(?:豪华|套装)|(?:豪华|特效|DX)[^\n]{0,6}(?:支架|地台)(?:版|套装)?|(?:支架|地台)(?:豪华版|特效(?:件)?(?:豪华)?(?:版|套装))|(?:运输台|输送台|三红|彩透|彩色透)[^\n]{0,8}地台(?:版|套装)?)/;
 
 function isOfficialBandaiDeluxeStandBundle(
   normalized: string,
@@ -76,11 +80,18 @@ function isOfficialBandaiDeluxeStandBundle(
   matchLength: number,
 ): boolean {
   if (
-    !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
     THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
     !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized) ||
     PURE_OR_THIRD_PARTY_STAND_REGEX.test(normalized)
   ) {
+    return false;
+  }
+  const hasExplicitBrand = OFFICIAL_BANDAI_BRAND_REGEX.test(normalized);
+  const hasStrongDeluxeBundlePhrase =
+    /(?:支架\s*(?:浮游炮|特效|水贴|地台){1,3}(?:件)?\s*豪华(?:版|套装)|(?:运输台|输送台|三红|彩透|彩色透)[^\n]{0,8}地台(?:版|套装)?|浮游炮特效(?:件)?[^\n]{0,8}(?:支架|地台)[^\n]{0,8}(?:豪华|套装))/.test(
+      normalized,
+    );
+  if (!hasExplicitBrand && !hasStrongDeluxeBundlePhrase) {
     return false;
   }
   const afterKeyword = normalized.slice(idx + matchLength, idx + matchLength + 4).trim();
@@ -262,6 +273,16 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   { keyword: '铁血科技', reason: 'bootleg:tiexue_tech', safeContains: ['非铁血科技'] },
   { keyword: '四海模型', reason: 'bootleg:sihai', safeContains: ['非四海模型'] },
   { keyword: '高师傅', reason: 'bootleg:gaoshifu', safeContains: ['非高师傅'] },
+  { keyword: '大狗模型', reason: 'bootleg:dagou', safeContains: ['非大狗模型'] },
+  { keyword: '胶友模型', reason: 'bootleg:jiaoyou', safeContains: ['非胶友模型'] },
+  { keyword: '胶友模玩', reason: 'bootleg:jiaoyou', safeContains: ['非胶友模玩'] },
+  { keyword: '模核工坊', reason: 'bootleg:mohe', safeContains: ['非模核工坊'] },
+  // 非库内系列硬拦截（防止 SDCS 等高分漂移串台进 MGSD / RG）
+  {
+    pattern: /(?<![A-Z0-9])SD[\s-]*CS(?![A-Z0-9])/gi,
+    reason: 'unsupported_series:sdcs',
+    safeContains: ['非SDCS', '不是SDCS'],
+  },
   {
     pattern: /(?<![正成新景精商产藏赠单饰出绝极奖物限])品高(?!达|敢|度|质|级|端|清|配|仿|价)/g,
     reason: 'bootleg:pingao',
@@ -320,14 +341,20 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '支架',
     reason: 'accessory:stand',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safePrefixBridgeRegex: STAND_BASE_SAFE_PREFIX_BRIDGE_REGEX,
     safeContains: [
       '无支架',
       '不含支架',
       '不带支架',
+      '不送支架',
+      '不赠支架',
       '没有支架',
       '未含支架',
+      '未带支架',
       '未配支架',
+      '未送支架',
       '无配支架',
+      '无送支架',
       '不配支架',
     ],
     allowOfficialExpansion: isOfficialBandaiDeluxeStandBundle,
@@ -336,6 +363,24 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '地台',
     reason: 'accessory:base',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safePrefixBridgeRegex: STAND_BASE_SAFE_PREFIX_BRIDGE_REGEX,
+    safeContains: [
+      '基地台场',
+      '无地台',
+      '不含地台',
+      '不带地台',
+      '不送地台',
+      '不赠地台',
+      '没有地台',
+      '未含地台',
+      '未带地台',
+      '未配地台',
+      '未送地台',
+      '无配地台',
+      '无送地台',
+      '不配地台',
+    ],
+    allowOfficialExpansion: isOfficialBandaiDeluxeStandBundle,
   },
   { keyword: '散件', reason: 'non_body:parts' },
   {
@@ -550,6 +595,18 @@ function isSafeOccurrence(
     return true;
   }
 
+  // 支架/地台否定表述兜底（覆盖含空格或修饰语的“不送透明支架”“不含专用地台”等；若紧跟“另拍/单拍”等则不豁免）
+  if (
+    (rule.keyword === '支架' || rule.keyword === '地台') &&
+    idx > 0 &&
+    !STANDALONE_SUFFIX_PATTERN.test(
+      normalized.slice(idx + matchLength, idx + matchLength + 4).trim(),
+    ) &&
+    NEGATED_ACCESSORY_BEFORE_REGEX.test(normalized.slice(Math.max(0, idx - 12), idx))
+  ) {
+    return true;
+  }
+
   if (isSafePrefixOccurrence(normalized, rule, idx, matchLength)) {
     return true;
   }
@@ -583,25 +640,31 @@ function isStandaloneOfficialLedTitle(normalized: string, options?: OfferFilterO
 }
 
 /**
- * 判断标题是否仅因“官方本体豪华特效支架套装豁免”通过了 L0 支架检查（用于结合价格拦截廉价副厂支架）
+ * 判断标题是否仅因“官方本体豪华特效支架/地台套装豁免”通过了 L0 检查（用于结合价格拦截廉价副厂支架/地台）
  */
-function isDeluxeStandBundleExemptionTitle(
+function isDeluxeStandOrBaseBundleExemptionTitle(
   normalized: string,
+  keyword: '支架' | '地台',
   options?: OfferFilterOptions,
 ): boolean {
-  const standRule = TITLE_BLACKLIST_RULES.find((r) => r.keyword === '支架');
-  if (!standRule) return false;
-  let idx = normalized.indexOf('支架');
+  const rule = TITLE_BLACKLIST_RULES.find((r) => r.keyword === keyword);
+  if (!rule) return false;
+  let idx = normalized.indexOf(keyword);
   let sawDeluxeBundleExemption = false;
   while (idx !== -1) {
+    const negatedBefore =
+      idx > 0 &&
+      !STANDALONE_SUFFIX_PATTERN.test(normalized.slice(idx + 2, idx + 6).trim()) &&
+      NEGATED_ACCESSORY_BEFORE_REGEX.test(normalized.slice(Math.max(0, idx - 12), idx));
     if (
-      !isCoveredBySafeContains(normalized, standRule, idx, 2) &&
-      !isSafePrefixOccurrence(normalized, standRule, idx, 2) &&
-      standRule.allowOfficialExpansion?.(normalized, idx, 2, options)
+      !isCoveredBySafeContains(normalized, rule, idx, 2) &&
+      !negatedBefore &&
+      !isSafePrefixOccurrence(normalized, rule, idx, 2) &&
+      rule.allowOfficialExpansion?.(normalized, idx, 2, options)
     ) {
       sawDeluxeBundleExemption = true;
     }
-    idx = normalized.indexOf('支架', idx + 2);
+    idx = normalized.indexOf(keyword, idx + 2);
   }
   return sawDeluxeBundleExemption;
 }
@@ -745,12 +808,19 @@ export function filterAndDedupeOffers(
       rejected.push({ offer, reason: 'accessory:led' });
       continue;
     }
-    // 廉价支架链接（< 100 元）不得借豪华特效套装豁免绕过 accessory:stand
+    // 廉价支架/地台链接（< 100 元）不得借豪华特效套装豁免绕过 accessory:stand / accessory:base
     if (
       cnyPriceCents < MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS &&
-      isDeluxeStandBundleExemptionTitle(normalizedTitle, options)
+      isDeluxeStandOrBaseBundleExemptionTitle(normalizedTitle, '支架', options)
     ) {
       rejected.push({ offer, reason: 'accessory:stand' });
+      continue;
+    }
+    if (
+      cnyPriceCents < MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS &&
+      isDeluxeStandOrBaseBundleExemptionTitle(normalizedTitle, '地台', options)
+    ) {
+      rejected.push({ offer, reason: 'accessory:base' });
       continue;
     }
 

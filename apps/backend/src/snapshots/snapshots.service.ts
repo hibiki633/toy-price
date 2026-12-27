@@ -65,7 +65,23 @@ const SEARCH_CACHE_PREFIX = 'products:search:';
 const DISCOVER_SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const DISCOVER_SERIAL_PREFIX_REGEX = /(?:^|\s)#\d{1,3}(?=\s|$)/g;
 const DISCOVER_PG_SERIAL_REGEX = /(?<=\bPG\s+)PG\d{2}(?=\s|$)/gi;
-const DISCOVER_BRACKET_AMP_REGEX = /[[\]<>《》【】&＆]+/g;
+const DISCOVER_BRACKET_AMP_REGEX = /[[\]［］<>＜＞《》【】（）()“”‘’"&＆]+/g;
+const DISCOVER_EDGE_HYPHEN_START_REGEX = /(?:^|\s)-+(?=[^\s-])/g;
+const DISCOVER_EDGE_HYPHEN_END_REGEX = /(?<=[^\s-])-(?=\s|$)/g;
+const DISCOVER_OVERLONG_COMPLEX_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X42S-REVOULTION|RX-0\[N\]|[A-Z]{2,5}-[A-Z0-9]{2,}\/[A-Z0-9-]{2,}|[A-Z]{2,5}-[A-Z0-9]{6,}\/[A-Z0-9-]+)(?![A-Z0-9])/gi;
+const DISCOVER_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX =
+  /(?<![A-Z0-9])(?:ZGMF-X\d{2}[A-Z]?|XXXG-00W0|XXXG-01W|MSN-0[246]S?|GN-00[12]|GNT-0000|GAT-X105[BE]?|MBF-P0[23]|MBF-02|OZ-00MS2?B?|OZ-13MS|RX-178|RX-0|MSZ-006)(?![A-Z0-9-])/gi;
+const MAX_COMPACT_DISCOVER_KEYWORD_LENGTH = 30;
+const DISCOVER_ENGLISH_EDITION_ZH_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bTITANIUM\s*FINISH\b/gi, '钛电镀'],
+  [/\bMETALLIC\s*GLOSS\s*INJECTION\b/gi, '机械光泽注塑'],
+  [/\bBANDE\s*DESSINEE(?:\s*VER\.?)?/gi, 'BD'],
+  [/\bTRANS-?AM(?:\s*MODE)?\b/gi, '三红'],
+  [/\bEXTRA\s*FINI?SH(?:\s*VER\.?)?(?:版)?/gi, '电镀'],
+  [/\bCLEAR\s*COLOR(?:\s*VER\.?)?/gi, '彩透'],
+  [/\bCLEAR\s*VER\.?/gi, '彩透'],
+];
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
@@ -173,11 +189,57 @@ export function shouldPreserveExistingTaobaoJump(
 }
 
 function normalizeDiscoverSpecialChars(text: string): string {
-  return text
+  let result = text
+    .replace(/[“”‘’"]/g, '')
     .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
     .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
     .replace(/[νΝ]/g, '牛')
     .replace(/[ⅠⅡⅢⅣⅤⅰⅱⅲⅳⅴ]/g, (ch) => DISCOVER_ROMAN_NUMERAL_MAP[ch] ?? ch);
+
+  for (const [pattern, replacement] of DISCOVER_ENGLISH_EDITION_ZH_REPLACEMENTS) {
+    result = result.replace(pattern, ` ${replacement} `);
+  }
+  return result;
+}
+
+function compactOverlongDiscoverKeyword(text: string): string {
+  let work = text.replace(/\s+/g, ' ').trim();
+  const cjkCount = (work.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+  if (cjkCount >= 4) {
+    work = work
+      .replace(DISCOVER_OVERLONG_COMPLEX_MODEL_CODE_REGEX, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  if (work.length <= MAX_COMPACT_DISCOVER_KEYWORD_LENGTH || cjkCount < 4) {
+    return work;
+  }
+
+  work = work
+    .replace(DISCOVER_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (work.length <= MAX_COMPACT_DISCOVER_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  work = work
+    .replace(/(?<![A-Z0-9])VER\.(?=\s|$)/gi, ' ')
+    .replace(/(?<![A-Z0-9])EDITION(?=\s|$)/gi, ' ')
+    .replace(/·/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (work.length <= MAX_COMPACT_DISCOVER_KEYWORD_LENGTH) {
+    return work;
+  }
+
+  if (/Ver\.?TWC|发光不可动/i.test(work)) {
+    work = work
+      .replace(/毁灭模式/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return work;
 }
 
 function processDiscoverParentheses(text: string): string {
@@ -254,15 +316,24 @@ export function buildDiscoverKeyword(name?: string | null, modelCode?: string | 
   const rawName = typeof name === 'string' ? name.trim() : '';
   const isBoxSet = BOX_SET_KEYWORD_REGEX.test(rawName);
   const cleanedName = rawName
-    ? simplifyDiscoverComboKeyword(
-        processDiscoverParentheses(normalizeDiscoverSpecialChars(rawName))
-          .replace(DISCOVER_BRACKET_AMP_REGEX, ' ')
-          .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
-          .replace(DISCOVER_SERIAL_PREFIX_REGEX, ' ')
-          .replace(/\s+/g, ' ')
-          .replace(DISCOVER_PG_SERIAL_REGEX, ' ')
-          .replace(/\s+/g, ' ')
-          .trim(),
+    ? compactOverlongDiscoverKeyword(
+        simplifyDiscoverComboKeyword(
+          processDiscoverParentheses(
+            normalizeDiscoverSpecialChars(rawName).replace(
+              DISCOVER_OVERLONG_COMPLEX_MODEL_CODE_REGEX,
+              (match) => ((rawName.match(/[\u4e00-\u9fa5]/g) ?? []).length >= 4 ? ' ' : match),
+            ),
+          )
+            .replace(DISCOVER_BRACKET_AMP_REGEX, ' ')
+            .replace(DISCOVER_EDGE_HYPHEN_START_REGEX, ' ')
+            .replace(DISCOVER_EDGE_HYPHEN_END_REGEX, ' ')
+            .replace(DISCOVER_SCALE_TOKEN_REGEX, ' ')
+            .replace(DISCOVER_SERIAL_PREFIX_REGEX, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(DISCOVER_PG_SERIAL_REGEX, ' ')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        ),
       )
     : '';
   let keywordFromName = cleanedName;

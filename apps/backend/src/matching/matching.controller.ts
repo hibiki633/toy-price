@@ -45,6 +45,7 @@ export class MatchingController {
       dryRun: dto.dryRun !== false,
       allowRebind: dto.allowRebind === true,
       writeSnapshots: dto.writeSnapshots !== false,
+      ...(dto.targetProductId ? { targetProductId: dto.targetProductId } : {}),
     });
   }
 

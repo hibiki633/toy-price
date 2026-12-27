@@ -44,10 +44,11 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('泡泡玛特 SKULLPANDA 空盒 仅包装'), 'non_body:empty_box');
     assert.equal(checkOfferTitle('运费补差价专拍链接'), 'service_link:shipping');
 
-    // DeepSeek Review P0/P1 回归样例
+    // DeepSeek Review P0/P1 回归样例（任务 151 #8 豁免“不送支架”等否定表述，保留“另配/另拍支架”拦截）
     assert.equal(checkOfferTitle('含支架 支架另拍'), 'accessory:stand');
     assert.equal(checkOfferTitle('含说明书 另售说明书'), 'non_body:manual');
-    assert.equal(checkOfferTitle('不送支架 RG 自由高达'), 'accessory:stand');
+    assert.equal(checkOfferTitle('另配支架 RG 自由高达'), 'accessory:stand');
+    assert.equal(checkOfferTitle('不送支架 RG 自由高达'), null);
     assert.equal(checkOfferTitle('尾款链接 含尾款'), 'non_full_payment:balance');
     assert.equal(checkOfferTitle('补差价链接 差价除外'), 'service_link:price_diff');
 
@@ -424,5 +425,60 @@ describe('offer-filter', () => {
     assert.equal(standFiltered.kept[0].externalItemId, 'stand-official-bundle');
     assert.equal(standFiltered.rejected.length, 1);
     assert.equal(standFiltered.rejected[0].reason, 'accessory:stand');
+  });
+
+  it('covers Task 151 L0 rules: SDCS block, 基地台场 & negated stand/base exemptions, deluxe base bundles, and new bootleg dictionary', () => {
+    // Item 5: 非库内系列 SDCS 硬拦截（防止漂移进 MGSD）
+    assert.equal(
+      checkOfferTitle('万代 SDCS 飞翼高达零式 掉毛 EW 彩色透明 拼装模型'),
+      'unsupported_series:sdcs',
+    );
+    assert.equal(checkOfferTitle('BANDAI SD-CS 自由高达 拼装模型'), 'unsupported_series:sdcs');
+    assert.equal(checkOfferTitle('万代 MGSD 飞翼高达零式 EW 非SDCS 现货'), null);
+
+    // Item 7: 基地台场 子串误触 accessory:base 豁免（同时若别处出现独立地台仍拦截）
+    assert.equal(checkOfferTitle('万代 RG 独角兽高达 高达基地台场限定 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 沙扎比 彩透 上海基地台场限定 拼装模型'), null);
+    assert.equal(checkOfferTitle('高达基地台场限定 RG 独角兽 透明地台 单卖'), 'accessory:base');
+
+    // Item 8: 否定表述误触 accessory:stand / base 豁免
+    assert.equal(checkOfferTitle('万代 RG 蓝色异端不送支架 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 蓝色异端 不送透明支架 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 不含地台 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 不带地台 现货'), null);
+    assert.equal(checkOfferTitle('万代 MGSD 自由高达 无地台 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 PG 强袭高达 不送地台 现货'), null);
+    assert.equal(checkOfferTitle('无地台 地台另拍 RG 自由高达'), 'accessory:base');
+
+    // Item 9: 官方自带地台 / 支架套装豁免（含无“带”字写法与修饰语桥接）+ 廉价地台仍拦截
+    assert.equal(checkOfferTitle('RG 1/144 ν高达 支架浮游炮特效豪华版 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 00R 00 RAISER 三红彩色透带地台 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 00R 00 RAISER 三红彩色透地台版 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 带透明地台 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 RG 自由高达 带透明支架 拼装模型'), null);
+
+    const baseFiltered = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'base-cheap',
+        title: '万代 RG 00R 00 RAISER 三红彩色透地台版 拼装模型',
+        originalPriceAmount: 3500,
+      }),
+      makeOffer({
+        externalItemId: 'base-official',
+        title: '万代 RG 00R 00 RAISER 三红彩色透地台版 拼装模型',
+        originalPriceAmount: 26800,
+      }),
+    ]);
+    assert.equal(baseFiltered.kept.length, 1);
+    assert.equal(baseFiltered.kept[0].externalItemId, 'base-official');
+    assert.equal(baseFiltered.rejected.length, 1);
+    assert.equal(baseFiltered.rejected[0].reason, 'accessory:base');
+
+    // Item 19: L0 盗版 / 副厂词典补词
+    assert.equal(checkOfferTitle('大狗模型 RG 1/144 沙扎比 拼装模型'), 'bootleg:dagou');
+    assert.equal(checkOfferTitle('胶友模型 RG 1/144 自由高达 拼装模型'), 'bootleg:jiaoyou');
+    assert.equal(checkOfferTitle('胶友模玩 MGSD 巴巴托斯 拼装模型'), 'bootleg:jiaoyou');
+    assert.equal(checkOfferTitle('模核工坊 PG 1/60 能天使高达 拼装模型'), 'bootleg:mohe');
+    assert.equal(checkOfferTitle('万代 RG 自由高达 非大狗模型 非胶友模型 非模核工坊 现货'), null);
   });
 });
