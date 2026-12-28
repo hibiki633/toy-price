@@ -70,6 +70,8 @@ export interface GundamSignals {
   readonly variantKey: string | null;
   readonly acceptedVariantKeys?: readonly (string | null)[];
   readonly collabKey: string | null;
+  /** 明确周年纪念数字（如 10 / 20 / 30 / 35 / 50），用于隔离不同周年版避免串台 */
+  readonly anniversaryNumber?: number | null;
   readonly kaijuKeys: readonly string[];
   readonly bundleTerms: readonly string[];
   readonly isPrizeFigure: boolean;
@@ -215,6 +217,10 @@ export interface MatchPolicy {
   readonly priceRatioCeil: number;
   readonly specialPriceRatioFloor: number;
   readonly specialPriceRatioCeil: number;
+  /** METAL BUILD 常规/早期绝版成品相对官价最高倍率（仅对 METAL_BUILD 生效） */
+  readonly metalBuildPriceRatioCeil: number;
+  /** METAL BUILD 限定/会场/高溢价成品相对官价最高倍率（仅对 METAL_BUILD 生效） */
+  readonly metalBuildSpecialPriceRatioCeil: number;
   readonly medianDeviationRatio: number;
   /** 跨平台回退中位数的最大向下偏离比例（避免拼多多高溢价中位数误杀淘宝正常现货好价） */
   readonly crossPlatformMedianDeviationRatio: number;
@@ -231,6 +237,8 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   priceRatioCeil: 3.0,
   specialPriceRatioFloor: 0.5,
   specialPriceRatioCeil: 6.0,
+  metalBuildPriceRatioCeil: 6.0,
+  metalBuildSpecialPriceRatioCeil: 8.0,
   medianDeviationRatio: 0.3,
   crossPlatformMedianDeviationRatio: 0.5,
   maxCandidatesReported: 3,

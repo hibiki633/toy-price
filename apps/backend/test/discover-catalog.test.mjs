@@ -1781,8 +1781,7 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
       ['RG 1/144 MBF-P02 异端高达红色机 珍珠电镀Ver.', 'RG 异端高达红色机 珍珠电镀'],
       ['RG 1/144 MBF-P03 异端高达蓝色机 珍珠电镀Ver.', 'RG 异端高达蓝色机 珍珠电镀'],
 
-      // 2. 无可识别中文机体名 / 无线别 / 仅泛词「高达」时保留底盘编号
-      ['METAL BUILD GNT-0000 00 QAN[T]', 'METAL BUILD GNT-0000 00 QAN T'],
+      // 2. 无可识别中文机体名 / 无线别 / 仅泛词「高达」时保留底盘编号（MB 专属英文机名见下方 166 用例）
       ['RG 1/144 RX-93 彩透', 'RG RX-93 彩透'],
       ['RG 1/144 RX-93 高达 钛电镀', 'RG RX-93 高达 钛电镀'],
       ['RX-93 牛高达 彩透', 'RX-93 牛高达 彩透'],
@@ -1825,7 +1824,7 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
       ['PG 1/60 PG15 RX-0 独角兽高达', 'PG 独角兽高达'],
       ['PG 1/60 RX-0 独角兽高达 BANDE DESSINEE Ver. [中国红Ver.]', 'PG 独角兽高达 BD 中国红'],
       ['MGSD ZGMF-X10A 自由高达', 'MGSD 自由高达'],
-      ['METAL BUILD GAT-X105 翔翼型强袭高达', 'METAL BUILD 翔翼型强袭高达'],
+      ['METAL BUILD GAT-X105 翔翼型强袭高达', 'METAL BUILD 空装强袭高达'],
       ['METAL BUILD ARX-8 烈焰魔剑 Ver.IV', 'METAL BUILD ARX-8 烈焰魔剑 Ver.IV'],
       ['METAL ROBOT魂 ZGMF-X10A 自由高达', 'METAL ROBOT魂 自由高达'],
       ['METAL ROBOT魂 正义高达 真实配色ver.', 'METAL ROBOT魂 正义高达 真实配色'],
@@ -1853,6 +1852,39 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
       deriveTaobaoBackfillKeyword({ name: 'RG AV-98Plus(英格拉姆·Plus)' }),
       'RG AV-98Plus 英格拉姆 Plus',
     );
+  });
+
+  it('optimizes METAL BUILD 0-raw Taobao keywords across all 3 builders without impacting RG/PG/MG (166 #20-#21)', () => {
+    const mbKeywordCases = [
+      // Item 20 (MB 163 0-raw)
+      ['METAL BUILD 雪崩能天使高达（Avalanche）', 'METAL BUILD 雪崩能天使高达'],
+      ['METAL BUILD 强袭自由高达 光翼套装', 'METAL BUILD 强袭自由高达 光翼'],
+      ['METAL BUILD 异端高达金色机.天.蜜娜', 'METAL BUILD 金异端 天蜜娜'],
+      ['METAL BUILD 异端高达红色机用飞行背包', 'METAL BUILD 红异端 飞行背包'],
+      // Item 21 (MB 165 0-raw)
+      ['METAL BUILD 异端高达蓝色机', 'METAL BUILD 蓝异端'],
+      ['METAL BUILD 00高达七剑型G', 'METAL BUILD 00高达七剑G'],
+      ['METAL BUILD GNT-0000 00 QAN[T]', 'METAL BUILD 量子型00'],
+      ['METAL BUILD ARX-7 Arbalest Ver.IV', 'METAL BUILD ARX-7 强弩'],
+      ['METAL BUILD 魔神Z INFINITY Ver.', 'METAL BUILD 魔神Z'],
+      ['METAL BUILD 大魔神 INFINITY Ver.', 'METAL BUILD 大魔神'],
+      ['METAL BUILD GAT-X105 翔翼型强袭高达', 'METAL BUILD 空装强袭高达'],
+      ['METAL BUILD F91高达 Chronicle White Ver. + MSV 扩充武裝', 'METAL BUILD F91 白色编年史'],
+      ['METAL BUILD 异端高达金色机天米娜 天空的皇女ver.', 'METAL BUILD 金异端 天空皇女'],
+      // 繁简归一化与拼装线隔离保护
+      ['RG 1/144 MBF-P03 异端高达蓝色机 珍珠电镀Ver.', 'RG 异端高达蓝色机 珍珠电镀'],
+      ['METAL BUILD 异端高达红色机改', 'METAL BUILD 异端高达红色机改'],
+    ];
+
+    for (const [rawName, expected] of mbKeywordCases) {
+      assert.equal(buildSearchKeyword({ name: rawName }), expected, `CLI builder: ${rawName}`);
+      assert.equal(buildDiscoverKeyword(rawName), expected, `SnapshotsService builder: ${rawName}`);
+      assert.equal(
+        deriveTaobaoBackfillKeyword({ name: rawName }),
+        expected,
+        `Backfill builder: ${rawName}`,
+      );
+    }
   });
 
   it('supports --platform taobao / pdd single-platform isolation mode and rejects conflicting overrides (151 #23)', async () => {

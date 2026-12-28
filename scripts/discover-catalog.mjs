@@ -63,6 +63,19 @@ const CHINESE_EDITION_ORAL_REPLACEMENTS = [
     '$1',
   ],
 ];
+const MB_KEYWORD_ORAL_REPLACEMENTS = [
+  [/\bGNT-0000\s+00\s+QAN\s*T\b/gi, '量子型00'],
+  [/\bARX-7\s+Arbalest\s+Ver\.?\s*IV\b/gi, 'ARX-7 强弩'],
+  [/\bINFINITY\s+Ver\.?(?=\s|$)/gi, ''],
+  [/F-?91高达\s+Chronicle\s+White(?:\s+Ver\.?)?\s+MSV\s+扩充武装/gi, 'F91 白色编年史'],
+  [/异端高达金色机\s*天\s*蜜娜/g, '金异端 天蜜娜'],
+  [/异端高达金色机天米娜\s+天空的皇女(?:\s*ver\.?)?/gi, '金异端 天空皇女'],
+  [/异端高达红色机用飞行背包/g, '红异端 飞行背包'],
+  [/异端高达蓝色机(?=\s|$)/g, '蓝异端'],
+  [/00高达七剑型G/gi, '00高达七剑G'],
+  [/翔翼型强袭高达/g, '空装强袭高达'],
+  [/光翼套装(?=\s|$)/g, '光翼'],
+];
 const BOX_SET_KEYWORD_REGEX = /(?:端盒|整盒|整端)/;
 const BOX_SET_VERBOSE_PREFIX_REGEX = /^THE\s+MONSTERS\s+/i;
 const BOX_SET_VERBOSE_SUFFIX_REGEX = /(?:搪胶(?:脸|毛绒)?|毛绒)(?:系列)?盲盒$/;
@@ -79,7 +92,7 @@ const ROMAN_NUMERAL_MAP = {
   ⅴ: 'v',
 };
 const CORE_PARENTHETICAL_REGEX =
-  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|AVALANCHE|动画配色|出厂配色|VER\.|式样|样式)/i;
+  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|动画配色|出厂配色|VER\.|式样|样式)/i;
 const NOISE_PARENTHETICAL_REGEX =
   /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|限定版|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
 const COMPOUND_MODEL_CODE_REGEX =
@@ -176,6 +189,13 @@ export function sanitizeCliError(raw, maxLength = 120) {
 function normalizeSpecialCharsForKeyword(text) {
   let result = text
     .replace(/[“”‘’"]/g, '')
+    .replace(/武裝/g, '武装')
+    .replace(/裝備/g, '装备')
+    .replace(/裝/g, '装')
+    .replace(/機動/g, '机动')
+    .replace(/戰士/g, '战士')
+    .replace(/鋼彈/g, '高达')
+    .replace(/(?<=[\u4e00-\u9fa5])\.(?=[\u4e00-\u9fa5])/g, ' ')
     .replace(/RX-93-?[νΝ]-?2/gi, 'RX-93-v2')
     .replace(/Hi-?[νΝ](?=高达|敢达|$|\s|[（(【[])/gi, '海牛')
     .replace(/[νΝ]/g, '牛')
@@ -217,6 +237,12 @@ function compactOverlongKeyword(text) {
     work = work.replace(pattern, replacement);
   }
   work = work.replace(/\s+/g, ' ').trim();
+  if (/^METAL\s+BUILD\b/i.test(work)) {
+    for (const [pattern, replacement] of MB_KEYWORD_ORAL_REPLACEMENTS) {
+      work = work.replace(pattern, replacement);
+    }
+    work = work.replace(/\s+/g, ' ').trim();
+  }
 
   const cjkCount = (work.match(/[\u4e00-\u9fa5]/g) ?? []).length;
   if (cjkCount >= 4) {

@@ -2157,11 +2157,11 @@ describe('offer-matcher pure functions', () => {
       assert.equal(reissueRes.productId, target.productId);
     }
 
-    // 校验单盒官方 SKU 归并路由：R2/R1+R2 -> MB 能天使 R1；R3 -> MB 能天使（Exia & R3）；30周年豪华版 -> SHF 迪迦 30周年纪念版
+    // 校验单盒官方 SKU 归并路由：R2/R1+R2 -> MB 能天使 R1；30周年豪华版 -> SHF 迪迦 30周年纪念版
+    // （任务 166 Item 2 起，R3 与普通版 MB 能天使硬隔离，不再落入普通版）
     const alignedRouteCases = [
       ['万代 BANDAI METAL BUILD MB R1 R2 能天使 Exia 高达OO 战损现货', 'METAL BUILD 能天使高达 R1'],
       ['万代 METAL BUILD 能天使高达 GN-001 R2 现货', 'METAL BUILD 能天使高达 R1'],
-      ['万代 METAL BUILD MB 高达OO EIXA R3 能天使 初版 再版 全新现货', 'METAL BUILD 能天使高达'],
       [
         '全新 万代 真骨雕 SHF 迪迦奥特曼 TIGA 复合型 30周年豪华版',
         'SHF 迪迦奥特曼（复合型）30周年纪念版',
@@ -2176,6 +2176,14 @@ describe('offer-matcher pure functions', () => {
       );
       assert.equal(cls.productId, byName(expectedName).productId);
     }
+    const r3Blocked = classifyOffer(
+      makeOffer({ title: '万代 METAL BUILD MB 高达OO EIXA R3 能天使 初版 再版 全新现货' }),
+      fullCatalogPool,
+      'ok',
+      policy,
+    );
+    assert.equal(r3Blocked.confidence, 'UNMATCHED');
+    assert.equal(r3Blocked.reason, 'all_vetoed');
 
     // 拆分 SKU 兄弟交叉否决检查（官方单盒 SKU 间严格互斥）
     const crossVetoGroups = [
@@ -5849,6 +5857,924 @@ describe('offer-matcher pure functions', () => {
         policy,
       ).productId,
       'rg-shining',
+    );
+  });
+
+  it('consolidates 21 METAL BUILD rules without regressing model kit lines (166)', () => {
+    const makeMbProduct = (overrides) =>
+      extractProductSignals({
+        category: 'GUNDAM',
+        barcode: null,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+        series: 'METAL BUILD',
+        modelCode: null,
+        ...overrides,
+      });
+
+    const mbPool = [
+      makeMbProduct({
+        id: 'mb-sf',
+        name: 'METAL BUILD 强袭自由高达',
+        modelCode: 'ZGMF-X20A',
+        officialPriceCents: 113498,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-sf-revival',
+        name: 'METAL BUILD 强袭自由高达 ＜REVIVAL版＞',
+        modelCode: 'ZGMF-X20A',
+        officialPriceCents: 158897,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-sf-2024',
+        name: 'METAL BUILD 强袭自由高达[METAL BUILD FESTIVAL 2024]',
+        modelCode: 'ZGMF-X20A',
+        officialPriceCents: 158897,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-sf-soul-blue',
+        name: 'METAL BUILD 强袭自由高达 SOUL BLUE Ver.',
+        modelCode: 'ZGMF-X20A',
+        officialPriceCents: 113498,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-sf-wings',
+        name: 'METAL BUILD 强袭自由高达 光翼套装',
+        series: 'METAL BUILD 扩展装备',
+        modelCode: 'ZGMF-X20A',
+        officialPriceCents: 31779,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-sf-sb-wings',
+        name: 'METAL BUILD 强袭自由高达 SOUL BLUE 光翼',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 31779,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-exia-base',
+        name: 'METAL BUILD 能天使高达',
+        modelCode: 'GN-001',
+        officialPriceCents: 68099,
+        aliases: {
+          v: 2,
+          source: { subCategory: '普通版' },
+          gundam: {
+            grade: 'METAL_BUILD',
+            variantKey: null,
+            acceptedVariantKeys: [null, 'REPAIR_3'],
+          },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-exia-r1',
+        name: 'METAL BUILD 能天使高达 R1',
+        modelCode: 'GN-001RE',
+        officialPriceCents: 62651,
+        aliases: {
+          v: 2,
+          source: { subCategory: '普通版' },
+          gundam: {
+            grade: 'METAL_BUILD',
+            variantKey: 'REPAIR_1',
+            acceptedVariantKeys: ['REPAIR_1', 'REPAIR_2', 'REPAIR_1+REPAIR_2'],
+          },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-exia-devise',
+        name: 'METAL BUILD 能天使高达 概念型（Devise）',
+        modelCode: 'GN-001',
+        officialPriceCents: 90798,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-exia-store',
+        name: 'METAL BUILD 能天使高达 -STORE LIMITED EDITION-',
+        modelCode: 'GN-001',
+        officialPriceCents: 113498,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-gn-arms-e',
+        name: 'METAL BUILD GNR-001E GN ARMS TYPE-E(GN装甲E型)',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 240616,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-gn-arms-d',
+        name: 'METAL BUILD GN ARMS TYPE-D 配件套装',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 99878,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-gn-sword2-blaster',
+        name: 'METAL BUILD GN剑II爆裂步枪',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 15890,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-00-7s',
+        name: 'METAL BUILD 00七剑高达',
+        officialPriceCents: 63559,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-00-7sg',
+        name: 'METAL BUILD 00高达七剑型G',
+        officialPriceCents: 86258,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-00r-tamashii',
+        name: 'METAL BUILD TAMASHII 会场限定 00 Gundam Trans-AM Raiser',
+        officialPriceCents: 81719,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-arx8',
+        name: 'METAL BUILD ARX-8 烈焰魔剑',
+        modelCode: 'ARX-8',
+        officialPriceCents: 77179,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-arx8-v4',
+        name: 'METAL BUILD ARX-8 烈焰魔剑 Ver.IV',
+        modelCode: 'ARX-8',
+        officialPriceCents: 86258,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-arx8-arbalest',
+        name: 'METAL BUILD 烈焰魔剑 强弩参考配色',
+        officialPriceCents: 104418,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-red-base',
+        name: 'METAL BUILD 异端高达红色机',
+        modelCode: 'MBF-P02',
+        officialPriceCents: 81719,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-red-kai-alt',
+        name: 'METAL BUILD 异端高达红色机改',
+        officialPriceCents: 113498,
+        aliases: {
+          v: 2,
+          names: ['MB 异端高达红色机 改 Alternative强袭ver.', 'MB红异端改'],
+          source: { subCategory: '普通版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-red-kai-lim',
+        name: 'METAL BUILD 异端高达红色机·改',
+        officialPriceCents: 104418,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-red-flight',
+        name: 'METAL BUILD 异端高达红色机用飞行背包',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 22700,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '普通版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-alt-flight',
+        name: 'METAL BUILD 飞行背包配件套装(Alternative强袭Ver)',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 29509,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-powered-red',
+        name: 'METAL BUILD 异端高达红色机用配件 POWERED RED & 150菊一文字',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 90798,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-blue-base',
+        name: 'METAL BUILD 异端高达蓝色机',
+        modelCode: 'MBF-P03',
+        officialPriceCents: 104418,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-blue-2r',
+        name: 'METAL BUILD 异端高达蓝色机二型R',
+        modelCode: 'MBF-P03R',
+        officialPriceCents: 113498,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-blue-lim',
+        name: 'METAL BUILD 异端高达蓝色机（限定版）',
+        modelCode: 'MBF-P03',
+        officialPriceCents: 181597,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-gold-base',
+        name: 'METAL BUILD 异端高达金色机(Alternative Strike Ver.)',
+        modelCode: 'MBF-P01',
+        officialPriceCents: 108958,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-rouge-gs',
+        name: 'METAL BUILD 嫣红强袭高达 斩舰刀装备型',
+        modelCode: 'MBF-02',
+        officialPriceCents: 122578,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-freedom',
+        name: 'METAL BUILD 自由高达',
+        modelCode: 'ZGMF-X10A',
+        officialPriceCents: 68099,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-freedom-2012',
+        name: 'METAL BUILD TAMASHII 2012会场限定 自由高达',
+        modelCode: 'ZGMF-X10A',
+        officialPriceCents: 81719,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-freedom-c2',
+        name: 'METAL BUILD 自由高达 CONCEPT 2',
+        modelCode: 'ZGMF-X10A',
+        officialPriceCents: 108958,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-freedom-snow',
+        name: 'METAL BUILD 自由高达 CONCEPT 2 SNOW SPARKLE Ver.',
+        modelCode: 'ZGMF-X10A',
+        officialPriceCents: 127118,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-destiny',
+        name: 'METAL BUILD 命运高达',
+        modelCode: 'ZGMF-X42S',
+        officialPriceCents: 77179,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-destiny-sr',
+        name: 'METAL BUILD 命运高达 SOUL RED Ver.',
+        modelCode: 'ZGMF-X42S',
+        officialPriceCents: 104418,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-destiny-fp2024',
+        name: 'METAL BUILD 命运高达(FULL PACKAGE)',
+        modelCode: 'ZGMF-X42S',
+        officialPriceCents: 158897,
+        aliases: {
+          v: 2,
+          source: { csvLine: 2859, subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-x1',
+        name: 'METAL BUILD 海盗高达X1',
+        modelCode: 'XM-X1',
+        officialPriceCents: 99878,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-x1-fc',
+        name: 'METAL BUILD 海盗高达X1 全覆式',
+        modelCode: 'XM-X1',
+        officialPriceCents: 136198,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-x1-patchwork',
+        name: 'METAL BUILD 海盗高达X1(拼凑型)',
+        modelCode: 'XM-X1',
+        officialPriceCents: 108958,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-x1-hc',
+        name: 'METAL BUILD 海盗高达X1 半覆式 (金凯度搭乘式样)',
+        modelCode: 'XM-X1',
+        officialPriceCents: 181597,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-f91',
+        name: 'METAL BUILD 高达F91',
+        officialPriceCents: 86258,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-f91-msv',
+        name: 'METAL BUILD 高达F91 MSV 配件包SET',
+        series: 'METAL BUILD 扩展装备',
+        officialPriceCents: 31779,
+        aliases: {
+          v: 2,
+          classification: 'EXPANSION_PACK',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+      makeMbProduct({
+        id: 'mb-f91-cw',
+        name: 'METAL BUILD F91高达 Chronicle White Ver. + MSV 扩充武裝',
+        officialPriceCents: 131658,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-f91-harrison',
+        name: 'METAL BUILD 高达F-91哈里逊机',
+        officialPriceCents: 95338,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva01',
+        name: 'METAL BUILD EVA 初号机',
+        officialPriceCents: 99878,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva01-30th',
+        name: 'METAL BUILD EVA初号机 30th & 盖乌斯之枪',
+        officialPriceCents: 145277,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva01-2020',
+        name: 'METAL BUILD EVA初号机 2020 Ver.',
+        officialPriceCents: 118038,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva01-store',
+        name: 'METAL BUILD EVA 初号机 -STORE LIMITED EDITION-',
+        officialPriceCents: 99878,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva01-50th',
+        name: 'METAL BUILD EVA初号机 超合金50周年限定版',
+        officialPriceCents: 181597,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva02',
+        name: 'METAL BUILD EVA 2号机',
+        officialPriceCents: 99878,
+        aliases: { v: 2, source: { subCategory: '普通版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva02-30th',
+        name: 'METAL BUILD EVA2号机 30th & 卡西乌斯之枪',
+        officialPriceCents: 145277,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-eva02-2020',
+        name: 'METAL BUILD EVA二号机 2020 Ver.',
+        officialPriceCents: 108958,
+        aliases: { v: 2, source: { subCategory: '限定版' }, gundam: { grade: 'METAL_BUILD' } },
+      }),
+      makeMbProduct({
+        id: 'mb-ryujinmaru-35th',
+        name: 'METAL BUILD DRAGON SCALE 龙神丸(35周年版)',
+        series: 'METAL BUILD DRAGON SCALE',
+        officialPriceCents: 108958,
+        aliases: {
+          v: 2,
+          source: { subCategory: 'DRAGON SCALE' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+      }),
+    ];
+
+    // Item 1: MB 非 1/100 比例硬拦截
+    const non100Res = classifyOffer(
+      makeOffer({ title: '命运1/72 合金骨架 METAL BUILD 命运高达A01合金成品1/72' }),
+      mbPool,
+      'ok',
+      policy,
+    );
+    assert.equal(non100Res.confidence, 'AMBIGUOUS');
+    assert.equal(non100Res.reason, 'title_internal_conflict');
+
+    // Item 2: R3 / 2025TNS 不得串入普通版能天使高达，同时 R1/R2 仍归属 R1
+    for (const r3Title of [
+      '万代 METAL BUILD MB 高达OO EIXA R3 能天使 初版 再版 全新现货',
+      '现货 万代 METAL BUILD MB 高达00 能天使R3 2025TNS合金成品全新',
+    ]) {
+      const res = classifyOffer(makeOffer({ title: r3Title }), mbPool, 'ok', policy);
+      assert.equal(res.confidence, 'UNMATCHED');
+      assert.equal(res.reason, 'all_vetoed');
+    }
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 BANDAI METAL BUILD MB R1 R2 能天使 Exia 高达OO 战损现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-exia-r1',
+    );
+
+    // Item 3 & 12: 飞行包反向隔离本体，双机通用飞行背包精准命中 Alternative强袭Ver
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 METAL BUILD MB 红异端 红迷惘 背包 飞行包 初版 拼装模型' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-red-flight',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 日版 模型魂限定 METALBUILD MB 红异端 强袭高达 飞行背包' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-alt-flight',
+    );
+
+    // Item 4: 海盗高达 X1 变体硬隔离（普通版 / 全覆式 / 拼凑型）
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '正版 万代 METAL BUILD MB海盗高达X1 FULLCLOTH 全装备 FC 有货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-x1-fc',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代魂 PB METAL BUILD MB 全装甲 全武装 海盗 高达 X1 FC 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-x1-fc',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本Bandai/万代 METAL BUILD 海盗高达 X1 复活的海贼 合金 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-x1-patchwork',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 MB 魂限定 METAL BUILD 海盗高达X1 拼凑型 复活的海贼' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-x1-patchwork',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 MB METAL BUILD 超合金 机动战士高达 海盗 高达 X1' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-x1',
+    );
+
+    // Item 6: 强袭自由 2026/重生版 隔离初版；猩猩臂+巨剑 隔离普通红异端
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '有货 万代 METAL BUILD 强袭自由高达 2026合金成品' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-sf-revival',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日版 万代 MB 魂会场 METAL BUILD SF 强袭自由高达 强自 重生版' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-sf-revival',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 METAL BUILD MB 猩猩臂 红异端 巨剑 高达 成品' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-powered-red',
+    );
+
+    // Item 7 & 8: METAL BUILD + 超合金 / 超合金50周年 放行，但 超合金ANIMA 与 非MB 仍拦截
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 METAL BUILD MB 高达00 DEVISE 能天使 超合金 概念型' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-exia-devise',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 MB 初号机 超合金50周年 CTM EVA METAL BUILD 全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva01-50th',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '超合金ANIMA SUPER EVA初号机魂限定武器塔万代 METAL BUILD 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).reason,
+      'title_internal_conflict',
+    );
+
+    // Item 9: 00七剑 vs 七剑型G、ARX-8 烈焰魔剑 vs Ver.IV 消歧
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代METAL BUILD MB 00R七剑高达 初版 全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-00-7s',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代超合金 METAL BUILD GN-000GNHW/7SG 00高达 七剑装备' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-00-7sg',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【正版手办】万代 METAL BUILD ARX-8 烈焰魔剑 Ver.IV' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-arx8-v4',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD MB 全金属狂潮 ARX-8 烈焰魔剑 再版 全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-arx8',
+    );
+
+    // Item 10 & 18: EVA 初号机普通版 / 30周年(30th) / 2020 Ver. / 50周年 严格区分
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD MB EVA 初号机 新世纪福音战士 日版现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva01',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代现货 METAL BUILD MB 初号机 盖乌斯之枪 EVA 30周年全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva01-30th',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 魂限定 METAL BUILD MB 初号机 EVA 2020 朗基努斯之枪 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva01-2020',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 MB METAL BUILD EVA 2号 二号机 卡西乌斯之枪 30周年' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-eva02-30th',
+    );
+
+    // Item 11 & 17: 会场限定 / SOUL RED / SOUL BLUE / FESTIVAL 2024 / CONCEPT 2 / 雪耀 / 棱镜外套 / 红异端改 2.0 / 猩猩臂配件包
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 魂限定 METAL BUILD MB 强袭自由高达 2024 再版 日版 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-sf-2024',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 Metal Build MB Strike Freedom 强袭自由高达 日版魂蓝现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-sf-soul-blue',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代METAL BUILD MB DESTINY命运高达魂红2020会场限定光翼 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-destiny-sr',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 METAL BUILD MB 魂红 命运 2020会场限定 带光翼 高达' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-destiny-sr',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮Bandai 高达模型 METAL BUILD FESTIVAL 2024 命运高达' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-destiny-fp2024',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮Metal Build 自由高达 概念2 模型万代' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-freedom-c2',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 Metal Build MB 自由高达 2.0 Concept2 SEED 合金成品' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-freedom-c2',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD MB雪耀自由2.0高达 全新 未拆封 盒装 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-freedom-snow',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【日本直邮】METAL BUILD 自由高达 棱镜外套Ver. 手办万代' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-freedom-2012',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 现货 METAL BUILD MB 红异端高达 红色机改 红异端改 2.0' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-red-kai-alt',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 MB METAL BUILD 异端高达红色机改 红异端改2.0猩猩臂配件包' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-powered-red',
+    );
+
+    // Item 13 & 14: 纯光翼官价锚定放行 + MB 早期绝版/高溢价上限（6x/8x）且继续拦截 ¥9999 占位天价
+    const sfWingsProd = mbPool.find((p) => p.productId === 'mb-sf-wings');
+    assert.equal(applyPriceGuard(42000, 31779, 100000, true, policy, sfWingsProd), 'ok');
+    assert.equal(applyPriceGuard(8000, 31779, 100000, true, policy, sfWingsProd), 'price_outlier');
+
+    const exiaR1Prod = mbPool.find((p) => p.productId === 'mb-exia-r1');
+    assert.equal(applyPriceGuard(212500, 62651, null, false, policy, exiaR1Prod), 'ok');
+
+    const soulBlueProd = mbPool.find((p) => p.productId === 'mb-sf-soul-blue');
+    assert.equal(applyPriceGuard(788000, 113498, null, true, policy, soulBlueProd), 'ok');
+
+    const eva02_2020Prod = mbPool.find((p) => p.productId === 'mb-eva02-2020');
+    assert.equal(
+      applyPriceGuard(999900, 108958, null, true, policy, eva02_2020Prod),
+      'price_outlier',
+    );
+
+    // Item 15, 16, 19: TNT限定 / 强弩配色 / 马甲E/D / GN剑II爆裂步枪 / F-91 / MSV可选套装 / 金异端 / 蓝异端CTM / 嫣红斩舰装备 / 三红00R
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 TNT限定 METAL BUILD MB 能天使 高达00 EXIA 成品模型 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-exia-store',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 魂限 Metal Build MB ARX-8 烈焰魔剑 强弩配色 全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-arx8-arbalest',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: 'BANDAI 万代 METAL BUILD MB 高达00能天使 GN装甲 马甲E EXIA' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-gn-arms-e',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 METAL BUILD MB 高达OO GN装甲 马甲D TYPE-D背包 全新' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-gn-arms-d',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】魂限定 METAL BUILD MB GN SWORD II BLASTER OO 七剑 配件包' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-gn-sword2-blaster',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 魂限定 METAL BUILD MB 高达00 七剑 GN剑 II 武器配件包' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-gn-sword2-blaster',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮Metal Build 高达F91 MSV可选套装 模型万代' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-f91-msv',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 METAL BUILD MB高达F91 重武装加农炮 30周年成品模型' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-f91-cw',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL BUILD MB 高达F91 蓝色 哈里逊机 会场限定 全新现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-f91-harrison',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '正品万代 MB 异端高达金色机 MBF-P01金异端 SEED 合金成品 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-gold-base',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 CTM限定 METAL BUILD MB 蓝异端 高达SEED 全装备 新规 现货' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-blue-lim',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代现货限定METALBUILD嫣红MB强袭斩舰装备正版高达' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-rouge-gs',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货万代METAL BUILD MB三红00R 2021会场限定 正品 高达' }),
+        mbPool,
+        'ok',
+        policy,
+      ).productId,
+      'mb-00r-tamashii',
     );
   });
 });

@@ -300,6 +300,44 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safeContains: ['非SUPA'],
   },
   { keyword: '大班', reason: 'bootleg:daban', safeContains: ['非大班'] },
+  {
+    pattern: /(?<![A-Z0-9])MCSHOW(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_mcshow',
+    safeContains: ['非MCSHOW', '不是MCSHOW'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])MOSHOW(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_moshow',
+    safeContains: ['非MOSHOW', '不是MOSHOW'],
+  },
+  { keyword: '模寿', reason: 'bootleg:third_party_moshow', safeContains: ['非模寿'] },
+  {
+    pattern: /(?<![A-Z0-9])THREEZERO(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_threezero',
+    safeContains: ['非THREEZERO', '不是THREEZERO'],
+  },
+  { keyword: '橘猫工业', reason: 'bootleg:third_party_orange_cat', safeContains: ['非橘猫工业'] },
+  { keyword: '创模玩', reason: 'bootleg:third_party_chuangmowan', safeContains: ['非创模玩'] },
+  {
+    pattern: /(?:共鸣\s*GONG|(?<![A-Z0-9])GONG\s*共鸣)/gi,
+    reason: 'bootleg:third_party_gong',
+    safeContains: ['非共鸣GONG'],
+  },
+  { keyword: '钢魔像', reason: 'bootleg:metal_puzzle', safeContains: ['非钢魔像'] },
+  { keyword: '狂模', reason: 'bootleg:metal_puzzle', safeContains: ['非狂模'] },
+  { keyword: '金属拼图', reason: 'non_body:metal_puzzle', safeContains: ['非金属拼图'] },
+  {
+    pattern: /3D\s*立体(?:手工)?拼图|立体手工拼图/gi,
+    reason: 'non_body:metal_puzzle',
+    safeContains: ['非拼图'],
+  },
+  {
+    pattern: /3D\s*打印白模/gi,
+    reason: 'non_body:unpainted_resin',
+    safeContains: ['非白模'],
+  },
+  { keyword: '金属徽章', reason: 'non_body:badge_merch', safeContains: ['非徽章'] },
+  { keyword: '胸针', reason: 'non_body:badge_merch', safeContains: ['非胸针'] },
   { keyword: '星辉模玩', reason: 'bootleg:xinghui', safeContains: ['非星辉模玩'] },
   { keyword: '铁血科技', reason: 'bootleg:tiexue_tech', safeContains: ['非铁血科技'] },
   { keyword: '四海模型', reason: 'bootleg:sihai', safeContains: ['非四海模型'] },
@@ -522,6 +560,26 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   },
   { keyword: '免拼装', reason: 'custom:commission', safeContains: ['非免拼装'] },
   { keyword: '免拼成品', reason: 'custom:commission', safeContains: ['非免拼成品'] },
+  // 二手 / 中古 / 拆摆等非全新商品过滤（严防误伤「全新未拆封」与盲盒「拆盒未拆袋」）
+  { keyword: '二手', reason: 'used:secondhand', safeContains: ['非二手', '不是二手'] },
+  { keyword: '中古', reason: 'used:secondhand', safeContains: ['非中古', '不是中古'] },
+  {
+    keyword: '拆摆',
+    reason: 'used:opened',
+    safeContains: ['非拆摆', '未拆摆', '无拆摆', '不是拆摆'],
+  },
+  {
+    keyword: '拆检',
+    reason: 'used:opened',
+    safeContains: ['非拆检', '未拆检', '无拆检', '不是拆检'],
+  },
+  {
+    pattern: /(?<![未非无不])(?:已拆封|已开封|拆封过|开封过|仅拆封|仅开封)/g,
+    reason: 'used:opened',
+    safeContains: ['全新未拆封', '全新未开封', '未拆封', '未开封'],
+  },
+  { keyword: '个人闲置', reason: 'used:secondhand', safeContains: ['非个人闲置'] },
+  { keyword: '退坑回血', reason: 'used:secondhand' },
   // 补件 / 缺件 / 非全新类
   {
     keyword: '补件',

@@ -629,4 +629,59 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('万代 METAL BUILD 能天使高达 非MB样式 正品现货'), null);
     assert.equal(checkOfferTitle('万代 RG 1/144 WING 飞翼高达 拼装模型'), null);
   });
+
+  it('blocks third-party MB brands, metal puzzles/merch, and secondhand/opened items without false positives (166)', () => {
+    // Item 1: 国产第三方品牌与跨品类噪音黑名单
+    assert.equal(
+      checkOfferTitle('MCSHOW 命运1/72 合金骨架 METAL BUILD 命运高达A01合金成品1/72'),
+      'bootleg:third_party_mcshow',
+    );
+    assert.equal(
+      checkOfferTitle('MOSHOW TOYS 模寿 至臻X级 战国魔神豪将军 可动合金机甲模型现货'),
+      'bootleg:third_party_moshow',
+    );
+    assert.equal(
+      checkOfferTitle('THREEZERO新世纪福音战士EVA 二号机模型全新正版eva手办可动合金'),
+      'bootleg:third_party_threezero',
+    );
+    assert.equal(
+      checkOfferTitle('橘猫工业 WAVE 1/35 全金属狂潮 ARX-8 烈焰魔剑 拼装模型'),
+      'bootleg:third_party_orange_cat',
+    );
+    assert.equal(
+      checkOfferTitle('现货 创模玩 新 福音战士 EVA 初号机 合金机甲 普通版 拼装模型'),
+      'bootleg:third_party_chuangmowan',
+    );
+    assert.equal(
+      checkOfferTitle('共鸣GONG新世纪福音战士初号机合金可动人偶EVA初号机'),
+      'bootleg:third_party_gong',
+    );
+    assert.equal(
+      checkOfferTitle('金属DIY拼装3D立体手工拼图模型 Eva新世纪福音战士-初号机'),
+      'non_body:metal_puzzle',
+    );
+    assert.equal(
+      checkOfferTitle('兽化 二号机 eva 2号机白模3D打印白模 新世纪福音战士模型'),
+      'non_body:unpainted_resin',
+    );
+    assert.equal(
+      checkOfferTitle('正版 新世纪福音战士金属徽章 初号机 胸针零号机'),
+      'non_body:badge_merch',
+    );
+
+    // Item 5: 二手 / 中古 / 拆摆 / 拆检 / 已拆封过滤 + 严防误伤全新未拆封与盲盒拆盒未拆袋
+    assert.equal(checkOfferTitle('二手 万代 MB 雪崩 能天使 高达'), 'used:secondhand');
+    assert.equal(checkOfferTitle('日版中古 万代 METAL BUILD 强袭自由高达'), 'used:secondhand');
+    assert.equal(
+      checkOfferTitle('【万代】 高达 一番赏 Last 珠光白自由高达 半身像 胸像拆摆全配无损'),
+      'used:opened',
+    );
+    assert.equal(checkOfferTitle('万代 METAL BUILD 海盗高达X1 仅拆检全配'), 'used:opened');
+    assert.equal(checkOfferTitle('万代 METAL BUILD 自由高达 已拆封 仅查看'), 'used:opened');
+
+    // 正向安全放行（全新未拆封 / 非二手 / 盲盒拆盒未拆袋）
+    assert.equal(checkOfferTitle('万代 METAL BUILD MB 命运高达 全新未拆封 初版 正品'), null);
+    assert.equal(checkOfferTitle('万代 METAL BUILD MB 雪崩能天使高达 非二手 全新未开封'), null);
+    assert.equal(checkOfferTitle('泡泡玛特 SKULLPANDA 温度系列盲盒 拆盒未拆袋 确认款'), null);
+  });
 });
