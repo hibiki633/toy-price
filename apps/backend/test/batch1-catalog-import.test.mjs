@@ -216,7 +216,7 @@ test('search keyword cleaners strip #01 and PG12 serial prefixes while preservin
   assert.equal(buildSearchKeyword({ name: 'RG 1/144 #01 RX-78-2 高达' }), 'RG RX-78-2 高达');
   assert.equal(
     buildSearchKeyword({ name: 'PG 1/60 PG12 MBF-P02 异端高达红色机' }),
-    'PG MBF-P02 异端高达红色机',
+    'PG 异端高达红色机',
   );
   assert.equal(
     buildSearchKeyword({ name: 'PG 1/60 RX-78-2 高达改造套装#1 透明身体&光剑' }),
@@ -226,7 +226,7 @@ test('search keyword cleaners strip #01 and PG12 serial prefixes while preservin
     buildDiscoverKeyword('RG 1/144 #36 RX-93-ν2 Hi-ν高达（海牛高达）'),
     'RG RX-93-v2 海牛高达',
   );
-  assert.equal(buildDiscoverKeyword('PG 1/60 PG15 RX-0 独角兽高达'), 'PG RX-0 独角兽高达');
+  assert.equal(buildDiscoverKeyword('PG 1/60 PG15 RX-0 独角兽高达'), 'PG 独角兽高达');
   assert.equal(
     deriveTaobaoBackfillKeyword({ id: 'p1', name: 'RG 1/144 #14 强袭自由高达' }),
     'RG 强袭自由高达',

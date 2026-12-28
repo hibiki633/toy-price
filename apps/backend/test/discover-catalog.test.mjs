@@ -1620,14 +1620,14 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
   });
 
   it('normalizes special chars, preserves core parentheticals, simplifies combo keywords, and forwards direct targetProductId under pagination (146 #6/#7/#9)', async () => {
-    // Item 6: 特殊字符规范化与核心括号区分词保留
+    // Item 6: 特殊字符规范化与核心括号区分词保留（155 同步剥离常规纯底盘编号）
     assert.equal(
       buildSearchKeyword({ name: 'PG UNLEASHED 1/60 RX-93 ν高达' }),
-      'PG UNLEASHED RX-93 牛高达',
+      'PG UNLEASHED 牛高达',
     );
     assert.equal(
       buildSearchKeyword({ name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）' }),
-      'PG RX-178 高达MK-II 泰坦斯',
+      'PG 高达MK-II 泰坦斯',
     );
     assert.equal(
       buildSearchKeyword({ name: 'PG 1/60 能天使高达 豪华版（GEP）' }),
@@ -1714,7 +1714,7 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
     );
     assert.equal(
       buildSearchKeyword({ name: 'RG 1/144 RX-93 ν高达[彩色透明版]' }),
-      'RG RX-93 牛高达 彩色透明版',
+      'RG 牛高达 彩透',
     );
     assert.equal(
       buildSearchKeyword({ name: 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]' }),
@@ -1726,27 +1726,24 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
     );
     assert.equal(
       buildSearchKeyword({ name: 'RG 1/144 XXXG-00W0 飞翼高达零式EW&矮星炮 [钛电镀]' }),
-      'RG XXXG-00W0 飞翼高达零式EW 矮星炮 钛电镀',
+      'RG 飞翼高达零式EW 矮星炮 钛电镀',
     );
   });
 
-  it('cleans full-width quotes/brackets, collab hyphens, English edition terms, and overlong prefixes consistently across all 3 builders (151 #17, #20-22)', () => {
+  it('cleans full-width quotes/brackets, collab hyphens, English edition terms, and overlong prefixes consistently across all 3 builders (151 #17, #20-22 & 155)', () => {
     const expectedCases = [
-      ['RG 1/144 XM-X1 海盗高达X1 [Titanium Finish]', 'RG XM-X1 海盗高达X1 钛电镀'],
-      ['RG 1/144 RX-93 ν高达 [Titanium Finish]', 'RG RX-93 牛高达 钛电镀'],
-      ['RG 1/144 MSN-06S 新安洲 METALLIC GLOSS INJECTION', 'RG MSN-06S 新安洲 机械光泽注塑'],
-      ['RG 1/144 RX-0 独角兽高达 BANDE DESSINEE Ver.', 'RG RX-0 独角兽高达 BD'],
-      ['RG 1/144 GN-001 能天使高达 Trans-AM Mode', 'RG GN-001 能天使高达 三红'],
-      ['RG 1/144 ZGMF-X10A 自由高达 EXTRA FINISH Ver.', 'RG ZGMF-X10A 自由高达 电镀'],
-      ['RG 1/144 ZGMF-X20A 强袭自由高达 Clear Ver.', 'RG ZGMF-X20A 强袭自由高达 彩透'],
+      ['RG 1/144 XM-X1 海盗高达X1 [Titanium Finish]', 'RG 海盗高达X1 钛电镀'],
+      ['RG 1/144 RX-93 ν高达 [Titanium Finish]', 'RG 牛高达 钛电镀'],
+      ['RG 1/144 MSN-06S 新安洲 METALLIC GLOSS INJECTION', 'RG 新安洲 机械光泽注塑'],
+      ['RG 1/144 RX-0 独角兽高达 BANDE DESSINEE Ver.', 'RG 独角兽高达 BD'],
+      ['RG 1/144 GN-001 能天使高达 Trans-AM Mode', 'RG 能天使高达 三红'],
+      ['RG 1/144 ZGMF-X10A 自由高达 EXTRA FINISH Ver.', 'RG 自由高达 电镀'],
+      ['RG 1/144 ZGMF-X20A 强袭自由高达 Clear Ver.', 'RG 强袭自由高达 彩透'],
       ['RG 1/144 自由高达 -APEX LEGENDS(TM) 暗码士 Ver.-', 'RG 自由高达 APEX LEGENDS 暗码士 Ver.'],
       ['RG 1/144 独角兽高达【豪华“独角兽模式”包装版】', 'RG 独角兽高达 豪华独角兽模式包装版'],
       ['RG 1/144 #41 拂晓高达(“大鹫”装备)', 'RG 拂晓高达 大鹫装备'],
-      ['RG 1/144 ZGMF-X42S-REVOULTION 海涅专用命运高达 电镀Ver.', 'RG 海涅专用命运高达 电镀Ver.'],
-      [
-        'RG 1/144 GNT-0000/FS 量子型00全刃式 Trans-AM Mode 透明Ver.',
-        'RG 量子型00全刃式 三红 透明Ver.',
-      ],
+      ['RG 1/144 ZGMF-X42S-REVOULTION 海涅专用命运高达 电镀Ver.', 'RG 海涅专用命运高达 电镀'],
+      ['RG 1/144 GNT-0000/FS 量子型00全刃式 Trans-AM Mode 透明Ver.', 'RG 量子型00全刃式 三红 透明'],
       [
         'RG 1/144 RX-0[N] 独角兽高达2号机 报丧女妖·命运女神 ［毁灭模式］Ver.TWC 发光不可动版',
         'RG 独角兽高达2号机 报丧女妖 命运女神 Ver.TWC 发光不可动版',
@@ -1766,6 +1763,91 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
         `Backfill builder: ${rawName}`,
       );
     }
+  });
+
+  it('optimizes short chassis stripping with guardrails, Chinese edition oralization, version protection, and X-1 normalization across all 3 builders (155)', () => {
+    const cases = [
+      // 1. 常规短型号剥离（同时具备线别 + 可识别中文机体名，不再受长度 > 30 限制）
+      ['RG 1/144 RX-0 完美独角兽高达', 'RG 完美独角兽高达'],
+      ['RG 1/144 MBF-02 嫣红强袭高达 Grand Slam装备型', 'RG 嫣红强袭高达 Grand Slam装备型'],
+      ['RG 1/144 MS-06F 扎古II 实战配色', 'RG 扎古II 实战配色'],
+      ['RG 1/144 MSZ-006 Z高达 透明Ver', 'RG Z高达 透明'],
+      ['RG 1/144 XXXG-00W0 零式飞翼高达 EW 珍珠色Ver.', 'RG 零式飞翼高达 EW 珍珠色'],
+      ['RG 1/144 MBF-P02 异端高达红色机 珍珠电镀Ver.', 'RG 异端高达红色机 珍珠电镀'],
+      ['RG 1/144 MBF-P03 异端高达蓝色机 珍珠电镀Ver.', 'RG 异端高达蓝色机 珍珠电镀'],
+
+      // 2. 无可识别中文机体名 / 无线别 / 仅泛词「高达」时保留底盘编号
+      ['METAL BUILD GNT-0000 00 QAN[T]', 'METAL BUILD GNT-0000 00 QAN T'],
+      ['RG 1/144 RX-93 彩透', 'RG RX-93 彩透'],
+      ['RG 1/144 RX-93 高达 钛电镀', 'RG RX-93 高达 钛电镀'],
+      ['RX-93 牛高达 彩透', 'RX-93 牛高达 彩透'],
+      ['PG 1/60 RX-78-3', 'PG RX-78-3'],
+      ['RG 1/144 XM-X2 海盗高达', 'RG XM-X2 海盗高达'],
+
+      // 3. 强区分型号与非高达依赖编号防误剥
+      ['RG 1/144 RX-93ff ν高达', 'RG RX-93ff 牛高达'],
+      ['RG 1/144 MSN-04FF 沙扎比', 'RG MSN-04FF 沙扎比'],
+      [
+        'RG 1/144 MSZ-006-3 Z高达3号机 初期检证型Ver.GFT',
+        'RG MSZ-006-3 Z高达3号机 初期检证型Ver.GFT',
+      ],
+      ['RG 1/144 GN-001REII 能天使高达 R2', 'RG GN-001REII 能天使高达 R2'],
+      ['RG 1/144 FA-93HWS ν高达HWS', 'RG FA-93HWS 牛高达HWS'],
+      ['RG AV-98 英格拉姆', 'RG AV-98 英格拉姆'],
+      ['RG 1/144 RX-78-2 高达 透明Ver.', 'RG RX-78-2 高达 透明'],
+      ['PG 1/60 MS-06S 扎古II Mastermind Japan Ver.', 'PG MS-06S 扎古II Mastermind Japan Ver.'],
+
+      // 4. 中文限定后缀口语化与真实版本/联名标识显式保护
+      ['RG 1/144 RX-93 ν高达[彩色透明版]', 'RG 牛高达 彩透'],
+      ['RG 1/144 MSN-06S 新安洲 彩色透明Ver.', 'RG 新安洲 彩透'],
+      ['MGSD 自由高达 [彩色透明]', 'MGSD 自由高达 彩透'],
+      ['RG 1/144 GN-0000+GNR-010 00 RAISER Trans-AM 透明Ver.', 'RG 00 RAISER 三红 透明'],
+      ['MG 1/100 自由高达 Ver.2.0', 'MG 自由高达 Ver.2.0'],
+      ['MG 1/100 自由高达 Ver.1.0', 'MG 自由高达 Ver.1.0'],
+      ['MG 1/100 沙扎比 Ver.Ka（卡沙）', 'MG 沙扎比 Ver.Ka'],
+      ['RG 1/144 RX-0 独角兽高达 Ver.TWC', 'RG 独角兽高达 Ver.TWC'],
+      ['RG EVA 初号机 彩透联名版 bilibili Ver.', 'RG EVA 初号机 彩透联名版 bilibili Ver.'],
+      [
+        'RG 1/144 RX-0 独角兽高达 全装备 特别纪念联名版 bilibili Ver.',
+        'RG 独角兽高达 全装备 特别纪念联名版 bilibili Ver.',
+      ],
+      ['RG 1/144 RX-78-2 高达 透明 Ver.2.0', 'RG RX-78-2 高达 透明 Ver.2.0'],
+      ['MG 1/100 自由高达 彩色透明 Ver.2.0', 'MG 自由高达 彩透 Ver.2.0'],
+
+      // 5. X-1 -> X1 归一化与跨线别样本（PG / MGSD / METAL BUILD / METAL ROBOT魂 / SHF / 超合金魂）
+      ['RG 1/144 海盗高达 X-1 彩色透明版', 'RG 海盗高达 X1 彩透'],
+      ['METAL BUILD 海盗高达X-0 全覆式', 'METAL BUILD 海盗高达X0 全覆式'],
+      ['PG 1/60 PG15 RX-0 独角兽高达', 'PG 独角兽高达'],
+      ['PG 1/60 RX-0 独角兽高达 BANDE DESSINEE Ver. [中国红Ver.]', 'PG 独角兽高达 BD 中国红'],
+      ['MGSD ZGMF-X10A 自由高达', 'MGSD 自由高达'],
+      ['METAL BUILD GAT-X105 翔翼型强袭高达', 'METAL BUILD 翔翼型强袭高达'],
+      ['METAL BUILD ARX-8 烈焰魔剑 Ver.IV', 'METAL BUILD ARX-8 烈焰魔剑 Ver.IV'],
+      ['METAL ROBOT魂 ZGMF-X10A 自由高达', 'METAL ROBOT魂 自由高达'],
+      ['METAL ROBOT魂 正义高达 真实配色ver.', 'METAL ROBOT魂 正义高达 真实配色'],
+      ['SHF 迪迦奥特曼 空中型', 'SHF 迪迦奥特曼 空中型'],
+      ['超合金魂 GX-111 大魔神（革进）', '超合金魂 GX-111 大魔神'],
+    ];
+
+    for (const [rawName, expected] of cases) {
+      assert.equal(buildSearchKeyword({ name: rawName }), expected, `CLI builder: ${rawName}`);
+      assert.equal(buildDiscoverKeyword(rawName), expected, `SnapshotsService builder: ${rawName}`);
+      assert.equal(
+        deriveTaobaoBackfillKeyword({ name: rawName }),
+        expected,
+        `Backfill builder: ${rawName}`,
+      );
+    }
+
+    // AV-98Plus 含间隔号，三处均完整保留 AV-98Plus 编号
+    assert.equal(
+      buildSearchKeyword({ name: 'RG AV-98Plus(英格拉姆·Plus)' }),
+      'RG AV-98Plus 英格拉姆·Plus',
+    );
+    assert.equal(buildDiscoverKeyword('RG AV-98Plus(英格拉姆·Plus)'), 'RG AV-98Plus 英格拉姆·Plus');
+    assert.equal(
+      deriveTaobaoBackfillKeyword({ name: 'RG AV-98Plus(英格拉姆·Plus)' }),
+      'RG AV-98Plus 英格拉姆 Plus',
+    );
   });
 
   it('supports --platform taobao / pdd single-platform isolation mode and rejects conflicting overrides (151 #23)', async () => {

@@ -60,12 +60,12 @@ describe('SnapshotsService', () => {
       {
         name: 'PG UNLEASHED 1/60 RX-93 ν高达',
         modelCode: 'RX-93',
-        expected: 'PG UNLEASHED RX-93 牛高达',
+        expected: 'PG UNLEASHED 牛高达',
       },
       {
         name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）',
         modelCode: 'RX-178',
-        expected: 'PG RX-178 高达MK-II 泰坦斯',
+        expected: 'PG 高达MK-II 泰坦斯',
       },
       {
         name: 'PG 1/60 能天使高达 豪华版（GEP）',
@@ -196,7 +196,7 @@ describe('SnapshotsService', () => {
       {
         name: 'RG 1/144 RX-93 ν高达[彩色透明版]',
         modelCode: 'RX-93',
-        expected: 'RG RX-93 牛高达 彩色透明版',
+        expected: 'RG 牛高达 彩透',
       },
       {
         name: 'RG 1/144 <机动战士高达SEED> 20周年纪念MS套装[金属色]',

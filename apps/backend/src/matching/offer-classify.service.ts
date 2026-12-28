@@ -71,8 +71,15 @@ const BACKFILL_EDGE_HYPHEN_START_REGEX = /(?:^|\s)-+(?=[^\s-])/g;
 const BACKFILL_EDGE_HYPHEN_END_REGEX = /(?<=[^\s-])-(?=\s|$)/g;
 const BACKFILL_OVERLONG_COMPLEX_MODEL_CODE_REGEX =
   /(?<![A-Z0-9])(?:ZGMF-X42S-REVOULTION|RX-0\[N\]|[A-Z]{2,5}-[A-Z0-9]{2,}\/[A-Z0-9-]{2,}|[A-Z]{2,5}-[A-Z0-9]{6,}\/[A-Z0-9-]+)(?![A-Z0-9])/gi;
-const BACKFILL_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX =
-  /(?<![A-Z0-9])(?:ZGMF-X\d{2}[A-Z]?|XXXG-00W0|XXXG-01W|MSN-0[246]S?|GN-00[12]|GNT-0000|GAT-X105[BE]?|MBF-P0[23]|MBF-02|OZ-00MS2?B?|OZ-13MS|RX-178|RX-0|MSZ-006)(?![A-Z0-9-])/gi;
+const BACKFILL_PLAIN_CHASSIS_MODEL_CODE_REGEX =
+  /(?<![A-Z0-9-/])(?:ZGMF-X\d{2}[A-Z]?|XXXG-00W0|XXXG-01W|MSN-0[246]S?|GN-00[12]|GNT-0000|GAT-X105|MBF-P0[123]|MBF-02|OZ-00MS2?B?|OZ-13MS|RX-178|RX-93|RX-0|MSZ-006|MS-06F|MSM-07|ORB-01)(?![A-Z0-9-/])/gi;
+const BACKFILL_CROSSBONE_CHASSIS_CODE_REGEX = /(?<![A-Z0-9-/])XM-X([0-3])(?![A-Z0-9-/])/gi;
+const BACKFILL_SERIES_LINE_REGEX =
+  /(?:(?<![A-Z0-9])(?:METAL\s*BUILD|METAL\s*ROBOT魂|METAL\s*COMPOSITE|GFFMC|ROBOT魂|PG\s*UNLEASHED|PGU|MGEX|MGSD|HGCE|HGUC|HGAC|HGAW|RG|PG|MG|HG|EG|FM|SD|SHF|FRS|MB)(?![A-Z0-9])|超合金魂|MR魂)/i;
+const BACKFILL_SERIES_LINE_GLOBAL_REGEX =
+  /(?:(?<![A-Z0-9])(?:METAL\s*BUILD|METAL\s*ROBOT魂|METAL\s*COMPOSITE|GFFMC|ROBOT魂|PG\s*UNLEASHED|PGU|MGEX|MGSD|HGCE|HGUC|HGAC|HGAW|RG|PG|MG|HG|EG|FM|SD|SHF|FRS|MB)(?![A-Z0-9])|超合金魂|MR魂)/gi;
+const BACKFILL_GENERIC_EDITION_FOR_MS_CHECK_REGEX =
+  /(?:钛电镀版?|机械光泽注塑版?|光泽注塑版?|特殊涂层版?|特别涂层版?|电镀质感|珍珠电镀|珍珠色版?|电镀版?|金属色版?|实色透明版?|机械透明版?|彩色透明版?|透明配色版?|透明版?|彩透版?|限定版?|特别版?|纪念版?|联名版?|普通版?|豪华版?|海外版?|实战配色|动画配色|出厂配色|配色版?|涂装版?|涂层版?|三红|未启动模式|装甲未启动模式|特效件套装|武器套装|配件套装|扩展套装|改造套装|套装|配件|部件|扩展包)/g;
 const MAX_COMPACT_BACKFILL_KEYWORD_LENGTH = 30;
 const BACKFILL_ENGLISH_EDITION_ZH_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bTITANIUM\s*FINISH\b/gi, '钛电镀'],
@@ -82,6 +89,14 @@ const BACKFILL_ENGLISH_EDITION_ZH_REPLACEMENTS: ReadonlyArray<readonly [RegExp, 
   [/\bEXTRA\s*FINI?SH(?:\s*VER\.?)?(?:版)?/gi, '电镀'],
   [/\bCLEAR\s*COLOR(?:\s*VER\.?)?/gi, '彩透'],
   [/\bCLEAR\s*VER\.?/gi, '彩透'],
+];
+const BACKFILL_CHINESE_EDITION_ORAL_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(?<![A-Z0-9-])X-(\d{1,2})(?![A-Z0-9-])/gi, 'X$1'],
+  [/彩色透明(?:\s*Ver\.?(?![A-Z0-9.])|版)?/gi, '彩透'],
+  [
+    /(珍珠电镀|珍珠色|电镀质感|电镀|特殊涂层|特别涂层|金属色|机械光泽注塑|光泽注塑|透明|真实配色|出厂配色|动画配色|真实比例|中国红)\s*Ver\.?(?![A-Z0-9.])/gi,
+    '$1',
+  ],
 ];
 const KEYWORD_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
   Ⅰ: 'I',
@@ -119,8 +134,40 @@ function normalizeKeywordSpecialChars(text: string): string {
   return result;
 }
 
+function hasBackfillSeriesAndRecognizableChineseMsName(
+  fullText: string,
+  candidateWithoutCode: string,
+): boolean {
+  if (!BACKFILL_SERIES_LINE_REGEX.test(fullText)) {
+    return false;
+  }
+  const remaining = candidateWithoutCode
+    .replace(BACKFILL_SERIES_LINE_GLOBAL_REGEX, ' ')
+    .replace(BACKFILL_GENERIC_EDITION_FOR_MS_CHECK_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!remaining) {
+    return false;
+  }
+  if (
+    /[\u4e00-\u9fa5](?:高|敢)达/.test(remaining) ||
+    /(?<![A-Z0-9])[A-Z0-9]{1,4}(?:高|敢)达/i.test(remaining) ||
+    /(?:高|敢)达\s*MK-?(?:II|2|III|3)(?![A-Z0-9])/i.test(remaining)
+  ) {
+    return true;
+  }
+  const nonGenericCjkCount = (remaining.replace(/(?:高|敢)达/g, '').match(/[\u4e00-\u9fa5]/g) ?? [])
+    .length;
+  return nonGenericCjkCount >= 2;
+}
+
 function compactOverlongBackfillKeyword(text: string): string {
   let work = text.replace(/\s+/g, ' ').trim();
+  for (const [pattern, replacement] of BACKFILL_CHINESE_EDITION_ORAL_REPLACEMENTS) {
+    work = work.replace(pattern, replacement);
+  }
+  work = work.replace(/\s+/g, ' ').trim();
+
   const cjkCount = (work.match(/[\u4e00-\u9fa5]/g) ?? []).length;
   if (cjkCount >= 4) {
     work = work
@@ -128,20 +175,27 @@ function compactOverlongBackfillKeyword(text: string): string {
       .replace(/\s+/g, ' ')
       .trim();
   }
+
+  const candidateWithoutPlainCode = work
+    .replace(BACKFILL_PLAIN_CHASSIS_MODEL_CODE_REGEX, ' ')
+    .replace(BACKFILL_CROSSBONE_CHASSIS_CODE_REGEX, (match, unit: string) =>
+      new RegExp(`(?<![A-Z0-9-])X${unit}(?![A-Z0-9])`, 'i').test(work) ? ' ' : match,
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (
+    candidateWithoutPlainCode !== work &&
+    hasBackfillSeriesAndRecognizableChineseMsName(work, candidateWithoutPlainCode)
+  ) {
+    work = candidateWithoutPlainCode;
+  }
+
   if (work.length <= MAX_COMPACT_BACKFILL_KEYWORD_LENGTH || cjkCount < 4) {
     return work;
   }
 
   work = work
-    .replace(BACKFILL_REDUNDANT_MODEL_CODE_IN_LONG_KEYWORD_REGEX, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (work.length <= MAX_COMPACT_BACKFILL_KEYWORD_LENGTH) {
-    return work;
-  }
-
-  work = work
-    .replace(/(?<![A-Z0-9])VER\.(?=\s|$)/gi, ' ')
+    .replace(/(?<!\bbilibili\s)(?<![A-Z0-9])VER\.(?=\s|$)/gi, ' ')
     .replace(/(?<![A-Z0-9])EDITION(?=\s|$)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();

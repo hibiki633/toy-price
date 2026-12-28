@@ -268,7 +268,7 @@ describe('deriveTaobaoBackfillKeyword', () => {
     );
     assert.equal(
       deriveTaobaoBackfillKeyword({ name: 'PG 1/60 RX-178 高达MK-Ⅱ（泰坦斯）' }),
-      'PG RX-178 高达MK-II 泰坦斯',
+      'PG 高达MK-II 泰坦斯',
     );
     assert.equal(
       deriveTaobaoBackfillKeyword({
