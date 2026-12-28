@@ -2032,4 +2032,73 @@ describe('ProductsService.getDetail', () => {
 
     assert.deepEqual(triggered, ['products_search', 'products_detail', 'products_detail']);
   });
+
+  it('expands full-category colloquial/shorthand search aliases while keeping exact modelCode matching (170)', () => {
+    // 1. 线别俗称/简写映射（含 DRAGON SCALE/龙鳞→MB，铁魂/卡叔萝卜魂→MR魂，ver. A.N.I.M.E.→ROBOT魂，真骨雕/真骨彫/SHF→SHF，SOC→超合金魂，Ver.Ka→MG Ver.Ka，钢普拉→拼装线）
+    const synonymExpectations = [
+      ['mb', ['METAL BUILD']],
+      ['dragon scale', ['METAL BUILD', 'DRAGON SCALE']],
+      ['龙鳞', ['METAL BUILD', 'DRAGON SCALE']],
+      ['铁魂', ['METAL ROBOT魂']],
+      ['mr魂卡版', ['METAL ROBOT魂 (Ka signature)', 'Ka signature']],
+      ['mr魂kas', ['METAL ROBOT魂 (Ka signature)', 'Ka signature']],
+      ['卡叔萝卜魂', ['METAL ROBOT魂 (Ka signature)', 'Ka signature']],
+      ['r魂', ['ROBOT魂']],
+      ['ver anime', ['ROBOT魂', 'ROBOT SPIRITS']],
+      ['ver. a.n.i.m.e.', ['ROBOT魂', 'ROBOT SPIRITS']],
+      ['真骨雕', ['SHF']],
+      ['真骨彫', ['SHF']],
+      ['s.h.f', ['SHF']],
+      ['shfiguarts', ['SHF']],
+      ['soc', ['超合金魂']],
+      ['s.o.c.', ['超合金魂']],
+      ['soul of chogokin', ['超合金魂']],
+      ['ver.ka', ['Ver.Ka', 'MG Ver.Ka']],
+      ['verka', ['Ver.Ka', 'MG Ver.Ka']],
+      ['perfect grade', ['PG']],
+      ['master grade', ['MG']],
+      ['real grade', ['RG']],
+      ['high grade', ['HG']],
+      ['钢普拉', ['PG', 'MG', 'RG', 'HG']],
+      ['gunpla', ['PG', 'MG', 'RG', 'HG']],
+    ];
+    for (const [query, expectedTerms] of synonymExpectations) {
+      const tokens = tokenizeSearchKeyword(query);
+      assert.ok(tokens.length >= 1, `expected non-empty tokens for "${query}"`);
+      const expanded = tokens.flatMap((t) => expandSearchGradeAliases(t));
+      for (const expected of expectedTerms) {
+        assert.ok(
+          expanded.includes(expected),
+          `expected "${query}" expansion ${JSON.stringify(expanded)} to include "${expected}"`,
+        );
+      }
+    }
+
+    // 2. 多词英文短语切词验证（保留整体短语同时保留后续机体词）
+    assert.deepEqual(tokenizeSearchKeyword('dragon scale 龙神丸'), ['dragon scale', '龙神丸']);
+    assert.deepEqual(tokenizeSearchKeyword('soul of chogokin 魔神Z'), [
+      'soul of chogokin',
+      '魔神Z',
+    ]);
+    assert.deepEqual(tokenizeSearchKeyword('ver. a.n.i.m.e. 元祖'), ['ver. a.n.i.m.e.', '元祖']);
+
+    // 3. 编号类词红线校验：GX-105 / MSZ-006 / RX-93 / ZGMF-X13A 必须坚持 modelCode: { equals } 精确匹配，严禁降级为模糊 contains
+    for (const code of ['GX-105', 'MSZ-006', 'RX-93', 'ZGMF-X13A']) {
+      const where = buildKeywordWhereClause(code);
+      assert.ok(where, `expected non-null where clause for ${code}`);
+      const orClauses = Array.isArray(where.AND) ? where.AND[0].OR : where.OR;
+      assert.ok(Array.isArray(orClauses), `expected OR clauses for ${code}`);
+      const modelCodeClauses = orClauses.filter((c) => 'modelCode' in c);
+      assert.deepEqual(
+        modelCodeClauses,
+        [{ modelCode: { equals: code } }],
+        `modelCode must stay exact equals for ${code}`,
+      );
+      assert.equal(
+        modelCodeClauses.some((c) => 'contains' in c.modelCode),
+        false,
+        `modelCode must never use contains for ${code}`,
+      );
+    }
+  });
 });

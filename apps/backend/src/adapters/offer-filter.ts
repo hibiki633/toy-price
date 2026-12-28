@@ -56,7 +56,7 @@ const STANDALONE_SUFFIX_PATTERN = /^(?:另拍|另售|单拍|单卖|单出|补拍
 const OFFICIAL_BANDAI_BRAND_REGEX = /(?<![非无不])(?:万代|BANDAI)/i;
 const THIRD_PARTY_FOR_BANDAI_REGEX = /(?:适用(?:于)?|适配|配套|兼容|配|给)\s*(?:万代|BANDAI)/i;
 const OFFICIAL_BANDAI_GRADE_REGEX =
-  /(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|MR魂|METAL\s*BUILD|ROBOT\s*(?:魂|SPIRITS)|R魂|GFFMC|超合金魂?|(?<![A-Z0-9])(?:PG(?:\s*UNLEASHED|U|\d{2})?|MGEX|MGSD|MG\d{0,2}|RG(?:U|\d{0,2})|HG(?:UC|CE|IBO|TWFM|\d{0,2})?|FM|RE\s*[/-]?\s*100|MB|SHF)(?=(?:1\s*[/／:：]\s*(?:144|100|60)(?!\d))|(?:00[RQ](?![A-Z0-9]))|[^A-Z0-9]|$))/i;
+  /(?:METAL\s*ROBOT(?:\s*(?:魂|SPIRITS|TAMASHII))?|MR\s*魂|METAL\s*BUILD|DRAGON\s*SCALE|龙鳞|ROBOT\s*(?:魂|SPIRITS|TAMASHII)|R\s*魂|G\.?F\.?F\.?M\.?C\.?|超合金魂?|(?<![A-Z])(?:PG(?:\s*UNLEASHED|U)?|PERFECT\s*GRADE|MGEX|MGSD|MG|MASTER\s*GRADE|RG(?:U)?|REAL\s*GRADE|HG(?:UC|CE|00|IBO|BF|BD|AC|FC|SEED|AW|TWFM|GQ)?|HIGH\s*GRADE|FM|FULL\s*MECHANICS|RE\s*[/-]?\s*100|MB|S\.?H\.?F\.?|SHFIGUARTS|S\.?O\.?C\.?)(?![A-Z]))/i;
 const OFFICIAL_LED_PREFIX_REGEX = /(?:原装|官方|专用|万代)\s*(?:LED\s*)?(?:发光\s*)?$/i;
 const OFFICIAL_LED_SIGNAL_REGEX =
   /(?:(?<![A-Z0-9])PB(?:\s*限定)?(?![A-Z0-9])|魂限定?|万代官方|万代正品|万代原装|LED\s*发光(?:组件|单元|灯组?)|发光(?:组件|单元)|LED\s*组件|(?<![A-Z0-9])LED\s*UNIT(?![A-Z0-9])|发光灯\s*30枚|30枚)/i;
@@ -76,7 +76,7 @@ const MIN_OFFICIAL_HG_EXPANSION_PARTS_PRICE_CENTS = 1_500;
 const LOW_PRICE_EXPANSION_GRADE_REGEX =
   /(?<![A-Z0-9])(?:HG(?:UC|CE|IBO|TWFM|\d{0,2})?|EG|SD)(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/i;
 const OFFICIAL_EXPANSION_KIT_PHRASE_REGEX =
-  /(?:扩展装备|扩展包组件|扩展套装|扩张套装|扩张单元|扩展组件|扩展单元|扩充特效零件|武器套装|武装套装|配件套装|选配套装|配件包)/;
+  /(?:扩展装备|扩展包组件|扩展套装|扩张套装|扩张单元|扩展组件|扩展单元|扩充特效零件|武器套装|武装套装|配件套装|选配套装|配件包|米加粒子炮|超绝米加发射器|超级米加(?:火箭筒|粒子炮)?发射器|高能米加粒子(?:发射器|炮)|(?<![A-Z0-9])HWS(?![A-Z0-9])|发射器|武装)/i;
 const PARTS_SPLIT_OR_REPLACEMENT_REGEX = /(?:拆件|补件|散件|报编号|非整盒|只有零件)/;
 const OFFICIAL_RX78_V2_FIX_BATCH_CONTEXT_REGEX =
   /(?:(?<![A-Z0-9])RX[\s-]?78[\s-]?2(?![0-9A-Z])|元祖)/i;
@@ -318,6 +318,22 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   },
   { keyword: '橘猫工业', reason: 'bootleg:third_party_orange_cat', safeContains: ['非橘猫工业'] },
   { keyword: '创模玩', reason: 'bootleg:third_party_chuangmowan', safeContains: ['非创模玩'] },
+  { keyword: '铁创', reason: 'bootleg:third_party_tiechuang', safeContains: ['非铁创'] },
+  { keyword: '星烁', reason: 'bootleg:third_party_xingshuo', safeContains: ['非星烁'] },
+  {
+    pattern: /(?<![A-Z0-9])KMR(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_kmr',
+    safeContains: ['非KMR', '不是KMR'],
+  },
+  { keyword: '云鬼', reason: 'bootleg:third_party_kmr', safeContains: ['非云鬼'] },
+  { keyword: '光冕斗士', reason: 'bootleg:third_party_guangmian', safeContains: ['非光冕斗士'] },
+  { keyword: '机甲先驱', reason: 'bootleg:third_party_jijiaxianqu', safeContains: ['非机甲先驱'] },
+  {
+    pattern:
+      /(?:(?<![A-Z0-9])MG\s*8801(?![0-9])|(?<=(?:高达|敢达|拼装|模型|机甲|大班|Z高达|ZETA|强袭|自由|能天使)[^\n]{0,30})(?<!\d)8801(?!\d)|(?<!\d)8801(?!\d)(?=[^\n]{0,30}(?:高达|敢达|拼装|模型|机甲|大班|Z高达|ZETA)))/gi,
+    reason: 'bootleg:third_party_daban_8801',
+    safeContains: ['非8801', '非MG8801', '不是8801'],
+  },
   {
     pattern: /(?:共鸣\s*GONG|(?<![A-Z0-9])GONG\s*共鸣)/gi,
     reason: 'bootleg:third_party_gong',

@@ -2472,4 +2472,43 @@ describe('discover-catalog stable pagination sort (CREATED_ASC)', () => {
       ['rg-06', 'rg-05', 'rg-01', 'rg-04', 'rg-03', 'rg-02'],
     );
   });
+
+  it('keeps 3-way MB long-tail cleanup and Chinese oralization in sync across discover, snapshots, and backfill (170)', () => {
+    // #17 & #18: 168 批淘宝 11 款 0-raw SKU 在三端（discover / snapshots / backfill）输出完全一致且去长尾/中文化
+    const mbKeywordCases = [
+      ['METAL BUILD 力天使高达 Repair Ⅲ', 'METAL BUILD 力天使高达'],
+      ['METAL BUILD EVA专用武装套装', 'METAL BUILD EVA 武装套装'],
+      ['METAL BUILD EVA初号机 30th & 盖乌斯之枪', 'METAL BUILD EVA初号机 30周年 盖乌斯之枪'],
+      ['METAL BUILD 强袭自由高达 ＜REVIVAL版＞', 'METAL BUILD 强袭自由高达'],
+      ['METAL BUILD O Raiser GN Sword III', 'METAL BUILD 00R 强化战机 GN剑3'],
+      ['METAL BUILD TAMASHII 会场限定 00 Gundam Trans-AM Raiser', 'METAL BUILD 三红 00R'],
+      ['METAL BUILD TAMASHII 2012会场限定 自由高达', 'METAL BUILD 自由高达'],
+      ['METAL BUILD OO Raiser 新标识 Ver.', 'METAL BUILD 00R 强化模组'],
+      ['METAL BUILD 能天使高达 Trans-AM Ver.', 'METAL BUILD 能天使高达 三红'],
+      ['METAL BUILD 雪崩型能天使高达 武器追加版', 'METAL BUILD 雪崩能天使高达'],
+      ['METAL BUILD 雪崩型EXIA高达 突进型装备', 'METAL BUILD 雪崩能天使高达'],
+    ];
+
+    for (const [name, expectedKeyword] of mbKeywordCases) {
+      const k1 = buildSearchKeyword({ name, modelCode: null });
+      const k2 = buildDiscoverKeyword(name, null);
+      const k3 = deriveTaobaoBackfillKeyword({ name, modelCode: null });
+      assert.equal(k1, expectedKeyword, `discover keyword mismatch for "${name}"`);
+      assert.equal(k2, expectedKeyword, `snapshots keyword mismatch for "${name}"`);
+      assert.equal(k3, expectedKeyword, `backfill keyword mismatch for "${name}"`);
+    }
+
+    // #1: --series MB / DRAGON SCALE / 龙鳞 兼容归口 METAL BUILD
+    assert.equal(
+      matchesSeriesFilter(
+        { series: 'METAL BUILD DRAGON SCALE', name: 'METAL BUILD DRAGON SCALE 龙神丸' },
+        ['MB'],
+      ),
+      true,
+    );
+    assert.equal(
+      matchesSeriesFilter({ series: 'METAL BUILD', name: 'METAL BUILD 强袭自由高达' }, ['龙鳞']),
+      true,
+    );
+  });
 });

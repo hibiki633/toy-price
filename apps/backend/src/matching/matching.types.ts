@@ -31,7 +31,12 @@ export type Grade =
   | 'GFFMC'
   | 'SOUL_OF_CHOGOKIN'
   | 'CHOGOKIN'
-  | 'SHF';
+  | 'SHF'
+  | 'METAL_STRUCTURE'
+  | 'MEGA_SIZE'
+  | 'HIRM'
+  | 'FIGUARTS_ZERO'
+  | 'SR_CHOGOKIN';
 
 export type GundamFlag =
   | 'LIMITED'
@@ -196,6 +201,7 @@ export type MatchReasonCode =
   | 'ok'
   | 'unclassifiable_category'
   | 'title_internal_conflict'
+  | 'missing_line_anchor'
   | 'no_candidate'
   | 'all_vetoed'
   | 'missing_strong_evidence'
@@ -217,10 +223,12 @@ export interface MatchPolicy {
   readonly priceRatioCeil: number;
   readonly specialPriceRatioFloor: number;
   readonly specialPriceRatioCeil: number;
-  /** METAL BUILD 常规/早期绝版成品相对官价最高倍率（仅对 METAL_BUILD 生效） */
+  /** METAL BUILD 常规/早期绝版成品相对官价最高倍率（仅对 METAL_BUILD 本体生效） */
   readonly metalBuildPriceRatioCeil: number;
-  /** METAL BUILD 限定/会场/高溢价成品相对官价最高倍率（仅对 METAL_BUILD 生效） */
+  /** METAL BUILD 限定/会场/高溢价成品相对官价最高倍率（仅对 METAL_BUILD 本体生效） */
   readonly metalBuildSpecialPriceRatioCeil: number;
+  /** METAL BUILD 纯扩展装备/配件包相对官价最高倍率（拦截本体+配件合售高价污染纯配件包 SKU） */
+  readonly metalBuildExpansionPriceRatioCeil: number;
   readonly medianDeviationRatio: number;
   /** 跨平台回退中位数的最大向下偏离比例（避免拼多多高溢价中位数误杀淘宝正常现货好价） */
   readonly crossPlatformMedianDeviationRatio: number;
@@ -231,7 +239,7 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   matchedScore: 0.8,
   ambiguousScore: 0.4,
   minMargin: 0.12,
-  minGundamStructuralWeight: 0.45,
+  minGundamStructuralWeight: 0.32,
   minBlindBoxStructuralWeight: 0.6,
   priceRatioFloor: 0.4,
   priceRatioCeil: 3.0,
@@ -239,6 +247,7 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   specialPriceRatioCeil: 6.0,
   metalBuildPriceRatioCeil: 6.0,
   metalBuildSpecialPriceRatioCeil: 8.0,
+  metalBuildExpansionPriceRatioCeil: 3.5,
   medianDeviationRatio: 0.3,
   crossPlatformMedianDeviationRatio: 0.5,
   maxCandidatesReported: 3,

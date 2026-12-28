@@ -1,5 +1,6 @@
 import { normalizeOfferTitle } from '../adapters/offer-filter';
 import type { NormalizedOffer } from '../adapters/platform-adapter.interface';
+import { hasLineAnchorMatch, MB_BORROWED_STYLE_REGEX } from './line-anchor-dictionary';
 import {
   type AliasCanonicalEntry,
   BARE_MS_SHORT_NAME_PATTERNS,
@@ -10,7 +11,6 @@ import {
   BLINDBOX_SPEC_PATTERNS,
   EXPANSION_VARIANT_KEYS,
   EXPLICIT_COLLAB_MARKER_REGEX,
-  GRADE_DEFAULT_SCALE,
   GRADE_PATTERNS,
   GUNDAM_ALIAS_CANONICAL,
   GUNDAM_ASYMMETRIC_FLAGS,
@@ -94,7 +94,8 @@ export function normalizeGundamSemantics(text: string): string {
     .replace(/(?<![一二三四五六七八九十\d])六\s*号机/g, '6号机')
     .replace(/(?<![一二三四五六七八九十\d])八\s*号机/g, '8号机')
     .replace(/(海盗\s*(?:(?:高|敢)达)?)\s*X-([0123])(?![0-9])/gi, '$1X$2')
-    .replace(/(?<![A-Z0-9])F-91(?![A-Z0-9])/gi, 'F91');
+    .replace(/(?<![A-Z0-9])F-91(?![A-Z0-9])/gi, 'F91')
+    .replace(/(?<![A-Z0-9])H-I([VνΝ])(?![A-Z0-9])/gi, 'Hi-$1');
 }
 
 /** 归一化机体型号编码（剥离连字符与空白转大写，支持 MBF-P-01-Re ↔ MBF-P01-Re 等全库等价比对） */
@@ -233,6 +234,7 @@ const MGSD_REDUNDANT_MG_REGEX = /(?<![A-Z0-9])MG(?=\s+MGSD(?![A-Z0-9]))/gi;
 const MGSD_MASTER_GRADE_REGEX = /MASTER\s*GRADE/gi;
 const MGSD_REDUNDANT_SD_REGEX =
   /(?<![/／+＋、,，和与及A-Z0-9])SD(?=\s*(?:Q版|BB|高达|敢达|拼装|模型|系列))/gi;
+const MGSD_REDUNDANT_BB_REGEX = /(?<![/／+＋、,，和与及])BB战士/gi;
 const GUNDAM_MS_ALIAS_KEY_SET: ReadonlySet<string> = new Set(
   GUNDAM_MS_ALIAS_CANONICAL.map((entry) => entry.key),
 );
@@ -267,34 +269,42 @@ const NEGATED_GRADE_CONTINUATION_BRIDGE_REGEX =
 const NEGATED_GRADE_SINGLE_TOKENS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   {
     grade: 'METAL_ROBOT_SPIRITS',
-    regex: /^(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|金属\s*ROBOT\s*魂|MR魂)/i,
+    regex: /^(?:METAL\s*ROBOT(?:\s*(?:魂|SPIRITS|TAMASHII))?|金属\s*ROBOT\s*魂|MR\s*魂)/i,
   },
-  { grade: 'METAL_BUILD', regex: /^(?:METAL\s*BUILD|MB(?![A-Z0-9]))/i },
-  { grade: 'ROBOT_SPIRITS', regex: /^(?:ROBOT\s*(?:魂|SPIRITS)|RO魂|R魂)/i },
+  { grade: 'METAL_BUILD', regex: /^(?:METAL\s*BUILD|DRAGON\s*SCALE|龙鳞|MB(?![A-Z]))/i },
+  { grade: 'METAL_STRUCTURE', regex: /^(?:解体匠机|METAL\s*STRUCTURE(?![A-Z]))/i },
+  { grade: 'ROBOT_SPIRITS', regex: /^(?:ROBOT\s*(?:魂|SPIRITS|TAMASHII)|RO魂|R\s*魂)/i },
   {
     grade: 'GFFMC',
-    regex: /^(?:GFFMC(?![A-Z0-9])|FIX\s*FIGURATION|METAL\s*COMPOSITE|FIX金属)/i,
+    regex: /^(?:G\.?F\.?F\.?M\.?C\.?(?![A-Z])|FIX\s*FIGURATION|METAL\s*COMPOSITE|FIX金属)/i,
   },
+  { grade: 'SR_CHOGOKIN', regex: /^(?:SR\s*超合金|SUPER\s*ROBOT\s*CHOGOKIN(?![A-Z]))/i },
   {
     grade: 'SOUL_OF_CHOGOKIN',
-    regex: /^(?:超合金魂|SOUL\s*OF\s*CHOGOKIN(?![A-Z0-9]))/i,
+    regex: /^(?:超合金魂|SOUL\s*OF\s*CHOGOKIN(?![A-Z])|S\.?O\.?C\.?(?![A-Z]))/i,
   },
   { grade: 'CHOGOKIN', regex: /^(?:超合金|CHOGOKIN(?![A-Z0-9∞]))/i },
-  { grade: 'SHF', regex: /^(?:S\.?H\.?\s*FIGUARTS|SHF(?![A-Z0-9]))/i },
-  { grade: 'MGEX', regex: /^MGEX(?![A-Z0-9])/i },
-  { grade: 'MGSD', regex: /^MGSD(?![A-Z0-9])/i },
-  { grade: 'HGUC', regex: /^HGUC(?![A-Z0-9])/i },
-  { grade: 'HGCE', regex: /^HGCE(?![A-Z0-9])/i },
-  { grade: 'HGIBO', regex: /^HGIBO(?![A-Z0-9])/i },
-  { grade: 'HGTWFM', regex: /^HGTWFM(?![A-Z0-9])/i },
+  { grade: 'FIGUARTS_ZERO', regex: /^FIGUARTS\s*ZERO(?:\s*EX)?(?![A-Z])/i },
+  {
+    grade: 'SHF',
+    regex: /^(?:S\.?H\.?\s*FIGUARTS|SHFIGUARTS(?![A-Z])|S\.?H\.?F\.?(?![A-Z]))/i,
+  },
+  { grade: 'HIRM', regex: /^(?:HI[\s-]*RESOLUTION(?:\s*MODEL)?(?![A-Z])|HIRM(?![A-Z]))/i },
+  { grade: 'MEGA_SIZE', regex: /^MEGA\s*SIZE(?:\s*MODEL)?(?![A-Z])/i },
+  { grade: 'MGEX', regex: /^MGEX(?![A-Z])/i },
+  { grade: 'MGSD', regex: /^MGSD(?![A-Z])/i },
+  { grade: 'HGUC', regex: /^HGUC(?![A-Z])/i },
+  { grade: 'HGCE', regex: /^HGCE(?![A-Z])/i },
+  { grade: 'HGIBO', regex: /^HGIBO(?![A-Z])/i },
+  { grade: 'HGTWFM', regex: /^HGTWFM(?![A-Z])/i },
   { grade: 'RE100', regex: /^RE\s*[/-]?\s*100(?![0-9])/i },
-  { grade: 'PG', regex: /^PG(?!(?:\s*UNLEASHED|U|[A-Z0-9]))/i },
-  { grade: 'MG', regex: /^MG(?![A-Z0-9])/i },
-  { grade: 'RG', regex: /^RG(?![A-Z0-9])/i },
-  { grade: 'HG', regex: /^HG(?![A-Z0-9])/i },
-  { grade: 'FM', regex: /^FM(?![A-Z0-9])/i },
-  { grade: 'EG', regex: /^EG(?![A-Z0-9])/i },
-  { grade: 'SD', regex: /^SD(?![A-Z0-9])/i },
+  { grade: 'PG', regex: /^(?:PG(?!(?:\s*UNLEASHED|U|[A-Z]))|PERFECT\s*GRADE(?![A-Z]))/i },
+  { grade: 'MG', regex: /^(?:MG(?![A-Z])|MASTER\s*GRADE(?![A-Z]))/i },
+  { grade: 'RG', regex: /^(?:RG(?![A-Z])|REAL\s*GRADE(?![A-Z]))/i },
+  { grade: 'HG', regex: /^(?:HG(?![A-Z])|HIGH\s*GRADE(?![A-Z]))/i },
+  { grade: 'FM', regex: /^(?:FM(?![A-Z])|FULL\s*MECHANICS(?![A-Z]))/i },
+  { grade: 'EG', regex: /^(?:EG(?![A-Z])|ENTRY\s*GRADE(?![A-Z]))/i },
+  { grade: 'SD', regex: /^(?:SD(?![A-Z])|BB战士)/i },
 ];
 const TRANS_AM_COLOR_CLEAR_REGEX = /彩透|彩色透/;
 const TRANS_AM_DUAL_CLEAR_FAMILY_KEYS: ReadonlySet<string> = new Set([
@@ -327,7 +337,30 @@ const MB_REDUNDANT_EVENT_COLLAB_KEYS: ReadonlySet<string> = new Set([
   'EDITION_2020',
   'TRANS_AM',
   'ANNIVERSARY',
+  'CLIMAX_BATTLE',
+  'FULL_PARTICLE',
 ]);
+const EVA_CONTEXT_REGEX = /(?<![A-Z0-9])EVA(?:NGELION)?(?![A-Z])|福音战士|天鹰战士/i;
+const EVA_WEAPON_PACK_REGEX = /(?:专用)?(?:武装套装|武器配件包|武器包|武装包|武器套装)/;
+const EVA_UNIT_ALIASES: ReadonlySet<string> = new Set([
+  'EVANGELION_00',
+  'EVANGELION_01',
+  'EVANGELION_02',
+]);
+const HI_NU_HEAVY_NU_REGEX = /重装?牛(?:(?:高|敢)达)?/g;
+const MB_HI_NU_EXPO_CONTEXT_REGEX =
+  /(?<!\d)2026(?:版)?(?!\d)|(?<![A-Z0-9])CTM(?:\s*(?:限定|魂商店))?(?![A-Z0-9])|(?<![A-Z0-9])EXPO(?![A-Z0-9])/i;
+const MB_HI_NU_HWS_EXPANSION_HINT_REGEX =
+  /(?<![A-Z0-9])HWS\s*(?:重装)?(?:装备|配件包?|可选配件包?|组件|武装)/i;
+const ASTRAEA_DARK_REGEX =
+  /(?:黑暗|黑色|黑正妹|(?<![A-Z0-9])TYPE-X(?![A-Z0-9])|(?<![A-Z0-9])GNY-001X(?![A-Z0-9]))/i;
+const ASTRAEA_WHITE_REGEX =
+  /(?:白色|白正妹|GN\s*HIGH\s*MEGA\s*LAUNCHE(?:R)?|原型\s*GN\s*粒子米\s*发射器|粒子米\s*发射器)/i;
+const ASTRAEA_II_REGEX =
+  /(?:正义女神(?:(?:高|敢)达)?\s*(?:II|Ⅱ|2型?|2号机)|(?<![A-Z0-9])II\s*2型|2型\s*II|(?<!高机动)试验机)/i;
+const ASTRAEA_F_REGEX =
+  /(?:红正妹|正义女神(?:(?:高|敢)达)?\s*F(?:型|(?![A-Z0-9]))|(?<![A-Z0-9])GNY-001F(?![A-Z0-9])|HEAVY\s*WEAPON\s*SET)/i;
+const ASTRAEA_BODY_PLUS_XN_REGEX = /[+＋&＆]\s*试作\s*XN/i;
 const EXIA_REPAIR_VARIANT_KEYS: ReadonlySet<string> = new Set([
   'REPAIR',
   'REPAIR_1',
@@ -460,10 +493,16 @@ function extractCanonicalKeys(title: string, entries: readonly AliasCanonicalEnt
 /**
  * 提取机体/角色 canonical 别名键：
  * 1. 第一阶段按词典顺序执行主正则并对命中区间等长遮罩，保证长词优先不二次触发短词；
- * 2. 第二阶段对未命中排除前提（如具体奥特曼、黑崎一护、孔巴特拉V）的条目执行兜底正则。
+ * 2. 第二阶段对未命中排除前提（如具体奥特曼、黑崎一护、孔巴特拉V）的条目执行兜底正则；
+ * 3. 收紧 零号机/初号机/2号机/二号机 -> EVANGELION_*，要求标题具备 EVA/福音战士/天鹰战士/EVANGELION 语境（170 #8）。
  */
 export function extractAliasKeys(title: string): string[] {
-  return extractCanonicalKeys(title, GUNDAM_ALIAS_CANONICAL);
+  const normalized = normalizeGundamSemantics(normalizeOfferTitle(title));
+  const raw = extractCanonicalKeys(normalized, GUNDAM_ALIAS_CANONICAL);
+  if (!EVA_CONTEXT_REGEX.test(normalized)) {
+    return raw.filter((key) => !EVA_UNIT_ALIASES.has(key));
+  }
+  return raw;
 }
 
 /** 提取装备/修复/衍生形态变体键（多变体按字典序稳定拼接，无变体返回 null） */
@@ -593,7 +632,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   }
   const uniqueScales = uniqueOrdered(scales);
 
-  // 当标题明确含 MGSD 且无多款合集/1/100 跨线别语义时，吸收紧邻 MG、MASTER GRADE 与描述性 SD
+  // 当标题明确含 MGSD 且无多款合集/1/100 跨线别语义时，吸收紧邻 MG、MASTER GRADE 与描述性 SD / BB战士
   if (
     MGSD_GRADE_TOKEN_REGEX.test(gradeWork) &&
     bundleTerms.length === 0 &&
@@ -603,7 +642,11 @@ export function parseGundamSignals(title: string): GundamSignals {
     gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_MG_REGEX).masked;
     gradeWork = maskAllMatches(gradeWork, MGSD_MASTER_GRADE_REGEX).masked;
     gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_SD_REGEX).masked;
+    gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_BB_REGEX).masked;
   }
+
+  // 170 (#1): 提取线别正向锚点前，先遮罩借名修饰（mb.ver / mb风格 / mb样式 / mb造型 / mb改），不算有效 MB 锚点
+  gradeWork = maskAllMatches(gradeWork, MB_BORROWED_STYLE_REGEX).masked;
 
   const grades: Grade[] = [];
   for (const { grade, regex } of GRADE_PATTERNS) {
@@ -616,11 +659,12 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
   let uniqueGrades = uniqueOrdered(grades);
-  // METAL BUILD 标题常附带「超合金」描述合金材质，或目录自带「超合金50周年限定版」；非超合金魂/DX/SR/ANIMA 语境下吸收冗余 CHOGOKIN
+  // METAL BUILD 与 METAL ROBOT魂 标题常附带描述性「超合金」或「超合金50周年限定版」；非超合金魂/SR/DX/ANIMA 语境下吸收冗余 CHOGOKIN
   if (
     uniqueGrades.includes('METAL_BUILD') &&
     uniqueGrades.includes('CHOGOKIN') &&
     !uniqueGrades.includes('SOUL_OF_CHOGOKIN') &&
+    !uniqueGrades.includes('SR_CHOGOKIN') &&
     !uniqueNegatedGrades.includes('METAL_BUILD') &&
     (CHOGOKIN_50TH_REGEX.test(normalized) || !MB_CHOGOKIN_REAL_LINE_REGEX.test(normalized))
   ) {
@@ -628,7 +672,10 @@ export function parseGundamSignals(title: string): GundamSignals {
   } else if (
     uniqueGrades.includes('METAL_ROBOT_SPIRITS') &&
     uniqueGrades.includes('CHOGOKIN') &&
-    CHOGOKIN_50TH_REGEX.test(normalized)
+    !uniqueGrades.includes('SOUL_OF_CHOGOKIN') &&
+    !uniqueGrades.includes('SR_CHOGOKIN') &&
+    !uniqueNegatedGrades.includes('METAL_ROBOT_SPIRITS') &&
+    (CHOGOKIN_50TH_REGEX.test(normalized) || !MB_CHOGOKIN_REAL_LINE_REGEX.test(normalized))
   ) {
     uniqueGrades = uniqueGrades.filter((g) => g !== 'CHOGOKIN');
   }
@@ -889,7 +936,141 @@ export function parseGundamSignals(title: string): GundamSignals {
       resolvedAliases = resolvedAliases.filter((key) => key !== 'STRIKE');
     }
   }
+  // 170 (#15): 王者之剑装备抑制宿主 STRIKE，兼容「强袭高达·王者之剑装备」与「王者之剑MB」同归 CALETVWLCH
+  if (resolvedAliases.includes('CALETVWLCH') && resolvedAliases.includes('STRIKE')) {
+    resolvedAliases = resolvedAliases.filter((key) => key !== 'STRIKE');
+  }
+  // 170 (#10): EVA 武装包 / 武器配件包识别，兼容“EVA初号机 配件包 武器包”不误抢 EVA 本体
+  if (EVA_CONTEXT_REGEX.test(normalized) && EVA_WEAPON_PACK_REGEX.test(normalized)) {
+    if (!resolvedAliases.includes('EVANGELION_WEAPON_SET')) {
+      resolvedAliases = [...resolvedAliases, 'EVANGELION_WEAPON_SET'];
+    }
+    if (
+      !BODY_INCLUDED_WITH_PARTS_REGEX.test(normalized) &&
+      resolvedAliases.some((key) => EVA_UNIT_ALIASES.has(key))
+    ) {
+      resolvedAliases = resolvedAliases.filter((key) => !EVA_UNIT_ALIASES.has(key));
+    }
+  }
+  // 170 (#12): 海牛/HWS 语境下“重牛”不误撞 NU_GUNDAM 触发 multi_model
+  if (resolvedAliases.includes('HI_NU') && resolvedAliases.includes('NU_GUNDAM')) {
+    const withoutHeavyNu = maskAllMatches(normalized, HI_NU_HEAVY_NU_REGEX).masked;
+    if (!extractAliasKeys(withoutHeavyNu).includes('NU_GUNDAM')) {
+      resolvedAliases = resolvedAliases.filter((key) => key !== 'NU_GUNDAM');
+    }
+  }
   const uniqueAliases = uniqueOrdered(resolvedAliases);
+
+  // 170 (#12): HWS 语义即重装武器系统，剥离冗余 HEAVY_ARMOR 避免 EXPANSION_PACK+HEAVY_ARMOR+HWS 触发 variant_mismatch
+  if (variantKey !== null) {
+    const hwsParts = variantKey.split('+');
+    if (hwsParts.includes('HWS') && hwsParts.includes('HEAVY_ARMOR')) {
+      variantKey = hwsParts
+        .filter((p) => p !== 'HEAVY_ARMOR')
+        .sort()
+        .join('+');
+    }
+  }
+  // 170 (#12): METAL BUILD 海牛 HWS 装备/重装统一对齐至 EXPANSION_PACK+HWS
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('HI_NU') &&
+    variantKey !== null &&
+    variantKey.split('+').includes('HWS') &&
+    !variantKey.split('+').includes('EXPANSION_PACK') &&
+    MB_HI_NU_HWS_EXPANSION_HINT_REGEX.test(normalized)
+  ) {
+    variantKey = uniqueOrdered([...variantKey.split('+'), 'EXPANSION_PACK'])
+      .sort()
+      .join('+');
+  }
+
+  // 170 (#11): METAL BUILD Hi-ν 2026 / CTM / EXpO 映射至 [METAL BUILD EXPO]（EVENT_EXCLUSIVE），与 2022 普通版硬隔离
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('HI_NU') &&
+    variantKey === null &&
+    MB_HI_NU_EXPO_CONTEXT_REGEX.test(normalized)
+  ) {
+    const cParts = collabKey ? collabKey.split('+') : [];
+    if (!cParts.includes('EVENT_EXCLUSIVE')) {
+      collabKey = uniqueOrdered([...cParts, 'EVENT_EXCLUSIVE'])
+        .sort()
+        .join('+');
+    }
+  }
+
+  // 170 (#4): METAL BUILD 00R Trans-AM 2021会场限定 / 10周年 / Full Particle 归一至 FULL_PARTICLE+TRANS_AM，与 2011 会场限定硬隔离
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('OO_RAISER') &&
+    collabKey !== null &&
+    collabKey.split('+').includes('TRANS_AM')
+  ) {
+    const cParts = collabKey.split('+');
+    if (
+      anniversaryNumber === 10 ||
+      cParts.includes('FULL_PARTICLE') ||
+      /(?<!\d)2021(?!\d)/.test(normalized)
+    ) {
+      collabKey = uniqueOrdered(
+        cParts
+          .filter((p) => p !== 'ANNIVERSARY' && p !== 'EVENT_EXCLUSIVE')
+          .concat('FULL_PARTICLE'),
+      )
+        .sort()
+        .join('+');
+      anniversaryNumber = null;
+    }
+  }
+
+  // 170 (#9): METAL BUILD 正义女神 6+1 子型细分（II/2型/2号机/试验机、F/红正妹、白色/白正妹/GN HIGH MEGA LAUNCHE(R)、黑色/黑正妹↔DARK、试作XN组件）
+  if (uniqueGrades.includes('METAL_BUILD') && uniqueAliases.includes('ASTRAEA')) {
+    const vParts = variantKey ? variantKey.split('+') : [];
+    if (vParts.includes('PROTO_XN')) {
+      if (
+        !isStandaloneAccessory &&
+        ASTRAEA_BODY_PLUS_XN_REGEX.test(normalized) &&
+        ASTRAEA_II_REGEX.test(normalized)
+      ) {
+        variantKey = uniqueOrdered([...vParts, 'ASTRAEA_II'])
+          .sort()
+          .join('+');
+      }
+    } else if (
+      isStandaloneAccessory &&
+      variantKey === 'EXPANSION_PACK' &&
+      ASTRAEA_II_REGEX.test(normalized)
+    ) {
+      variantKey = 'PROTO_XN';
+    } else if (!isExpansionVariantKey(variantKey)) {
+      if (ASTRAEA_DARK_REGEX.test(normalized)) {
+        if (!vParts.includes('DARK')) {
+          variantKey = uniqueOrdered([...vParts, 'DARK'])
+            .sort()
+            .join('+');
+        }
+      } else if (ASTRAEA_WHITE_REGEX.test(normalized)) {
+        if (!vParts.includes('ASTRAEA_WHITE')) {
+          variantKey = uniqueOrdered([...vParts, 'ASTRAEA_WHITE'])
+            .sort()
+            .join('+');
+        }
+      } else if (ASTRAEA_II_REGEX.test(normalized)) {
+        if (!vParts.includes('ASTRAEA_II')) {
+          variantKey = uniqueOrdered([...vParts, 'ASTRAEA_II'])
+            .sort()
+            .join('+');
+        }
+      } else if (ASTRAEA_F_REGEX.test(normalized)) {
+        if (!vParts.includes('ASTRAEA_F')) {
+          variantKey = uniqueOrdered([...vParts, 'ASTRAEA_F'])
+            .sort()
+            .join('+');
+        }
+      }
+    }
+  }
 
   // 海盗高达全装甲/全武装与全覆式归并至 FULL_CLOTH，避免 FULL_ARMOR+FULL_CLOTH 拆裂
   if (variantKey !== null) {
@@ -1042,26 +1223,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   if (bareMsKeys.length >= 3) {
     internalConflicts.push('multi_kit_bundle');
   }
-  if (uniqueGrades.length === 1 && uniqueScales.length === 1) {
-    const expectedScale = GRADE_DEFAULT_SCALE[uniqueGrades[0]];
-    const isNonGundamRg48 =
-      uniqueGrades[0] === 'RG' &&
-      uniqueScales[0] === '1/48' &&
-      uniqueAliases.length > 0 &&
-      uniqueAliases.every((key) => !GUNDAM_MS_ALIAS_KEY_SET.has(key)) &&
-      !/高达|敢达|GUNDAM/i.test(normalized);
-    if (expectedScale !== null && expectedScale !== uniqueScales[0] && !isNonGundamRg48) {
-      internalConflicts.push('grade_scale_conflict');
-    }
-  }
-  // METAL BUILD 成品线对非 1/100 比例（如 1/72、1/144、1/60 等）执行硬拦截
-  if (
-    uniqueGrades.length === 1 &&
-    uniqueGrades[0] === 'METAL_BUILD' &&
-    uniqueScales.some((scale) => scale !== '1/100')
-  ) {
-    internalConflicts.push('grade_scale_conflict');
-  }
+  // 170 (#2): 取消按品类锁死固定比例互斥（具体比例差异改由 SKU 级 scale_mismatch 校验，第三方仿品由 L0 兜底）
 
   return {
     brandKey,
@@ -1249,6 +1411,7 @@ interface StructuredAliasesV2 {
   v?: number;
   brandKey?: string | null;
   classification?: string;
+  nonGundamIp?: string;
   names?: string[];
   source?: {
     provider?: string;
@@ -1335,7 +1498,13 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
   const nameTokens = tokenizeForSimilarity(combinedText);
 
   if (category === 'GUNDAM') {
-    const parsed = parseGundamSignals(combinedText);
+    const evaIpHint =
+      typeof structured?.nonGundamIp === 'string' &&
+      EVA_CONTEXT_REGEX.test(structured.nonGundamIp) &&
+      !EVA_CONTEXT_REGEX.test(combinedText)
+        ? ' EVA'
+        : '';
+    const parsed = parseGundamSignals(`${combinedText}${evaIpHint}`);
     const s = structured?.gundam;
     const brandKey =
       structured?.brandKey ?? parsed.brandKey ?? resolveBrandKeyFromProduct(product, 'GUNDAM');
@@ -1371,6 +1540,7 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
     const isPureExpansion =
       structured?.classification === 'EXPANSION_PACK' ||
       /扩展装备|定制部件/.test(product.series ?? '') ||
+      resolvedAliasKeys.includes('CALETVWLCH') ||
       (structured?.classification === undefined &&
         isExpansionVariantKey(variantKey) &&
         !BODY_PLUS_ACCESSORY_PRODUCT_REGEX.test(product.name));
@@ -1505,11 +1675,76 @@ function makeVetoedCandidate(
   };
 }
 
-/** 评估单个候选标准商品对外部报价的匹配度与 Hard Veto（v2：显式证据 + 可比维度归一化 + 关键缺失门禁） */
+export interface CandidateEvaluationContext {
+  /** 目录中存在「普通版 vs PB/魂限定版」双生冲突的 SKU ID 集合（170 #7） */
+  readonly twinChannelConflictProductIds?: ReadonlySet<string>;
+}
+
+/**
+ * 扫描目录池，识别同线别、同机体、同变体/联名/版本下同时存在「普通版」与「PB/魂限定版」双生冲突的 SKU 集合（170 #7）。
+ * 仅对处于该集合中的双生 SKU 执行严格 PB/LIMITED 渠道对称隔离；无双生冲突的 SKU 不因卖家多写 PB/魂限定/魂限 而硬否决。
+ */
+export function computeTwinChannelConflictProductIds(
+  products: readonly ProductSignals[],
+): Set<string> {
+  const groups = new Map<string, ProductSignals[]>();
+  for (const product of products) {
+    if (product.category !== 'GUNDAM' || !product.gundam) continue;
+    const pg = product.gundam;
+    if (pg.grades.length === 0 || pg.aliasKeys.length === 0) continue;
+    const key = JSON.stringify([
+      [...pg.grades].sort(),
+      [...pg.aliasKeys].sort(),
+      pg.variantKey ?? '',
+      pg.collabKey ?? '',
+      pg.version ?? '',
+      [...pg.modelVariants].sort(),
+      Boolean(pg.isPureExpansion),
+    ]);
+    const list = groups.get(key);
+    if (list) {
+      list.push(product);
+    } else {
+      groups.set(key, [product]);
+    }
+  }
+
+  const conflictIds = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (let i = 0; i < group.length; i += 1) {
+      const a = group[i];
+      const ag = a.gundam!;
+      const aHasChannel =
+        ag.isLimitedEdition === true || ag.flags.some((f) => GUNDAM_CHANNEL_FLAGS.has(f));
+      for (let j = i + 1; j < group.length; j += 1) {
+        const b = group[j];
+        const bg = b.gundam!;
+        const bHasChannel =
+          bg.isLimitedEdition === true || bg.flags.some((f) => GUNDAM_CHANNEL_FLAGS.has(f));
+        if (aHasChannel === bHasChannel) continue;
+        // 排除不同机体编号（如海盗X1 XM-X1 vs 海盗X2 XM-X2）误判为同机体双生
+        if (
+          ag.modelFamilies.length > 0 &&
+          bg.modelFamilies.length > 0 &&
+          !hasNormalizedModelFamilyIntersection(ag.modelFamilies, bg.modelFamilies)
+        ) {
+          continue;
+        }
+        conflictIds.add(a.productId);
+        conflictIds.add(b.productId);
+      }
+    }
+  }
+  return conflictIds;
+}
+
+/** 评估单个候选标准商品对外部报价的匹配度与 Hard Veto（v2：前置线别锚点门禁 + 显式证据 + 可比维度归一化 + 关键缺失门禁） */
 export function evaluateCandidate(
   offer: OfferSignals,
   product: ProductSignals,
   policy: MatchPolicy = DEFAULT_MATCH_POLICY,
+  context?: CandidateEvaluationContext,
 ): ScoredCandidate {
   const hardVetoes: string[] = [];
   const strongEvidence: DimensionName[] = [];
@@ -1541,11 +1776,17 @@ export function evaluateCandidate(
     const og = offer.gundam;
     const pg = product.gundam;
 
+    // 170 (#1): 全品类前置「品类正向锚点门禁」（逐线别白名单准入，条码精确命中除外）
+    if (!barcodeMatched && pg.grades.length > 0) {
+      if (og.grades.length === 0) {
+        hardVetoes.push('missing_line_anchor');
+      } else if (!hasLineAnchorMatch(og.grades, pg.grades)) {
+        hardVetoes.push('grade_mismatch');
+      }
+    }
+
     if (og.brandKey && pg.brandKey && og.brandKey !== pg.brandKey) {
       hardVetoes.push('brand_mismatch');
-    }
-    if (og.grades.length > 0 && pg.grades.length > 0 && !hasIntersection(og.grades, pg.grades)) {
-      hardVetoes.push('grade_mismatch');
     }
     if (
       og.negatedGrades.length > 0 &&
@@ -1558,8 +1799,6 @@ export function evaluateCandidate(
       hardVetoes.push('prize_line_mismatch');
     }
     if (og.scales.length > 0 && pg.scales.length > 0 && !hasIntersection(og.scales, pg.scales)) {
-      hardVetoes.push('scale_mismatch');
-    } else if (pg.grades.includes('METAL_BUILD') && og.scales.some((scale) => scale !== '1/100')) {
       hardVetoes.push('scale_mismatch');
     }
     if (
@@ -1808,7 +2047,25 @@ export function evaluateCandidate(
       // 报价将“PB限定”拆写为独立的 PB + 限定 时（如“PB RG ... 限定”），等价于 PB 渠道（不放宽普通通贩与基地限定）
       const allowSplitPbLimitedChannel =
         sameStringSet(prodChannel, ['PB']) && sameStringSet(offerChannel, ['PB', 'LIMITED']);
+      // 170 (#7): 仅当目录中存在同机体「普通版 vs PB/魂限定版」双生冲突 SKU 时执行严格 PB/LIMITED 渠道隔离；
+      // 无双生冲突时：不因卖家多写 PB/魂限定/魂限 而硬否决；成品线限定 SKU（如 MB 神意）兼容卖家省略限定字样，拼装线仍防普通报价误撞 PB 限定（高达基地限定始终严格隔离）
+      const hasTwinChannelConflict = context?.twinChannelConflictProductIds
+        ? context.twinChannelConflictProductIds.has(product.productId)
+        : true;
+      const allowNonTwinPbOrLimitedFlexibility =
+        !hasTwinChannelConflict &&
+        !offerChannel.includes('GUNDAM_BASE') &&
+        !prodChannel.includes('GUNDAM_BASE') &&
+        (offerChannel.length > 0 || !pg.grades.some((g) => MODEL_KIT_GRADES.has(g)));
+      // 双生冲突中，若两端均明确标注 PB/限定（不含普通版与基地限定），则 魂限定(PB) 与 限定版(LIMITED) 等价放行，仍严格隔离普通版
+      const allowTwinBothLimitedChannel =
+        prodChannel.length > 0 &&
+        offerChannel.length > 0 &&
+        prodChannel.every((f) => f === 'PB' || f === 'LIMITED') &&
+        offerChannel.every((f) => f === 'PB' || f === 'LIMITED');
       if (
+        !allowNonTwinPbOrLimitedFlexibility &&
+        !allowTwinBothLimitedChannel &&
         !allowRedundantOfferChannel &&
         !allowOmittedGenericLimitedOnFinish &&
         !allowPbOnlyMsChannelFlexibility &&
@@ -1901,9 +2158,9 @@ export function evaluateCandidate(
       addDim('alias', 'match', 0.3, 0.3, true);
     }
 
-    // 3. 线别（0.15）
+    // 3. 线别（0.02）：170 (#1) 线别已由前置正向锚点门禁硬校验，大幅降权避免无关候选仅凭线别词虚高到 0.80+
     if (og.grades.length > 0 && pg.grades.length > 0) {
-      addDim('grade', 'match', 0.15, 0.15, true);
+      addDim('grade', 'match', 0.02, 0.02, true);
     }
 
     // 4. 比例（0.05）
@@ -1951,7 +2208,7 @@ export function evaluateCandidate(
     const observedWeight = roundScore(totalWeight);
     const structuralObservedWeight = roundScore(structuralWeight);
     const score = observedWeight > 0 ? roundScore(earned / observedWeight) : 0;
-    // 加 1e-9 容差防止 0.30(alias) + 0.15(grade) 在 0.45 门禁处出现浮点误差
+    // 加 1e-9 容差防止 0.30(alias) + 0.02(grade) 在 0.32 门禁处出现浮点误差
     const sufficientEvidence =
       strongEvidence.length > 0 &&
       structuralObservedWeight + 1e-9 >= policy.minGundamStructuralWeight;
@@ -2166,10 +2423,15 @@ export function rankCandidates(
   products: readonly ProductSignals[],
   policy: MatchPolicy = DEFAULT_MATCH_POLICY,
 ): readonly ScoredCandidate[] {
+  const twinChannelConflictProductIds =
+    offer.category === 'GUNDAM' ? computeTwinChannelConflictProductIds(products) : undefined;
+  const evalContext: CandidateEvaluationContext | undefined = twinChannelConflictProductIds
+    ? { twinChannelConflictProductIds }
+    : undefined;
   const scored: ScoredCandidate[] = [];
   for (const product of products) {
     if (product.category !== offer.category) continue;
-    const candidate = evaluateCandidate(offer, product, policy);
+    const candidate = evaluateCandidate(offer, product, policy, evalContext);
     if (candidate.hardVetoes.length === 0) {
       scored.push(candidate);
     }
@@ -2254,11 +2516,16 @@ export function applyPriceGuard(
     const isMetalBuild = Boolean(
       product?.category === 'GUNDAM' && product.gundam?.grades.includes('METAL_BUILD'),
     );
+    const isPureExpansion = Boolean(
+      product?.category === 'GUNDAM' && product.gundam?.isPureExpansion === true,
+    );
     const floorRatio = isSpecialEdition ? policy.specialPriceRatioFloor : policy.priceRatioFloor;
     const ceilRatio = isMetalBuild
-      ? isSpecialEdition
-        ? policy.metalBuildSpecialPriceRatioCeil
-        : policy.metalBuildPriceRatioCeil
+      ? isPureExpansion
+        ? policy.metalBuildExpansionPriceRatioCeil
+        : isSpecialEdition
+          ? policy.metalBuildSpecialPriceRatioCeil
+          : policy.metalBuildPriceRatioCeil
       : isSpecialEdition
         ? policy.specialPriceRatioCeil
         : policy.priceRatioCeil;
@@ -2391,6 +2658,10 @@ export function decide(
   }
 
   if (ranked.length === 0) {
+    const missingLineAnchor =
+      offer.category === 'GUNDAM' &&
+      offer.gundam.grades.length === 0 &&
+      offer.barcodes.length === 0;
     return {
       offerKey,
       confidence: 'UNMATCHED',
@@ -2398,7 +2669,7 @@ export function decide(
       productId: null,
       score: null,
       margin: null,
-      reason: 'all_vetoed',
+      reason: missingLineAnchor ? 'missing_line_anchor' : 'all_vetoed',
       candidates: [],
       warnings,
     };

@@ -21,6 +21,11 @@ import {
   normalizeTaobaoJumpUrl,
 } from '../adapters/taobao.adapter';
 import { FxService } from '../fx/fx.service';
+import {
+  SEARCH_GRADE_SYNONYMS,
+  SEARCH_KNOWN_GRADES,
+  SEARCH_MULTI_WORD_ALIASES,
+} from '../matching/line-anchor-dictionary';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { SearchProductsDto } from './dto/search-products.dto';
@@ -49,85 +54,57 @@ function normalizeHttpFallbackUrl(raw?: string | null): string | undefined {
 /** 搜索词最大分词数上限，避免超长输入生成过多 AND 子句 */
 const MAX_SEARCH_TOKENS = 8;
 
-/** 线别简称到正式名称的整词同义词展开映射（仅用于 name/series contains，不放宽 modelCode/barcode） */
-const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['mb', Object.freeze(['METAL BUILD'])],
-  ['mr', Object.freeze(['METAL ROBOT魂', 'METAL ROBOT SPIRITS'])],
-  ['mr魂', Object.freeze(['METAL ROBOT魂', 'METAL ROBOT SPIRITS'])],
-  ['robot魂', Object.freeze(['ROBOT魂', 'ROBOT SPIRITS'])],
-  ['soc', Object.freeze(['超合金魂', 'SOUL OF CHOGOKIN'])],
-  ['gffmc', Object.freeze(['GFFMC', 'METAL COMPOSITE'])],
-  ['pgu', Object.freeze(['PG UNLEASHED'])],
-]);
-
-/** 已知线别/等级标识（用于粘连词切分与编号上下文识别，按长度降序构造正则以避免短前缀抢占） */
-const SEARCH_KNOWN_GRADES: readonly string[] = Object.freeze([
-  'robot魂',
-  'hgtwfm',
-  'hgibo',
-  'hgwfm',
-  'gffmc',
-  'hguc',
-  'hgce',
-  'hgbf',
-  'hgbd',
-  'hgac',
-  'hggq',
-  'hggt',
-  'hgto',
-  'hgfc',
-  'hgcc',
-  'hgaw',
-  'mgex',
-  'mgsd',
-  'sdcs',
-  'sdex',
-  'mr魂',
-  'pgu',
-  'soc',
-  'shf',
-  'frs',
-  'rg',
-  'mg',
-  'pg',
-  'hg',
-  'sd',
-  'eg',
-  'fm',
-  'mb',
-  'mr',
-]);
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 const SEARCH_KNOWN_GRADE_SET: ReadonlySet<string> = new Set(SEARCH_KNOWN_GRADES);
 
-const KNOWN_GRADE_PATTERN = [...SEARCH_KNOWN_GRADES].sort((a, b) => b.length - a.length).join('|');
+const KNOWN_GRADE_PATTERN = [...SEARCH_KNOWN_GRADES]
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRegexLiteral)
+  .join('|');
 
-/** 粘连的「线别 + 编号(可选#与1-3位数字) + 可选中文后缀」正则，不误切 RX-78-2 / ZGMF-X10A 等机体型号 */
+/** 粘连的「线别 + 编号(可选#与1-3位数字) + 可选中文后缀」正则，不误切 GX-105 / RX-78-2 / MSZ-006 / ZGMF-X10A 等机体型号 */
 const GLUED_GRADE_SERIAL_REGEX = new RegExp(
   `^(${KNOWN_GRADE_PATTERN})(#?\\d{1,3})([\\u4e00-\\u9fff].*)?$`,
   'i',
 );
 
-/** 粘连的「线别 + 中文」正则（如 rg自由、mb自由、mr魂自由、pg强袭、mgsd自由） */
+/** 粘连的「线别 + 中文」正则（如 rg自由、mb自由、mr魂自由、pg强袭、mgsd自由、真骨雕空我、铁魂自由、龙鳞龙神丸） */
 const GLUED_GRADE_CJK_REGEX = new RegExp(`^(${KNOWN_GRADE_PATTERN})([\\u4e00-\\u9fff].*)$`, 'i');
 
-/** 粘连的「中文 + 线别」正则（如 自由rg） */
+/** 粘连的「中文 + 线别」正则（如 自由rg、空我shf） */
 const GLUED_CJK_GRADE_REGEX = new RegExp(`^([\\u4e00-\\u9fff]+)(${KNOWN_GRADE_PATTERN})$`, 'i');
+
+/** 多词品类俗称短语边界匹配正则（按长度降序，保持 dragon scale / ver. a.n.i.m.e. / soul of chogokin 等整体不被空格切碎） */
+const MULTI_WORD_ALIAS_SCAN_REGEX = new RegExp(
+  SEARCH_MULTI_WORD_ALIASES.map((phrase) => {
+    const escaped = escapeRegexLiteral(phrase).replace(/\s+/g, '[\\s\\u3000]+');
+    const startsAscii = /^[a-z0-9]/i.test(phrase);
+    const endsAscii = /[a-z0-9]$/i.test(phrase);
+    return `${startsAscii ? '(?<![A-Za-z0-9])' : ''}${escaped}${endsAscii ? '(?![A-Za-z0-9])' : ''}`;
+  }).join('|'),
+  'gi',
+);
 
 /** 独立编号词元校验（可选前导 # + 1-3 位数字） */
 const SERIAL_TOKEN_REGEX = /^#?(\d{1,3})$/;
 
-/** 根据规范化后的整词关键词展开线别简称同义词列表（仅整词匹配，仅用于 name/series contains） */
+/** 根据规范化后的整词关键词展开线别简称同义词列表（仅整词匹配，仅用于 name/series contains，绝不放宽 modelCode equals） */
 export function expandSearchGradeAliases(keyword: string): readonly string[] {
   if (typeof keyword !== 'string') return [];
-  const normalized = keyword.trim().toLowerCase();
+  const normalized = keyword
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, ' ');
   if (!normalized) return [];
   return SEARCH_GRADE_SYNONYMS.get(normalized) ?? [];
 }
 
 function splitSingleRawSearchToken(part: string): string[] {
   const lower = part.toLowerCase();
-  // 精确命中同义词键或已知线别（如 mr魂、robot魂）时保持单 token，不拆分 mr + 魂
+  // 精确命中同义词键或已知线别（如 mr魂、robot魂、真骨雕、铁魂、龙鳞）时保持单 token，不误拆分
   if (SEARCH_GRADE_SYNONYMS.has(lower) || SEARCH_KNOWN_GRADE_SET.has(lower)) {
     return [part];
   }
@@ -156,10 +133,11 @@ function splitSingleRawSearchToken(part: string): string[] {
 /**
  * 将搜索关键词拆分为结构化 token 列表：
  * - 按半角/全角空白切分，最多保留 8 个 token
- * - 保留 mr魂、robot魂 等精确同义词键为单个 token
- * - 拆分粘连的线别+中文（rg自由、mb自由、mr魂自由、pg强袭、mgsd自由）及中文+线别（自由rg）
+ * - 优先保留多词品类短语（如 dragon scale、ver. a.n.i.m.e.、soul of chogokin、perfect grade 等）为单个 token
+ * - 保留 mr魂、robot魂、真骨雕、铁魂、龙鳞 等精确同义词键为单个 token
+ * - 拆分粘连的线别+中文（rg自由、mb自由、mr魂自由、pg强袭、mgsd自由、真骨雕空我）及中文+线别（自由rg）
  * - 拆分粘连的线别+编号（rg01、rg#01、rg14、robot魂58、hguc001、pg12、rg00）
- * - 不拆分机体型号（RX-78-2、ZGMF-X10A 等）
+ * - 不拆分机体型号（GX-105、RX-78-2、MSZ-006、RX-93、ZGMF-X13A 等），维持 modelCode 精确匹配
  */
 export function tokenizeSearchKeyword(keyword: string): string[] {
   if (typeof keyword !== 'string') return [];
@@ -167,16 +145,43 @@ export function tokenizeSearchKeyword(keyword: string): string[] {
   if (!trimmed) return [];
 
   const tokens: string[] = [];
-  const rawParts = trimmed.split(/[\s\u3000]+/);
-  for (const part of rawParts) {
-    if (!part) continue;
-    for (const piece of splitSingleRawSearchToken(part)) {
-      tokens.push(piece);
+  const pushPlainSegment = (segment: string): boolean => {
+    const rawParts = segment.trim().split(/[\s\u3000]+/);
+    for (const part of rawParts) {
+      if (!part) continue;
+      for (const piece of splitSingleRawSearchToken(part)) {
+        tokens.push(piece);
+        if (tokens.length >= MAX_SEARCH_TOKENS) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  MULTI_WORD_ALIAS_SCAN_REGEX.lastIndex = 0;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MULTI_WORD_ALIAS_SCAN_REGEX.exec(trimmed)) !== null) {
+    if (match.index > lastIndex) {
+      if (pushPlainSegment(trimmed.slice(lastIndex, match.index))) {
+        return tokens;
+      }
+    }
+    const normalizedPhrase = match[0].replace(/[\s\u3000]+/g, ' ').trim();
+    if (normalizedPhrase) {
+      tokens.push(normalizedPhrase);
       if (tokens.length >= MAX_SEARCH_TOKENS) {
         return tokens;
       }
     }
+    lastIndex = match.index + match[0].length;
   }
+
+  if (lastIndex < trimmed.length) {
+    pushPlainSegment(trimmed.slice(lastIndex));
+  }
+
   return tokens;
 }
 

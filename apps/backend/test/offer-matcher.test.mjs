@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { filterAndDedupeOffers } from '../dist/adapters/offer-filter.js';
 import { GUNDAM_FLAG_PATTERNS } from '../dist/matching/matching-dictionaries.js';
 import {
+  SEARCH_ONLY_LINE_SUBLABEL_CONFIGS,
   applyPriceGuard,
   classifyOffer,
   createMatchPolicy,
@@ -297,10 +298,10 @@ describe('offer-matcher pure functions', () => {
     assert.equal(g03.confidence, 'MATCHED');
     assert.equal(g03.productId, 'prod-rg-hinu');
 
-    // G-04: MG 1/144 grade-scale internal conflict -> AMBIGUOUS
+    // G-04: 170 (#2) 取消品类固定比例互斥后，MG 1/144 独角兽仍由 SKU 级 scale_mismatch 硬否决 -> UNMATCHED
     const g04 = classifyOffer(makeOffer({ title: 'MG 1/144 独角兽' }), products, 'ok', policy);
-    assert.equal(g04.confidence, 'AMBIGUOUS');
-    assert.equal(g04.reason, 'title_internal_conflict');
+    assert.equal(g04.confidence, 'UNMATCHED');
+    assert.equal(g04.reason, 'all_vetoed');
 
     // G-05: PLATED flag veto
     const g05 = classifyOffer(
@@ -315,14 +316,26 @@ describe('offer-matcher pure functions', () => {
     const g06 = classifyOffer(makeOffer({ title: '大班 MG 1/100 沙扎比' }), products, 'ok', policy);
     assert.equal(g06.confidence, 'UNMATCHED');
 
-    // G-07: PB web limited vs regular release veto
-    const g07 = classifyOffer(
+    // G-07: 170 (#7) 存在同机体「普通版 vs PB版」双生冲突时执行严格 PB 隔离；无双生冲突时不因多写 PB 硬否决
+    const gxPbTwin = extractProductSignals({
+      id: 'prod-mg-gundam-x-pb',
+      name: 'MG 1/100 高达X（PB限定）',
+      aliases: ['GX-9900'],
+      category: 'GUNDAM',
+      series: 'MG 1/100',
+      modelCode: 'GX-9900',
+      barcode: null,
+      officialPriceCents: 24000,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+    });
+    const g07Twin = classifyOffer(
       makeOffer({ title: 'PB 网络限定 MG 1/100 高达X' }),
-      products,
+      [...products, gxPbTwin],
       'ok',
       policy,
     );
-    assert.equal(g07.confidence, 'UNMATCHED');
+    assert.equal(g07Twin.confidence, 'MATCHED');
+    assert.equal(g07Twin.productId, 'prod-mg-gundam-x-pb');
 
     // G-08: MGEX vs MG grade veto
     const g08 = classifyOffer(makeOffer({ title: 'MGEX 1/100 强袭自由' }), products, 'ok', policy);
@@ -371,15 +384,15 @@ describe('offer-matcher pure functions', () => {
     assert.equal(g13Missing.reason, 'critical_field_missing');
     assert.ok(g13Missing.warnings.includes('missing:version'));
 
-    // v2 回归：仅别名无 grade/scale/modelFamily -> insufficient_evidence_weight
+    // v2 + 170 (#1) 回归：仅别名无有效线别锚点 -> UNMATCHED (missing_line_anchor)
     const weakOnlyAlias = classifyOffer(
       makeOffer({ title: '万代 自由高达 现货' }),
       products,
       'ok',
       policy,
     );
-    assert.equal(weakOnlyAlias.confidence, 'AMBIGUOUS');
-    assert.equal(weakOnlyAlias.reason, 'insufficient_evidence_weight');
+    assert.equal(weakOnlyAlias.confidence, 'UNMATCHED');
+    assert.equal(weakOnlyAlias.reason, 'missing_line_anchor');
 
     // v2 回归：仅 modelFamily 无中文别名（MG 1/100 RX-93 Ver.Ka）仍可稳定 MATCHED
     const modelOnly = classifyOffer(
@@ -646,14 +659,15 @@ describe('offer-matcher pure functions', () => {
     assert.equal(rx78NoDash.confidence, 'MATCHED');
     assert.equal(rx78NoDash.productId, 'prod-mg-rx78-2');
 
+    // 170 (#2): 取消固定线别比例互斥后，MG 1/144 独角兽仍被每款 1/100 SKU 的 scale_mismatch 硬否决，score/margin 均为 null
     const conflictRes = classifyOffer(
       makeOffer({ title: 'MG 1/144 独角兽' }),
       products,
       'ok',
       policy,
     );
-    assert.equal(conflictRes.confidence, 'AMBIGUOUS');
-    assert.equal(conflictRes.reason, 'title_internal_conflict');
+    assert.equal(conflictRes.confidence, 'UNMATCHED');
+    assert.equal(conflictRes.reason, 'all_vetoed');
     assert.equal(conflictRes.score, null);
     assert.equal(conflictRes.margin, null);
 
@@ -1291,7 +1305,9 @@ describe('offer-matcher pure functions', () => {
       false,
     );
     assert.deepEqual(extractAliasKeys('万代 HG 1/144 高达试作2号机 GP02A'), []);
-    assert.deepEqual(extractAliasKeys('ROBOT魂 2号机'), ['EVANGELION_02']);
+    // 170 (#8): 无 EVA 语境的裸「2号机」不得误触 EVANGELION_02；具备 EVA 语境时正常提取
+    assert.deepEqual(extractAliasKeys('ROBOT魂 2号机'), []);
+    assert.deepEqual(extractAliasKeys('ROBOT魂 EVA 2号机'), ['EVANGELION_02']);
     assert.deepEqual(extractAliasKeys('ZERO 2代空气净化器'), []);
     assert.deepEqual(extractAliasKeys('SHF 迪迦 初代奥特曼 套装'), [
       'ULTRAMAN_TIGA',
@@ -1393,24 +1409,24 @@ describe('offer-matcher pure functions', () => {
       assert.equal(res.productId, expectedProductId, `wrong productId for ${title}`);
     }
 
-    // 校验 SHF 仅凭 grade(0.15) + alias(0.30) 精确达到 0.45 结构权重门槛
+    // 170 (#1): grade 下调为 0.02 后，SHF 凭 grade(0.02) + alias(0.30) 精确达到 0.32 结构权重门槛
     const sulettaEval = evaluateCandidate(
       parseOfferSignals('万代 SHF 斯莱塔·墨丘利 正版现货'),
       finishedPool[0],
       policy,
     );
-    assert.equal(sulettaEval.structuralObservedWeight, 0.45);
+    assert.equal(sulettaEval.structuralObservedWeight, 0.32);
     assert.equal(sulettaEval.sufficientEvidence, true);
 
-    // 缺少线别仅靠角色别名仍受 minGundamStructuralWeight 门禁保护，不盲目 MATCHED
+    // 缺少线别锚点由前置门禁直接拦为 UNMATCHED (missing_line_anchor)
     const noGradeSuletta = classifyOffer(
       makeOffer({ title: '万代 斯莱塔·墨丘利 现货' }),
       finishedPool,
       'ok',
       policy,
     );
-    assert.equal(noGradeSuletta.confidence, 'AMBIGUOUS');
-    assert.equal(noGradeSuletta.reason, 'insufficient_evidence_weight');
+    assert.equal(noGradeSuletta.confidence, 'UNMATCHED');
+    assert.equal(noGradeSuletta.reason, 'missing_line_anchor');
   });
 
   it('demotes generic 铁甲万能侠 to MAZINGER_Z fallback and distinguishes GX-105 catalog code (036)', () => {
@@ -2047,21 +2063,25 @@ describe('offer-matcher pure functions', () => {
     });
 
     const matcherRejectionMatrix = [
-      ['万代 RX-78-2 元祖高达 爱美号 艾尔美斯 场景 非 ROBOT魂 一番赏', robotRx78Base],
-      ['SCM EX RX-78-2 元祖高达 眼镜厂 非 万代 ROBOT魂', robotRx78Base],
-      ['眼镜厂 RX-78-2 元祖高达 景品 非 RO魂', robotRx78Base],
-      ['万代 ROBOT魂 RX-78-2 元祖高达 TNT 彩色透明', robotRx78Base],
-      ['万代 RG 1/144 沙扎比 电镜红沙煞比', pilotPool[1]],
-      ['万代 RG 1/144 神高达 金属着色RG神高达明镜止水', rgGodBase],
-      ['万代 METAL BUILD 强袭自由 魂会场 重生版', mbSfBase],
-      ['SHF 海贼王 蒙奇D路飞 洛杉矶湖人 NBA队服 紫金', shfLuffyBase],
-      ['万代官方正版 全新 GFFMC FIX周杰伦联名元祖高达Rx78-2', gffmcRx78Base],
-      ['现货 日本万代 GFFMC FIX CLOT 冠希联名 元祖高达 RX-78-2', gffmcRx78Base],
+      [
+        '万代 RX-78-2 元祖高达 爱美号 艾尔美斯 场景 非 ROBOT魂 一番赏',
+        robotRx78Base,
+        'missing_line_anchor',
+      ],
+      ['SCM EX RX-78-2 元祖高达 眼镜厂 非 万代 ROBOT魂', robotRx78Base, 'missing_line_anchor'],
+      ['眼镜厂 RX-78-2 元祖高达 景品 非 RO魂', robotRx78Base, 'missing_line_anchor'],
+      ['万代 ROBOT魂 RX-78-2 元祖高达 TNT 彩色透明', robotRx78Base, 'all_vetoed'],
+      ['万代 RG 1/144 沙扎比 电镜红沙煞比', pilotPool[1], 'all_vetoed'],
+      ['万代 RG 1/144 神高达 金属着色RG神高达明镜止水', rgGodBase, 'all_vetoed'],
+      ['万代 METAL BUILD 强袭自由 魂会场 重生版', mbSfBase, 'all_vetoed'],
+      ['SHF 海贼王 蒙奇D路飞 洛杉矶湖人 NBA队服 紫金', shfLuffyBase, 'all_vetoed'],
+      ['万代官方正版 全新 GFFMC FIX周杰伦联名元祖高达Rx78-2', gffmcRx78Base, 'all_vetoed'],
+      ['现货 日本万代 GFFMC FIX CLOT 冠希联名 元祖高达 RX-78-2', gffmcRx78Base, 'all_vetoed'],
     ];
-    for (const [title, target] of matcherRejectionMatrix) {
+    for (const [title, target, expectedReason] of matcherRejectionMatrix) {
       const cls = classifyOffer(makeOffer({ title }), [target], 'ok', policy);
       assert.equal(cls.confidence, 'UNMATCHED', `expected UNMATCHED for: ${title}`);
-      assert.equal(cls.reason, 'all_vetoed', `expected all_vetoed for: ${title}`);
+      assert.equal(cls.reason, expectedReason, `expected ${expectedReason} for: ${title}`);
     }
 
     // L0 过滤：代拼装 / 议价 拦截，同时万代拼装模型不被误伤
@@ -2621,10 +2641,11 @@ describe('offer-matcher pure functions', () => {
     assert.deepEqual(pg15Sig.gundam.grades, ['PG']);
     assert.deepEqual(pg15Sig.gundam.aliasKeys, ['UNICORN']);
 
-    // 边界保护：RG05A / RG144 / RGZ-91B 不得误识别为 RG 线别
-    assert.deepEqual(parseGundamSignals('万代 RG05A 自由高达').grades, []);
-    assert.deepEqual(parseGundamSignals('万代 RG144 自由高达').grades, []);
+    // 170 (#1) 边界保护：允许短码紧贴数字（如 RG144 / RG#09），但紧贴英文字母（RGB / RGZ-91B / MBF-02 / combat / number）严禁误识别
+    assert.deepEqual(parseGundamSignals('万代 RGB 自由高达').grades, []);
+    assert.deepEqual(parseGundamSignals('万代 MBF-02 强袭高达').grades, []);
     assert.deepEqual(parseGundamSignals('万代 HG 1/144 RGZ-91B 灵格斯特装型').grades, ['HG']);
+    assert.deepEqual(parseGundamSignals('万代 RG144 自由高达').grades, ['RG']);
 
     // 2. 翻译变体（敢达）、WING_ZERO、HI_NU（RX-93-ν-2）与高频 MS 别名覆盖
     assert.deepEqual(extractAliasKeys('现货 万代 RG 自由高达 05 敢达模型'), ['FREEDOM']);
@@ -3576,7 +3597,7 @@ describe('offer-matcher pure functions', () => {
       policy,
     );
     assert.equal(evaLeakRes.confidence, 'UNMATCHED');
-    assert.equal(evaLeakRes.reason, 'all_vetoed');
+    assert.equal(evaLeakRes.reason, 'missing_line_anchor');
 
     const sentinelRes = classifyOffer(
       makeOffer({ title: '千值练 自由高达 非万代 拼装模型' }),
@@ -4346,13 +4367,14 @@ describe('offer-matcher pure functions', () => {
     assert.equal(custom48Res.confidence, 'MATCHED');
     assert.equal(custom48Res.productId, 'rg-custom-48');
 
+    // 170 (#2): 取消固定线别比例互斥后，RG 1/48 与 RG 1/100 仍由 SKU 级 scale_mismatch 硬否决为 UNMATCHED
     for (const conflictTitle of [
       '万代 RG 1/48 RX-78-2 元祖高达 拼装模型',
       '万代 RG 1/100 自由高达 拼装模型',
     ]) {
       const res = classifyOffer(makeOffer({ title: conflictTitle }), pool148, 'ok', policy);
-      assert.equal(res.confidence, 'AMBIGUOUS');
-      assert.equal(res.reason, 'title_internal_conflict');
+      assert.equal(res.confidence, 'UNMATCHED');
+      assert.equal(res.reason, 'all_vetoed');
     }
 
     // 2. 福冈限定 SIDE-F / MSN-04FF / RX-93ff / RX93FF 不再触发 title_internal_conflict，并与普通版/普通彩透对称硬隔离
@@ -4486,7 +4508,6 @@ describe('offer-matcher pure functions', () => {
       ['万代 RG EVA 初号机 输送台套装 拼装模型', 'rg-eva-01-dx'],
       ['万代 RG EVA-04 四号机 拼装模型', 'rg-eva-04'],
       ['万代 RG EVA 新世纪福音战士 日版现货 四号机白银装甲 拼装模型', 'rg-eva-04'],
-      ['日版现货 四号机白银装甲 拼装模型', 'rg-eva-04'],
     ];
     for (const [title, expectedId] of evaAliasCases) {
       const res = classifyOffer(makeOffer({ title }), pool148, 'ok', policy);
@@ -4497,6 +4518,15 @@ describe('offer-matcher pure functions', () => {
       );
       assert.equal(res.productId, expectedId);
     }
+    // 170 (#1): 无明确线别锚点（缺 RG）由前置线别门禁直接拦为 UNMATCHED (missing_line_anchor)
+    const noLineEva04 = classifyOffer(
+      makeOffer({ title: '日版现货 四号机白银装甲 拼装模型' }),
+      pool148,
+      'ok',
+      policy,
+    );
+    assert.equal(noLineEva04.confidence, 'UNMATCHED');
+    assert.equal(noLineEva04.reason, 'missing_line_anchor');
 
     // 7. 跨系列官方套装/连接件豁免 RG+HG 冲突，普通单系列仍拦 title_internal_conflict
     const crossSeriesCases = [
@@ -5708,14 +5738,15 @@ describe('offer-matcher pure functions', () => {
       'rg-char-zaku',
     );
 
-    // #14: RG1/144 / MG1/100 / PG1/60 / RG00R 无空格连写保留 grade，不放宽错拼数字 RG17144
+    // #14 + 170 (#1): RG1/144 / MG1/100 / PG1/60 / RG00R / RG17144 紧贴数字保留 grade，字母粘连 RGZ/RGB 仍排除
     assert.deepEqual(parseOfferSignals('万代 MG1/100 自由高达2.0').gundam.grades, ['MG']);
     assert.deepEqual(parseOfferSignals('万代 PG1/60 独角兽高达').gundam.grades, ['PG']);
     assert.deepEqual(parseOfferSignals('万代 RG00R 三红 拼装模型').gundam.grades, ['RG']);
     assert.deepEqual(
       parseOfferSignals('【万代】RG17144飞翼高达零式EWZEROWING拼装模型').gundam.grades,
-      [],
+      ['RG'],
     );
+    assert.equal(extractVariantKey('【万代】RG17144飞翼高达零式EWZEROWING拼装模型'), 'EW');
 
     // #15: RX-78/C.A 保留完整型号并拥有专属 RX78_CA alias，不再沦为漂移磁铁
     const rx78CaSig = parseOfferSignals('RG 1/144 RX-78/C.A 夏亚专用高达');
@@ -6310,15 +6341,9 @@ describe('offer-matcher pure functions', () => {
       }),
     ];
 
-    // Item 1: MB 非 1/100 比例硬拦截
-    const non100Res = classifyOffer(
-      makeOffer({ title: '命运1/72 合金骨架 METAL BUILD 命运高达A01合金成品1/72' }),
-      mbPool,
-      'ok',
-      policy,
-    );
-    assert.equal(non100Res.confidence, 'AMBIGUOUS');
-    assert.equal(non100Res.reason, 'title_internal_conflict');
+    // 170 (#2): 取消 MB 固定比例互斥（第三方 1/72 如 MCSHOW 由 L0 黑名单拦截，不再触发 grade_scale_conflict）
+    const non100Sig = parseOfferSignals('命运1/72 合金骨架 METAL BUILD 命运高达A01合金成品1/72');
+    assert.equal(non100Sig.gundam.internalConflicts.includes('grade_scale_conflict'), false);
 
     // Item 2: R3 / 2025TNS 不得串入普通版能天使高达，同时 R1/R2 仍归属 R1
     for (const r3Title of [
@@ -6767,14 +6792,596 @@ describe('offer-matcher pure functions', () => {
       ).productId,
       'mb-rouge-gs',
     );
+    // 170 (#4): 2021会场限定 三红00R 与 2011 会场限定硬隔离，准确分流至 2021 Full Particle ver.
+    const mb00r2021 = makeMbProduct({
+      id: 'mb-00r-2021',
+      name: 'METAL BUILD 10周年 TRANS-AM RAISER Full Particle ver.',
+      modelCode: 'GN-0000+GNR-010',
+      officialPriceCents: 113498,
+      aliases: {
+        v: 2,
+        source: { subCategory: '限定版' },
+        gundam: { grade: 'METAL_BUILD' },
+      },
+    });
     assert.equal(
       classifyOffer(
         makeOffer({ title: '现货万代METAL BUILD MB三红00R 2021会场限定 正品 高达' }),
-        mbPool,
+        [...mbPool, mb00r2021],
         'ok',
         policy,
       ).productId,
-      'mb-00r-tamashii',
+      'mb-00r-2021',
+    );
+  });
+
+  it('enforces global line anchor gate, removes fixed scale mutex, and resolves 18 MB rules (170)', () => {
+    const makeSku = ({
+      id,
+      name,
+      series = 'METAL BUILD',
+      modelCode = null,
+      officialPriceCents = 113498,
+      subCategory = '限定版',
+      classification,
+      grade = 'METAL_BUILD',
+      scale,
+    }) =>
+      extractProductSignals({
+        id,
+        name,
+        aliases: {
+          v: 2,
+          ...(classification ? { classification } : {}),
+          source: { subCategory },
+          gundam: { grade, ...(scale ? { scale } : {}) },
+        },
+        category: 'GUNDAM',
+        series,
+        modelCode,
+        barcode: null,
+        officialPriceCents,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      });
+
+    // 0. 核验「默认仅用于小程序搜索映射、不作为抓价硬锚点」的 3 个子标配置常量
+    assert.deepEqual(
+      SEARCH_ONLY_LINE_SUBLABEL_CONFIGS.map((c) => c.key),
+      ['IRON_SPIRITS', 'SHINKOCCHOU_SEIHOU', 'SOC_GX_CODE'],
+    );
+    for (const cfg of SEARCH_ONLY_LINE_SUBLABEL_CONFIGS) {
+      assert.equal(cfg.allowAsScrapingHardAnchor, false);
+    }
+
+    // 1. 全品类前置锚点门禁 + 短码边界 + 借名排除 + 父子串防撞 + DRAGON SCALE + ver. A.N.I.M.E. + 3 个非硬锚点子标
+    assert.deepEqual(parseGundamSignals('【万代】日版全新METALBUILDMB正义高达').grades, [
+      'METAL_BUILD',
+    ]);
+    assert.deepEqual(parseGundamSignals('现货全新万代METALBUILD 王者之剑MB 万代 高达').grades, [
+      'METAL_BUILD',
+    ]);
+    assert.deepEqual(parseGundamSignals('万代 MG1/100 自由高达').grades, ['MG']);
+    assert.deepEqual(parseGundamSignals('万代 RG#09 正义高达').grades, ['RG']);
+    assert.deepEqual(parseGundamSignals('万代 HG00 1/144 能天使高达').grades, ['HG']);
+    assert.deepEqual(parseGundamSignals('万代 DRAGON SCALE 龙神丸 成品').grades, ['METAL_BUILD']);
+    assert.deepEqual(parseGundamSignals('万代 龙鳞 魔神英雄传 龙王丸').grades, ['METAL_BUILD']);
+
+    // 防撞：字母粘连（combat/number/rgb/MBF-02/RGZ-91B）与借名（mb.ver/mb风格/mb样式/mb造型/mb改）
+    for (const noGradeTitle of [
+      '万代 高达 combat number rgb 手办',
+      '万代 MBF-02 嫣红强袭 成品',
+      '万代 RGZ-91B 灵格斯 成品',
+      '万代 强袭自由 mb.ver 改件',
+      '大班 强袭自由 mb风格 拼装',
+      '1/100 强袭自由 mb样式 拼装',
+      '1/100 红异端 mb造型 合金',
+      '1/100 命运高达 mb改 成品',
+      // ver. A.N.I.M.E. 禁止单独作为 ROBOT魂 抓价硬锚点
+      '万代 ver. A.N.I.M.E. RX-78-2 元祖高达',
+      // 3 个搜索专用子标禁止单独作为抓价硬锚点
+      '万代 铁魂 强袭自由高达 成品',
+      '万代 真骨雕 假面骑士空我 成品',
+      '万代 真骨彫 假面骑士空我 成品',
+      '万代 GX-105 魔神Z 成品',
+      // 裸「超合金」不得进入超合金魂
+      '万代 超合金 魔神Z 成品',
+    ]) {
+      const sig = parseGundamSignals(noGradeTitle);
+      if (noGradeTitle.includes('裸') || noGradeTitle === '万代 超合金 魔神Z 成品') {
+        assert.deepEqual(sig.grades, ['CHOGOKIN'], `expected CHOGOKIN for ${noGradeTitle}`);
+      } else {
+        assert.deepEqual(sig.grades, [], `expected empty grades for ${noGradeTitle}`);
+      }
+    }
+
+    // 父子串防撞：MR魂不进ROBOT魂、MGEX/MGSD不进MG、Figuarts ZERO不进SHF、SR超合金不进超合金魂
+    assert.deepEqual(parseGundamSignals('万代 METAL ROBOT魂 强袭自由').grades, [
+      'METAL_ROBOT_SPIRITS',
+    ]);
+    assert.deepEqual(parseGundamSignals('万代 MR魂 强袭自由 超合金').grades, [
+      'METAL_ROBOT_SPIRITS',
+    ]);
+    assert.deepEqual(parseGundamSignals('万代 MGEX 1/100 强袭自由').grades, ['MGEX']);
+    assert.deepEqual(parseGundamSignals('万代 MGSD 自由高达').grades, ['MGSD']);
+    assert.deepEqual(parseGundamSignals('万代 Figuarts ZERO 路飞').grades, ['FIGUARTS_ZERO']);
+    assert.deepEqual(parseGundamSignals('万代 Figuarts ZERO EX 孙悟空').grades, ['FIGUARTS_ZERO']);
+    assert.deepEqual(parseGundamSignals('万代 SR超合金 魔神Z').grades, ['SR_CHOGOKIN']);
+    assert.deepEqual(parseGundamSignals('万代 METAL BUILD 强袭自由 超合金').grades, [
+      'METAL_BUILD',
+    ]);
+    // 非本库线别硬排除
+    assert.deepEqual(parseGundamSignals('万代 G.F.F.M.C. 飞翼零式EW').grades, ['GFFMC']);
+    assert.deepEqual(parseGundamSignals('万代 解体匠机 RX-93 牛高达').grades, ['METAL_STRUCTURE']);
+    assert.deepEqual(parseGundamSignals('万代 ENTRY GRADE RX-78-2 元祖').grades, ['EG']);
+    assert.deepEqual(parseGundamSignals('万代 FULL MECHANICS 1/100 风灵').grades, ['FM']);
+    assert.deepEqual(parseGundamSignals('万代 MEGA SIZE 1/48 独角兽').grades, ['MEGA_SIZE']);
+    assert.deepEqual(parseGundamSignals('万代 HIRM 异端红色机').grades, ['HIRM']);
+    assert.deepEqual(parseGundamSignals('万代 BB战士 海牛高达').grades, ['SD']);
+
+    // ver. A.N.I.M.E. 必须配合明确 ROBOT魂/R魂/robot spirits/robot tamashii 锚点，过门禁后作为版本区分
+    const robotRx78Anime = makeSku({
+      id: 'robot-rx78-anime',
+      name: 'ROBOT魂 RX-78-2 元祖高达 ver. A.N.I.M.E.',
+      series: 'ROBOT魂',
+      modelCode: 'RX-78-2',
+      officialPriceCents: 35000,
+      subCategory: '普通版',
+      grade: 'ROBOT_SPIRITS',
+    });
+    const robotRx78Plain = makeSku({
+      id: 'robot-rx78-plain',
+      name: 'ROBOT魂 RX-78-2 元祖高达',
+      series: 'ROBOT魂',
+      modelCode: 'RX-78-2',
+      officialPriceCents: 35000,
+      subCategory: '普通版',
+      grade: 'ROBOT_SPIRITS',
+    });
+    const noRobotAnchor = classifyOffer(
+      makeOffer({ title: '万代 RX-78-2 元祖高达 ver. A.N.I.M.E. 现货' }),
+      [robotRx78Anime, robotRx78Plain],
+      'ok',
+      policy,
+    );
+    assert.equal(noRobotAnchor.confidence, 'UNMATCHED');
+    assert.equal(noRobotAnchor.reason, 'missing_line_anchor');
+    const withRobotAnchor = classifyOffer(
+      makeOffer({ title: '万代 ROBOT TAMASHII RX-78-2 元祖高达 ver. A.N.I.M.E. 现货' }),
+      [robotRx78Anime, robotRx78Plain],
+      'ok',
+      policy,
+    );
+    assert.equal(withRobotAnchor.confidence, 'MATCHED');
+    assert.equal(withRobotAnchor.productId, 'robot-rx78-anime');
+
+    // 3 个搜索专用子标（铁魂 / 真骨雕 / GX-105）单独抓价 -> missing_line_anchor
+    const mrSf = makeSku({
+      id: 'mr-sf',
+      name: 'METAL ROBOT魂 强袭自由高达',
+      series: 'METAL ROBOT魂',
+      modelCode: 'ZGMF-X20A',
+      officialPriceCents: 80000,
+      grade: 'METAL_ROBOT_SPIRITS',
+    });
+    const shfKuuga = makeSku({
+      id: 'shf-kuuga',
+      name: 'SHF 假面骑士空我',
+      series: 'SHF',
+      officialPriceCents: 45000,
+      subCategory: '普通版',
+      grade: 'SHF',
+    });
+    const socMazinger = makeSku({
+      id: 'soc-mz',
+      name: '超合金魂 GX-105 魔神Z',
+      series: '超合金魂',
+      modelCode: 'GX-105',
+      officialPriceCents: 58000,
+      subCategory: '普通版',
+      grade: 'SOUL_OF_CHOGOKIN',
+    });
+    assert.equal(
+      classifyOffer(makeOffer({ title: '万代 铁魂 强袭自由高达 现货' }), [mrSf], 'ok', policy)
+        .reason,
+      'missing_line_anchor',
+    );
+    assert.equal(
+      classifyOffer(makeOffer({ title: '万代 真骨雕 假面骑士空我 现货' }), [shfKuuga], 'ok', policy)
+        .reason,
+      'missing_line_anchor',
+    );
+    assert.equal(
+      classifyOffer(makeOffer({ title: '万代 GX-105 魔神Z 现货' }), [socMazinger], 'ok', policy)
+        .reason,
+      'missing_line_anchor',
+    );
+
+    // 2. 18 项 MB 核心规则全量端到端池
+    const pool170 = [
+      // #4: 00R 2011 vs 2021
+      makeSku({
+        id: 'mb-00r-2011',
+        name: 'METAL BUILD TAMASHII 会场限定 00 Gundam Trans-AM Raiser',
+        modelCode: 'GN-0000+GNR-010',
+        officialPriceCents: 81719,
+      }),
+      makeSku({
+        id: 'mb-00r-2021',
+        name: 'METAL BUILD 10周年 TRANS-AM RAISER Full Particle ver.',
+        modelCode: 'GN-0000+GNR-010',
+        officialPriceCents: 113498,
+      }),
+      // #5: 炮装 vs 空装 vs 剑装
+      makeSku({
+        id: 'mb-aile-pack',
+        name: 'METAL BUILD 强袭用空装背包 -METAL BUILD 10th Ver.-',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 45399,
+      }),
+      makeSku({
+        id: 'mb-launcher-pack',
+        name: 'METAL BUILD 炮装强袭背包 -METAL BUILD 10th Ver.-',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 45399,
+      }),
+      makeSku({
+        id: 'mb-sword-pack',
+        name: 'METAL BUILD 剑装强袭背包 -METAL BUILD 10th Ver.-',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 45399,
+      }),
+      // #6: 神意高达 vs CLIMAX BATTLE Ver.
+      makeSku({
+        id: 'mb-providence',
+        name: 'METAL BUILD 神意高达',
+        modelCode: 'ZGMF-X13A',
+        officialPriceCents: 190677,
+      }),
+      makeSku({
+        id: 'mb-providence-climax',
+        name: 'METAL BUILD 神意高达 CLIMAX BATTLE Ver.',
+        modelCode: 'ZGMF-X13A',
+        officialPriceCents: 208836,
+      }),
+      // #7: 双生冲突对照（蓝异端普通版 vs 限定版）
+      makeSku({
+        id: 'mb-blue-plain',
+        name: 'METAL BUILD 异端高达蓝色机',
+        modelCode: 'MBF-P03',
+        subCategory: '普通版',
+        officialPriceCents: 90798,
+      }),
+      makeSku({
+        id: 'mb-blue-lim',
+        name: 'METAL BUILD 异端高达蓝色机（限定版）',
+        modelCode: 'MBF-P03',
+        subCategory: '限定版',
+        officialPriceCents: 99878,
+      }),
+      // #8 & #9: 正义女神 6+1 子型
+      makeSku({
+        id: 'mb-astraea-ii',
+        name: 'METAL BUILD 正义女神高达II',
+        modelCode: 'GNY-001',
+        officialPriceCents: 99878,
+      }),
+      makeSku({
+        id: 'mb-astraea-f',
+        name: 'METAL BUILD 正义女神高达F GN HEAVY WEAPON SET',
+        modelCode: 'GNY-001F',
+        officialPriceCents: 99878,
+      }),
+      makeSku({
+        id: 'mb-astraea-white',
+        name: 'METAL BUILD 正义女神+GN HIGH MEGA LAUNCHE',
+        modelCode: 'GNY-001',
+        officialPriceCents: 99878,
+      }),
+      makeSku({
+        id: 'mb-astraea-dark',
+        name: 'METAL BUILD 黑暗正义女神高达 TYPE-X',
+        modelCode: 'GNY-001X',
+        officialPriceCents: 99878,
+      }),
+      makeSku({
+        id: 'mb-astraea-avalanche',
+        name: 'METAL BUILD 正义女神高达F型用雪崩装备',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 49939,
+      }),
+      makeSku({
+        id: 'mb-proto-xn',
+        name: 'METAL BUILD 试作XN组件',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 36320,
+      }),
+      // #10: EVA 武装套装 vs EVA 初号机本体
+      makeSku({
+        id: 'mb-eva01-body',
+        name: 'METAL BUILD EVA初号机',
+        subCategory: '普通版',
+        officialPriceCents: 99878,
+      }),
+      makeSku({
+        id: 'mb-eva-weapon-set',
+        name: 'METAL BUILD EVA专用武装套装',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 20430,
+      }),
+      // #11 & #12: Hi-ν 普通版 / EXPO / HWS / 超绝米加发射器 / 超级米加火箭筒发射器 EXPO
+      makeSku({
+        id: 'mb-hinu',
+        name: 'METAL BUILD Hi-ν高达',
+        modelCode: 'RX-93-ν2',
+        subCategory: '普通版',
+        officialPriceCents: 145277,
+      }),
+      makeSku({
+        id: 'mb-hinu-expo',
+        name: 'METAL BUILD Hi-ν高达 [METAL BUILD EXPO]',
+        modelCode: 'RX-93-ν2',
+        officialPriceCents: 163437,
+      }),
+      makeSku({
+        id: 'mb-hinu-hws',
+        name: 'METAL BUILD Hi-ν高达专用 HWS 可选配件包',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 81719,
+      }),
+      makeSku({
+        id: 'mb-hinu-mega',
+        name: 'METAL BUILD Hi-ν高达专用超绝米加发射器 配件套装',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 68099,
+      }),
+      makeSku({
+        id: 'mb-hinu-mega-expo',
+        name: 'METAL BUILD 超级米加火箭筒发射器 [METAL BUILD EXPO]',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 72639,
+      }),
+      // #14: 嫣红凤装 vs 斩舰刀 vs 凤装强袭背包
+      makeSku({
+        id: 'mb-rouge-ootori',
+        name: 'METAL BUILD 嫣红强袭高达凤装备',
+        modelCode: 'MBF-02',
+        officialPriceCents: 113498,
+      }),
+      makeSku({
+        id: 'mb-rouge-gs',
+        name: 'METAL BUILD 嫣红强袭高达 斩舰刀装备型',
+        modelCode: 'MBF-02',
+        officialPriceCents: 122578,
+      }),
+      makeSku({
+        id: 'mb-ootori-pack',
+        name: 'METAL BUILD 凤装强袭背包',
+        series: 'METAL BUILD 扩展装备',
+        classification: 'EXPANSION_PACK',
+        officialPriceCents: 63559,
+      }),
+      // #15: 王者之剑
+      makeSku({
+        id: 'mb-caletvwlch',
+        name: 'METAL BUILD 强袭高达·王者之剑装备',
+        modelCode: 'GAT-X105',
+        officialPriceCents: 20430,
+      }),
+      // MR魂 Hi-ν 普通版 vs 阿姆罗特别配色
+      makeSku({
+        id: 'mr-hinu-base',
+        name: 'METAL ROBOT魂 RX-93-ν-2 Hi-v高达',
+        series: 'METAL ROBOT魂',
+        modelCode: 'RX-93-ν2',
+        subCategory: '普通版',
+        officialPriceCents: 68000,
+        grade: 'METAL_ROBOT_SPIRITS',
+      }),
+      makeSku({
+        id: 'mr-hinu-amuro',
+        name: 'METAL ROBOT魂 Hi-ν高达 ~阿姆罗特别配色~',
+        series: 'METAL ROBOT魂',
+        modelCode: 'RX-93-ν2',
+        subCategory: '限定及特别版',
+        officialPriceCents: 78000,
+        grade: 'METAL_ROBOT_SPIRITS',
+      }),
+    ];
+
+    const expectMatched = (title, expectedId, priceCents = 150000) => {
+      const res = classifyOffer(
+        makeOffer({ title, originalPriceAmount: priceCents }),
+        pool170,
+        'ok',
+        policy,
+      );
+      assert.equal(
+        res.confidence,
+        'MATCHED',
+        `expected MATCHED(${expectedId}) for "${title}", got ${res.confidence}/${res.reason}`,
+      );
+      assert.equal(res.productId, expectedId, `wrong productId for "${title}"`);
+    };
+
+    // #4: 00R 2021 vs 2011
+    expectMatched('现货万代METAL BUILD MB三红00R 2021会场限定 正品 高达', 'mb-00r-2021', 155000);
+    expectMatched(
+      '【万代】 METAL BUILD MB 高达OO 三红OOR 00R 2021会场限定 现货',
+      'mb-00r-2021',
+      166900,
+    );
+    expectMatched(
+      '万代 METAL BUILD 10周年 TRANS-AM RAISER Full Particle ver.',
+      'mb-00r-2021',
+      180000,
+    );
+    expectMatched(
+      '万代 METAL BUILD TAMASHII 2011会场限定 00R Trans-AM Raiser',
+      'mb-00r-2011',
+      160000,
+    );
+
+    // #5: 炮装 vs 空装 / 剑装双向硬隔离
+    expectMatched(
+      '【万代】 10周年魂限 MetalBuild MB  异端强袭高达炮装配件包 现货',
+      'mb-launcher-pack',
+      55000,
+    );
+    expectMatched('万代 METAL BUILD 10周年 强袭高达 空装背包 配件包', 'mb-aile-pack', 55000);
+    expectMatched('万代 METAL BUILD 10周年 强袭高达 剑装背包 配件包', 'mb-sword-pack', 55000);
+
+    // #6: 神意高达 + 初版非 REISSUE + CLIMAX BATTLE 隔离
+    assert.equal(
+      parseOfferSignals(
+        '初版 全新万代 metal build MB 天意 神意 天帝 高达SEED 正版',
+      ).gundam.flags.includes('REISSUE'),
+      false,
+    );
+    expectMatched(
+      '初版 全新万代 metal build MB 天意 神意 天帝 高达SEED 正版',
+      'mb-providence',
+      210000,
+    );
+    expectMatched(
+      '万代 METAL BUILD Providence 神意高达 CLIMAX BATTLE Ver.',
+      'mb-providence-climax',
+      220000,
+    );
+
+    // #7: 双生冲突仍严格隔离（蓝异端普通 vs 限定）
+    expectMatched('万代 METAL BUILD MB 异端高达蓝色机 现货', 'mb-blue-plain', 120000);
+    expectMatched('万代 魂限定 METAL BUILD MB 异端高达蓝色机 现货', 'mb-blue-lim', 140000);
+
+    // #8 & #9: 正义女神 6+1 细分 + 2号机不误撞 EVA-02 + raw#12 高价合售 price_outlier
+    expectMatched(
+      '万代 METAL BUILD MB 高达00 正义女神2型II试验机 全新现货',
+      'mb-astraea-ii',
+      125000,
+    );
+    expectMatched(
+      '万代 魂限定 MB METAL BUILD高达00 正义女神2型II 试验机 有货',
+      'mb-astraea-ii',
+      144799,
+    );
+    expectMatched('BANDAI 万代 METAL BUILD MB 红正妹正义女神F高达', 'mb-astraea-f', 110000);
+    expectMatched(
+      '现货 万代 METAL BUILD MB 高达00 白色 正义女神ASTRAEA 正妹',
+      'mb-astraea-white',
+      204800,
+    );
+    expectMatched(
+      '万代魂 PB METAL BUILD 正义女神 高达 原型GN 粒子米 发射器现货',
+      'mb-astraea-white',
+      168800,
+    );
+    expectMatched(
+      '现货 万代 METAL BUILD MB 黑色 正义女神 高达00 TYPE-X 黑正妹',
+      'mb-astraea-dark',
+      184900,
+    );
+    expectMatched(
+      '万代 有货 魂限 METAL BUILD MB 高达00 TYPE-X 黑色 正义女神',
+      'mb-astraea-dark',
+      155000,
+    );
+    expectMatched(
+      '万代有货 METAL BUILD MB 高达00 正义女神2 II 2型 配件包 装备',
+      'mb-proto-xn',
+      48000,
+    );
+    const astraea2PlusXn = parseOfferSignals(
+      '现货 正品万代Metal Build正义女神高达2号机+试作XN组件套装',
+    );
+    assert.deepEqual(astraea2PlusXn.gundam.aliasKeys, ['ASTRAEA']);
+    assert.deepEqual(astraea2PlusXn.gundam.internalConflicts, []);
+    const avalanchePackProd = pool170.find((p) => p.productId === 'mb-astraea-avalanche');
+    assert.equal(
+      applyPriceGuard(200000, 49939, null, true, policy, avalanchePackProd),
+      'price_outlier',
+    );
+
+    // #10: EVA 专用武装套装不抢本体
+    expectMatched(
+      '【万代】 METAL BUILD MB 新世纪福音战士 EVA初号机 配件包 武器包',
+      'mb-eva-weapon-set',
+      29320,
+    );
+    expectMatched(
+      '万代 MB 新世纪福音战士 EVA 武器配件包 成品模型 天鹰战士',
+      'mb-eva-weapon-set',
+      25100,
+    );
+    expectMatched('万代 METAL BUILD MB EVA初号机 新世纪福音战士 现货', 'mb-eva01-body', 160000);
+
+    // #11 & #12: Hi-ν EXPO (2026/CTM/EXpO/魂商店限定) / H-iv / 重牛 / HWS / 超级米加火箭筒发射器 EXPO
+    expectMatched(
+      '万代 CTM限定 METAL BUILD MB Hi-ν 海牛高达 2026版 EXPO 现货',
+      'mb-hinu-expo',
+      268000,
+    );
+    expectMatched(
+      '正版 MB METAL BUILD Hi-ν 海牛 海牛高达2026 CTM EXpO成品机甲',
+      'mb-hinu-expo',
+      388900,
+    );
+    expectMatched(
+      '【有货】万代魂限定 METAL BUILD MB 海牛高达2026  Hi-v 超合金',
+      'mb-hinu-expo',
+      148100,
+    );
+    expectMatched(
+      '顺丰快递 海牛高达2026 CTM魂商店限定METAL BUILD Hi-ν高达现货',
+      'mb-hinu-expo',
+      319800,
+    );
+    expectMatched('万代 Metal Build MB 逆袭的夏亚 Hi-v 海牛高达 日版', 'mb-hinu', 235000);
+    expectMatched(
+      '万代 魂限定 METAL BUILD MB H-iv 海牛高达 重牛 HWS装备 手办',
+      'mb-hinu-hws',
+      119800,
+    );
+    expectMatched('万代 魂限 METAL BUILD MB 海牛高达专用HWS重装配件包', 'mb-hinu-hws', 108443);
+    expectMatched(
+      '万代 Metal Build MB 海牛 高达 米加粒子炮 配件包 套装 有货',
+      'mb-hinu-mega',
+      127300,
+    );
+    expectMatched(
+      '万代 魂限定 METAL BUILD MB H-iv 海牛高达米加粒子炮配件 EXPO',
+      'mb-hinu-mega-expo',
+      101000,
+    );
+
+    // #14: 嫣红凤装非连续别名 vs 斩舰刀 vs 凤装强袭背包
+    expectMatched(
+      '现货 万代 METAL BUILD MB 嫣红凤装 强袭 高达 SEED 魂限定',
+      'mb-rouge-ootori',
+      136900,
+    );
+    expectMatched('万代现货限定METALBUILD嫣红MB强袭斩舰装备正版高达', 'mb-rouge-gs', 145000);
+    expectMatched('万代 魂限定 METAL BUILD 凤装强袭背包 配件包', 'mb-ootori-pack', 72000);
+
+    // #15: 王者之剑 / Caletvwlch 命中强袭高达·王者之剑装备（含扩展包价格底线放行 ¥330）
+    expectMatched('现货全新万代METALBUILD 王者之剑MB 万代 高达', 'mb-caletvwlch', 33000);
+    expectMatched('万代 METAL BUILD Caletvwlch 强袭高达 王者之剑', 'mb-caletvwlch', 33000);
+    const caletProd = pool170.find((p) => p.productId === 'mb-caletvwlch');
+    assert.equal(applyPriceGuard(33000, 20430, null, true, policy, caletProd), 'ok');
+
+    // MR魂 Hi-ν 阿姆罗特别配色精确分流，不串台至普通版
+    expectMatched('万代 METAL ROBOT魂 MR魂 Hi-ν 海牛高达 阿姆罗 特别配色', 'mr-hinu-amuro', 109900);
+    expectMatched(
+      '日版 万代 MR 海牛 高达 1.0 超合金 Metal Robot魂 合金成品模型',
+      'mr-hinu-base',
+      109100,
     );
   });
 });

@@ -684,4 +684,76 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('万代 METAL BUILD MB 雪崩能天使高达 非二手 全新未开封'), null);
     assert.equal(checkOfferTitle('泡泡玛特 SKULLPANDA 温度系列盲盒 拆盒未拆袋 确认款'), null);
   });
+
+  it('exempts official MB high-value weapon parts (#56) and blocks new third-party bootleg brands (170)', () => {
+    // #13: 官方成品线高价武装配件豁免（#56），同时保留缺件/补件/散件、廉价配件、车标配件拦截
+    const officialPartsRes = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'mb-hinu-mega-expo-56',
+        title: '万代 魂限定 METAL BUILD MB H-iv 海牛高达米加粒子炮配件 EXPO',
+        originalPriceAmount: 101000,
+      }),
+      makeOffer({
+        externalItemId: 'mb-hinu-mega-std',
+        title: '万代 METAL BUILD MB 海牛高达 超绝米加发射器配件 现货',
+        originalPriceAmount: 110000,
+      }),
+      makeOffer({
+        externalItemId: 'mb-hinu-hws-parts',
+        title: '万代 METAL BUILD MB 海牛高达 HWS 武装配件 现货',
+        originalPriceAmount: 108000,
+      }),
+      makeOffer({
+        externalItemId: 'mb-cheap-parts',
+        title: '万代 METAL BUILD MB 海牛高达米加粒子炮配件 EXPO',
+        originalPriceAmount: 3500,
+      }),
+    ]);
+    assert.deepEqual(
+      officialPartsRes.kept.map((o) => o.externalItemId),
+      ['mb-hinu-mega-expo-56', 'mb-hinu-mega-std', 'mb-hinu-hws-parts'],
+    );
+    assert.equal(officialPartsRes.rejected.length, 1);
+    assert.equal(officialPartsRes.rejected[0].offer.externalItemId, 'mb-cheap-parts');
+    assert.equal(officialPartsRes.rejected[0].reason, 'accessory:parts');
+
+    assert.equal(checkOfferTitle('万代 MB 海牛高达 补件 现货'), 'non_body:replacement_part');
+    assert.equal(checkOfferTitle('万代 MB 海牛高达 散件 现货'), 'non_body:parts');
+    assert.equal(checkOfferTitle('万代 MB 海牛高达 缺件 现货'), 'incomplete:missing_parts');
+    assert.notEqual(checkOfferTitle('万代 MB 海牛高达 补件 配件 现货'), null);
+    assert.equal(checkOfferTitle('汽车车标 改装 配件 高达装饰'), 'accessory:parts');
+
+    // #16: 第三方品牌黑名单补漏（铁创 / 星烁 / KMR / 云鬼 / 光冕斗士 / 机甲先驱 / 拼装语境 MG 8801 & 8801）
+    assert.equal(
+      checkOfferTitle('现货成品模型 铁创星坠合金骨架高达模型正义女神黑正妹 手工成品'),
+      'bootleg:third_party_tiechuang',
+    );
+    assert.equal(
+      checkOfferTitle('【首发】星烁模型 SX-01高达模型不朽正义1:100合金成品可动模型'),
+      'bootleg:third_party_xingshuo',
+    );
+    assert.equal(
+      checkOfferTitle('KMR 云鬼 1/144 海牛先生 MR魂 Hi-ν 预涂装 合金骨架 拼装模型'),
+      'bootleg:third_party_kmr',
+    );
+    assert.equal(
+      checkOfferTitle('云鬼 1/144 海牛高达 预涂装 合金骨架 拼装模型'),
+      'bootleg:third_party_kmr',
+    );
+    assert.equal(
+      checkOfferTitle('【预计1月起光冕斗士化勒狂战士合金骨架弹爆甲 1:100'),
+      'bootleg:third_party_guangmian',
+    );
+    assert.equal(
+      checkOfferTitle('机甲先驱1100MG红色异端改高达拼装模型玩具'),
+      'bootleg:third_party_jijiaxianqu',
+    );
+    assert.equal(
+      checkOfferTitle('Z高达拼装模型机甲玩具带支架 Z 2.0 ZETA 战士 MG 8801 拼装模型'),
+      'bootleg:third_party_daban_8801',
+    );
+    assert.equal(checkOfferTitle('高达拼装模型 8801 1/100 现货'), 'bootleg:third_party_daban_8801');
+    // 边界保护：非高达拼装语境下的纯数字 8801 不得误拦
+    assert.equal(checkOfferTitle('泡泡玛特 MOLLY 编号8801 常规款盲盒'), null);
+  });
 });

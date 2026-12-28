@@ -110,6 +110,22 @@ const BACKFILL_MB_KEYWORD_ORAL_REPLACEMENTS: ReadonlyArray<readonly [RegExp, str
   [/00高达七剑型G/gi, '00高达七剑G'],
   [/翔翼型强袭高达/g, '空装强袭高达'],
   [/光翼套装(?=\s|$)/g, '光翼'],
+  // 170 (#17 & #18): MB 长尾修饰词精简与纯英文/书面词中文化（三端同步）
+  [/\bTAMASHII(?:\s+NATIONS?)?\b/gi, ''],
+  [/(?:\b20\d{2}\s*)?会场限定/g, ''],
+  [/\bO{1,2}\s+Raiser\s+GN\s+Sword\s+III\b/gi, '00R 强化战机 GN剑3'],
+  [/\b00\s+Gundam\s+三红\s+Raiser\b/gi, '三红 00R'],
+  [/\b(?:00|OO)\s+Raiser\b/gi, '00R 强化模组'],
+  [/新标识(?:\s*Ver\.?)?/gi, ''],
+  [/\bEXIA\b/gi, '能天使'],
+  [/雪崩型(?=能天使)/g, '雪崩'],
+  [/\bRepair\s+(?:I{1,3}|IV|[1-4])\b/gi, ''],
+  [/\bREVIVAL版?/gi, ''],
+  [/武器追加版/g, ''],
+  [/突进型装备/g, ''],
+  [/EVA专用武装套装/gi, 'EVA 武装套装'],
+  [/\b(\d{2})th\b/gi, '$1周年'],
+  [/(?<![A-Z0-9])Ver\.?(?=\s|$)/gi, ''],
 ];
 const KEYWORD_ROMAN_NUMERAL_MAP: Readonly<Record<string, string>> = {
   Ⅰ: 'I',
