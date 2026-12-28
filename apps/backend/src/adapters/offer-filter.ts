@@ -369,6 +369,59 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     reason: 'bootleg:upscaled_ko',
     safeContains: ['非放大版'],
   },
+  // 172 (C): L0 第三方/翻模黑名单补漏（带安全语境边界，严防误伤万代正品 2.0 / MS- / NXEDGE / PHENEX）
+  {
+    pattern:
+      /(?:猛虎(?=[^\n]{0,25}(?:MB\s*样式|00R|OOR|板喷|钣喷|模型|模玩|高达|敢达|拼装|彩透))|(?<=(?:MB\s*样式|00R|OOR|板喷|钣喷|高达|敢达)[^\n]{0,25})猛虎)/gi,
+    reason: 'bootleg:menghu',
+    safeContains: ['非猛虎'],
+  },
+  {
+    pattern: /达达(?:模型|模玩|能模型)/g,
+    reason: 'bootleg:third_party_dada',
+    safeContains: ['非达达模型', '非达达'],
+  },
+  { keyword: '星云模型', reason: 'bootleg:third_party_xingyun', safeContains: ['非星云模型'] },
+  {
+    pattern: /(?<![A-Z0-9])STAR-(?!WARS|LORD|TREK|GAOGAIGAR|BUILD)/gi,
+    reason: 'bootleg:third_party_star',
+    safeContains: ['非STAR'],
+  },
+  { keyword: '无限新星', reason: 'bootleg:third_party_inera', safeContains: ['非无限新星'] },
+  { keyword: '厨子模型', reason: 'bootleg:third_party_chuzi', safeContains: ['非厨子模型'] },
+  {
+    pattern:
+      /(?:(?<![A-Z0-9])CR\s*铁甲万能侠|(?<=(?:魔神|铁甲万能侠|大魔神|合金|机甲|放大版)[^\n]{0,30})(?<![A-Z0-9])CR02(?![A-Z0-9])|(?<![A-Z0-9])CR02(?![A-Z0-9])(?=[^\n]{0,30}(?:魔神|铁甲万能侠|大魔神|合金|机甲|放大版)))/gi,
+    reason: 'bootleg:third_party_cr',
+    safeContains: ['非CR', '非CR02'],
+  },
+  {
+    pattern:
+      /(?:玄风(?=[^\n]{0,35}(?:高达|敢达|拼装|模型|机甲|(?<![A-Z0-9])(?:HG|RG|MG|PG|MB)(?![A-Z0-9])))|(?<=(?:高达|敢达|拼装|模型|机甲|(?<![A-Z0-9])(?:HG|RG|MG|PG|MB)(?![A-Z0-9]))[^\n]{0,35})玄风)/gi,
+    reason: 'bootleg:third_party_xuanfeng',
+    safeContains: ['非玄风'],
+  },
+  { keyword: '赤匠', reason: 'bootleg:third_party_chijiang', safeContains: ['非赤匠'] },
+  { keyword: '伊达斯科技', reason: 'bootleg:third_party_yidas', safeContains: ['非伊达斯科技'] },
+  {
+    pattern:
+      /(?:(?<=(?:合金|强袭|1\s*[/／:：]\s*72|蓝武士|MCSHOW|MOSHOW)[^\n]{0,30})(?<![A-Z0-9-])MS\s*2\.0(?![0-9.])|(?<![A-Z0-9-])MS\s*2\.0(?![0-9.])(?=[^\n]{0,30}(?:合金|强袭|1\s*[/／:：]\s*72|蓝武士|MCSHOW|MOSHOW)))/gi,
+    reason: 'bootleg:third_party_ms20',
+    safeContains: ['非MS2.0', '非MS 2.0'],
+  },
+  { keyword: '造梦工坊', reason: 'bootleg:third_party_zaomeng', safeContains: ['非造梦工坊'] },
+  {
+    pattern:
+      /(?<![A-Z0-9])NEX(?![A-Z])(?:\s*1\s*[/／:：]\s*(?:144|100|60|72)(?!\d)|(?=[^\n]{0,35}(?:拼装|战士|强袭|高达|敢达|骨架)))/gi,
+    reason: 'bootleg:third_party_nex',
+    safeContains: ['非NEX', '不是NEX'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])MKMC(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_mkmc',
+    safeContains: ['非MKMC', '不是MKMC'],
+  },
+  { keyword: '木公开物', reason: 'bootleg:third_party_mugong', safeContains: ['非木公开物'] },
   {
     pattern:
       /(?:(?<=(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)[^\n]{0,40})(?<![A-Z0-9])DDB(?![A-Z0-9])|(?<![A-Z0-9])DDB(?![A-Z0-9])(?=[^\n]{0,40}(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)))/gi,

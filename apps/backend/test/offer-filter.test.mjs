@@ -756,4 +756,61 @@ describe('offer-filter', () => {
     // 边界保护：非高达拼装语境下的纯数字 8801 不得误拦
     assert.equal(checkOfferTitle('泡泡玛特 MOLLY 编号8801 常规款盲盒'), null);
   });
+
+  it('covers Task 172 L0 third-party blacklist additions with strict Bandai safe boundaries', () => {
+    // 15 组第三方/翻模品牌与型号词命中验证（不含“国产”兜底词也能独立拦截）
+    const blacklistCases = [
+      ['现货达达能模型r4R4MB左臂天使高达00拉汉姆修复', 'bootleg:third_party_dada'],
+      ['现货 达达模型 能战士R4 金属色骨架 1/100 拼装模型', 'bootleg:third_party_dada'],
+      ['星云模型 雪耀自由 全新合金骨架成品可动高达机甲模型', 'bootleg:third_party_xingyun'],
+      ['STAR-马克兔奥古配色 HGUC 193 1:144白Mk-II奥古配色', 'bootleg:third_party_star'],
+      ['STAR-HGCE 258 1/144 命运高达2型宙斯魅影 SEED剧场版 拼装 模型', 'bootleg:third_party_star'],
+      ['无限新星 雷霆 无限维度雷霆 RMD 1/100 国创机甲 拼装模型', 'bootleg:third_party_inera'],
+      ['厨子模型 FIX 飞翼 合金骨架成品机甲高达', 'bootleg:third_party_chuzi'],
+      ['CR 铁甲万能侠 CR02 放大版 大魔神Z 暗黑版 37CM合金成品', 'bootleg:third_party_cr'],
+      ['CR02 大魔神Z 暗黑版 37CM合金成品', 'bootleg:third_party_cr'],
+      [
+        '玄风强袭自由高达蓝光限定彩透版HG拼装高达模型收藏级机甲玩具新',
+        'bootleg:third_party_xuanfeng',
+      ],
+      ['【首批快货】赤匠 FRS 红莲骑士兽 数码暴龙宝贝 拼装模型', 'bootleg:third_party_chijiang'],
+      ['现货伊达斯科技 瓦尔基里女武神1/100 机甲拼装模型 人偶玩具', 'bootleg:third_party_yidas'],
+      ['现货MS 2.0 1/72 强袭2.0 双造型蓝武士合金骨架成品模型', 'bootleg:third_party_ms20'],
+      ['现货 MS2.0 1/72 强袭 合金成品模型 第二批修正版', 'bootleg:third_party_ms20'],
+      [
+        '现货合金骨架 造梦工坊天穹造物者完美战士 完美强袭拼装模型玩具',
+        'bootleg:third_party_zaomeng',
+      ],
+      ['带地台+骨架【预计10月出】NEX1/144强袭105战士MB高达拼装模型', 'bootleg:third_party_nex'],
+      ['MKMC万代完美强袭高达mb剑炮空装100合金骨架成品模型', 'bootleg:third_party_mkmc'],
+      ['猛虎00R板喷 海老川配色【7天内发货】', 'bootleg:menghu'],
+      ['木公开物空战型强袭高达全金属成品手办摆件', 'bootleg:third_party_mugong'],
+    ];
+
+    for (const [title, expectedReason] of blacklistCases) {
+      assert.equal(
+        checkOfferTitle(title),
+        expectedReason,
+        `expected ${expectedReason} for "${title}"`,
+      );
+    }
+
+    // 边界安全保护：严防误伤万代正品 2.0 / MS- 型号 / NXEDGE / NEXT / PHENEX / STAR WARS / 非高达玄风或猛虎
+    const safeBandaiTitles = [
+      '万代 MG 1/100 自由高达 Ver.2.0 拼装模型 现货',
+      '万代 MG 1/100 MS-06S 夏亚专用扎古 Ver.2.0 拼装模型',
+      '万代 RG 1/144 RX-78-2 元祖高达 2.0 拼装模型',
+      '万代 METAL BUILD 自由高达 2.0 CONCEPT 2 成品',
+      '万代 NXEDGE STYLE 09号 能天使 00Q 高达 成品',
+      '万代 ROBOT魂 NEXT 高达 成品模型',
+      '万代 RG 1/144 独角兽三号机 PHENEX 菲尼克斯 金色电镀 拼装模型',
+      '万代 SHF STAR-WARS 曼达洛人 可动手办',
+      '万代 超合金魂 STAR-GAOGAIGAR 勇者王 现货',
+      '52TOYS 猛兽匣 猛虎 变形玩具 正版现货',
+      '泡泡玛特 玄风 系列 常规款 盲盒',
+    ];
+    for (const safeTitle of safeBandaiTitles) {
+      assert.equal(checkOfferTitle(safeTitle), null, `should NOT reject safe title "${safeTitle}"`);
+    }
+  });
 });

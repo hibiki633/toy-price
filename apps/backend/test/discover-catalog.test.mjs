@@ -2473,20 +2473,42 @@ describe('discover-catalog stable pagination sort (CREATED_ASC)', () => {
     );
   });
 
-  it('keeps 3-way MB long-tail cleanup and Chinese oralization in sync across discover, snapshots, and backfill (170)', () => {
-    // #17 & #18: 168 批淘宝 11 款 0-raw SKU 在三端（discover / snapshots / backfill）输出完全一致且去长尾/中文化
+  it('keeps 3-way MB long-tail cleanup and Chinese oralization in sync across discover, snapshots, and backfill (170 + 172)', () => {
+    // #17 & #18 (170) + D (172): Phase 1 剩余 4 款 + Phase 2 全部 21 款 TB 0-raw SKU 三端输出完全一致
     const mbKeywordCases = [
       ['METAL BUILD 力天使高达 Repair Ⅲ', 'METAL BUILD 力天使高达'],
-      ['METAL BUILD EVA专用武装套装', 'METAL BUILD EVA 武装套装'],
+      ['METAL BUILD EVA专用武装套装', 'METAL BUILD EVA 武器包'],
       ['METAL BUILD EVA初号机 30th & 盖乌斯之枪', 'METAL BUILD EVA初号机 30周年 盖乌斯之枪'],
       ['METAL BUILD 强袭自由高达 ＜REVIVAL版＞', 'METAL BUILD 强袭自由高达'],
-      ['METAL BUILD O Raiser GN Sword III', 'METAL BUILD 00R 强化战机 GN剑3'],
+      ['METAL BUILD O Raiser GN Sword III', 'METAL BUILD 00R GN剑3'],
       ['METAL BUILD TAMASHII 会场限定 00 Gundam Trans-AM Raiser', 'METAL BUILD 三红 00R'],
       ['METAL BUILD TAMASHII 2012会场限定 自由高达', 'METAL BUILD 自由高达'],
-      ['METAL BUILD OO Raiser 新标识 Ver.', 'METAL BUILD 00R 强化模组'],
-      ['METAL BUILD 能天使高达 Trans-AM Ver.', 'METAL BUILD 能天使高达 三红'],
+      ['METAL BUILD OO Raiser 新标识 Ver.', 'METAL BUILD 00R'],
+      ['METAL BUILD 能天使高达 Trans-AM Ver.', 'METAL BUILD 三红 能天使'],
       ['METAL BUILD 雪崩型能天使高达 武器追加版', 'METAL BUILD 雪崩能天使高达'],
       ['METAL BUILD 雪崩型EXIA高达 突进型装备', 'METAL BUILD 雪崩能天使高达'],
+      // 172 Phase 2 全部 21 款 TB 0-raw 优化词
+      ['METAL BUILD 命运高达 海涅专用机', 'METAL BUILD 命运高达 海涅'],
+      ['METAL BUILD 命运高达 Full Package', 'METAL BUILD 命运高达 光翼'],
+      ['METAL BUILD 命运高达用光之翼Option Set', 'METAL BUILD 命运高达 光翼'],
+      ['METAL BUILD 异端高达红色机用配件 POWERED RED & 150菊一文字', 'METAL BUILD 红异端 猩猩臂'],
+      ['METAL BUILD 战术复合兵装ⅡL & 虎彻 配件包', 'METAL BUILD 战术复合兵装'],
+      ['METAL BUILD 高达F91 MSV 配件包SET', 'METAL BUILD F91 MSV 配件包'],
+      ['METAL BUILD GN剑II爆裂步枪', 'METAL BUILD GN剑II'],
+      ['METAL BUILD 能天使高达 10th ANNIVERSARY EDITION', 'METAL BUILD 能天使 10周年'],
+      ['METAL BUILD 正义女神高达F GN HEAVY WEAPON SET', 'METAL BUILD 正义女神F'],
+      ['METAL BUILD 正义女神高达F型用雪崩装备', 'METAL BUILD 正义女神 雪崩'],
+      ['METAL BUILD 强袭自由高达 SOUL BLUE Ver.', 'METAL BUILD 强袭自由 魂蓝'],
+      ['METAL BUILD GUNBURRELL STRIKER', 'METAL BUILD 炮筒强袭'],
+      ['METAL BUILD M9 卡恩兹巴克 Ver.IV', 'METAL BUILD M9 卡恩兹巴克'],
+      ['METAL BUILD 正义女神+GN HIGH MEGA LAUNCHE', 'METAL BUILD 正义女神'],
+      ['METAL BUILD 强袭高达·王者之剑装备', 'METAL BUILD 王者之剑'],
+      ['METAL BUILD 飞行背包配件套装(Alternative强袭Ver)', 'METAL BUILD 强袭 飞行背包'],
+      ['METAL BUILD 00 Raiser高达 海老川配色', 'METAL BUILD 00R 海老川配色'],
+      ['METAL BUILD 正义女神高达用高机动实验装备', 'METAL BUILD 正义女神 高机动'],
+      ['METAL BUILD 异端高达蓝色机二型R', 'METAL BUILD 蓝异端 2R'],
+      ['METAL BUILD AQM/E-X03 炮战强袭高达 炮战型装备', 'METAL BUILD 强袭 炮装'],
+      ['METAL BUILD AQM/E-X02 剑装强袭高达 剑装备', 'METAL BUILD 强袭 剑装'],
     ];
 
     for (const [name, expectedKeyword] of mbKeywordCases) {

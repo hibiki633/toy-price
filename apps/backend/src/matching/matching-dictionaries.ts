@@ -489,6 +489,18 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     ],
   },
   {
+    key: 'SECOND_L',
+    patterns: [
+      /二型\s*L(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])2-?L型?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])SECOND\s*L(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'SAGA',
+    patterns: [/(?<![A-Z0-9])SAGA(?![A-Z0-9])/gi, /(?<![A-Z0-9])DG014(?![A-Z0-9])/gi],
+  },
+  {
     key: 'POWERED_RED',
     patterns: [
       /猩猩臂/g,
@@ -1068,10 +1080,27 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [/(?<![A-Z0-9])SOUL\s*RED(?![A-Z0-9])/gi, /魂红(?:版|配色)?/g],
   },
   {
+    key: 'SOUL_TRUNCATED',
+    patterns: [
+      /(?:(?<=(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)[^\n]{0,20})灵魂(?!红|蓝)|灵魂(?!红|蓝)(?=[^\n]{0,20}(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)))/gi,
+    ],
+  },
+  {
+    key: 'PRINCESS_OF_THE_SKY',
+    patterns: [
+      /天空的?皇女(?:\s*VER\.?)?/gi,
+      /(?<![A-Z0-9])PRINCESS\s*OF\s*THE\s*SKY(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ENGINEERING_VER',
+    patterns: [/工程版/g],
+  },
+  {
     key: 'FESTIVAL',
     patterns: [
       /(?<![A-Z0-9])FESTIVAL\s*20\d{2}(?![A-Z0-9])/gi,
-      /(?:(?<=(?:强袭自由|突击自由|强自|STRIKE\s*FREEDOM|命运(?:高|敢)达|DESTINY|ZGMF-X20A|ZGMF-X42S)[^\n]{0,20})2024\s*(?:会场(?:限定)?|再版|展限)|2024\s*会场(?:限定)?(?=[^\n]{0,20}(?:强袭自由|命运|DESTINY|自由)))/gi,
+      /(?:(?<=(?:强袭自由|突击自由|强自|STRIKE\s*FREEDOM|命运(?:高|敢)达|DESTINY|ZGMF-X20A|ZGMF-X42S)[^\n]{0,20})2024\s*(?:会场(?:限定)?|再版|展限)|2024\s*会场(?:限定)?(?=[^\n]{0,20}(?:强袭自由|命运|DESTINY|自由))|(?<=(?:强袭自由|突击自由|强自|命运)[^\n]{0,16})(?<!\d)2024(?!\d)(?=[^\n]{0,14}会场))/gi,
     ],
   },
   {
@@ -1340,6 +1369,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     key: 'DESTINY',
     patterns: [
       /命运\s*(?:高|敢)达/g,
+      /命运(?=(?:\s*20\d{2})?\s*(?:MBBUILD|MB|METAL\s*BUILD)?\s*(?:高|敢)达)/gi,
       /(?<=魂红\s*)命运/g,
       /命运(?=\s*魂红)/g,
       /(?<![A-Z0-9])DESTINY\s*GUNDAM(?![A-Z0-9])/gi,
@@ -1400,6 +1430,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'STRIKE_ROUGE',
     patterns: [
+      /强袭(?:(?:高|敢)达)?\s*嫣红\s*凤装(?:备)?/g,
       /嫣红强袭(?:(?:高|敢)达)?/g,
       /嫣红\s*凤装(?:备)?(?:\s*强袭)?(?:\s*(?:高|敢)达)?/g,
       /嫣红[^\n]{0,12}强袭(?:(?:高|敢)达)?/g,
@@ -1414,6 +1445,23 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
       /漆黑强袭(?:(?:高|敢)达)?/g,
       /(?<![A-Z0-9])STRIKE\s*NOIR(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])GAT-X105E(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'SNIPER_PACK',
+    patterns: [
+      /狙击手背包/g,
+      /狙击炮\s*背包/g,
+      /狙击背包/g,
+      /(?<![A-Z0-9])SNIPER\s*PACK(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'POSITRON_CANNON_PACK',
+    patterns: [
+      /阳电子炮\s*背包/g,
+      /(?<=(?:异端|强袭|ASTRAY|STRIKE)[^\n]{0,20})阳电子炮(?=(?:[^\n]{0,16}(?:配件包|背包))?)/gi,
+      /(?<![A-Z0-9])LOENGRAUN\s*LAUNCHER(?![A-Z0-9])/gi,
     ],
   },
   {
@@ -1916,6 +1964,14 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
       /(?<![A-Z0-9])ARBALEST(?!\s*COLOR)(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])ARX-7(?![A-Z0-9])/gi,
     ],
+  },
+  {
+    key: 'RYUOMARU',
+    patterns: [/龙王丸/g, /(?<![A-Z0-9])RYUOMARU(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'RYUJINMARU',
+    patterns: [/龙神丸/g, /(?<![A-Z0-9])RYUJINMARU(?![A-Z0-9])/gi],
   },
   {
     key: 'GREAT_MAZINGER',

@@ -95,7 +95,10 @@ export function normalizeGundamSemantics(text: string): string {
     .replace(/(?<![一二三四五六七八九十\d])八\s*号机/g, '8号机')
     .replace(/(海盗\s*(?:(?:高|敢)达)?)\s*X-([0123])(?![0-9])/gi, '$1X$2')
     .replace(/(?<![A-Z0-9])F-91(?![A-Z0-9])/gi, 'F91')
-    .replace(/(?<![A-Z0-9])H-I([VνΝ])(?![A-Z0-9])/gi, 'Hi-$1');
+    .replace(/(?<![A-Z0-9])H-I([VνΝ])(?![A-Z0-9])/gi, 'Hi-$1')
+    .replace(/(?<![A-Z0-9])EIXA(?![A-Z0-9])/gi, 'EXIA')
+    .replace(/(?:蜜纳|米娜|密纳|密娜|迷娜)/g, '蜜娜')
+    .replace(/(?<![A-Z0-9])I\.?W\.?S\.?P\.?(?![A-Z0-9])/gi, 'I.W.S.P');
 }
 
 /** 归一化机体型号编码（剥离连字符与空白转大写，支持 MBF-P-01-Re ↔ MBF-P01-Re 等全库等价比对） */
@@ -230,11 +233,9 @@ const MODEL_KIT_GRADES: ReadonlySet<Grade> = new Set([
 const MGSD_GRADE_TOKEN_REGEX = /(?<![A-Z0-9])MGSD(?![A-Z0-9])/i;
 const MGSD_MULTI_GRADE_CHOICE_REGEX =
   /(?:(?<![A-Z0-9])MG\s*[/／+＋、,，]\s*MGSD|MGSD\s*[/／+＋、,，]\s*(?:MG|SD)|(?<![A-Z0-9])SD\s*[/／+＋、,，]\s*MGSD)(?![A-Z0-9])/i;
-const MGSD_REDUNDANT_MG_REGEX = /(?<![A-Z0-9])MG(?=\s+MGSD(?![A-Z0-9]))/gi;
 const MGSD_MASTER_GRADE_REGEX = /MASTER\s*GRADE/gi;
 const MGSD_REDUNDANT_SD_REGEX =
-  /(?<![/／+＋、,，和与及A-Z0-9])SD(?=\s*(?:Q版|BB|高达|敢达|拼装|模型|系列))/gi;
-const MGSD_REDUNDANT_BB_REGEX = /(?<![/／+＋、,，和与及])BB战士/gi;
+  /(?<![/／+＋、,，和与及A-Z0-9])SD(?=\s*(?:Q版|BB(?!战士)|高达|敢达|拼装|模型|系列))/gi;
 const GUNDAM_MS_ALIAS_KEY_SET: ReadonlySet<string> = new Set(
   GUNDAM_MS_ALIAS_CANONICAL.map((entry) => entry.key),
 );
@@ -339,6 +340,7 @@ const MB_REDUNDANT_EVENT_COLLAB_KEYS: ReadonlySet<string> = new Set([
   'ANNIVERSARY',
   'CLIMAX_BATTLE',
   'FULL_PARTICLE',
+  'RE_PACKAGE',
 ]);
 const EVA_CONTEXT_REGEX = /(?<![A-Z0-9])EVA(?:NGELION)?(?![A-Z])|福音战士|天鹰战士/i;
 const EVA_WEAPON_PACK_REGEX = /(?:专用)?(?:武装套装|武器配件包|武器包|武装包|武器套装)/;
@@ -361,12 +363,35 @@ const ASTRAEA_II_REGEX =
 const ASTRAEA_F_REGEX =
   /(?:红正妹|正义女神(?:(?:高|敢)达)?\s*F(?:型|(?![A-Z0-9]))|(?<![A-Z0-9])GNY-001F(?![A-Z0-9])|HEAVY\s*WEAPON\s*SET)/i;
 const ASTRAEA_BODY_PLUS_XN_REGEX = /[+＋&＆]\s*试作\s*XN/i;
-const EXIA_REPAIR_VARIANT_KEYS: ReadonlySet<string> = new Set([
+const EXIA_NON_R3_REPAIR_VARIANT_KEYS: ReadonlySet<string> = new Set([
   'REPAIR',
+  'REPAIR_1',
+  'REPAIR_2',
+  'REPAIR_4',
+]);
+const REPAIR_NUMBERED_VARIANT_KEYS: ReadonlySet<string> = new Set([
   'REPAIR_1',
   'REPAIR_2',
   'REPAIR_3',
   'REPAIR_4',
+]);
+const MB_STRIKE_AILE_BODY_REGEX = /翔翼型?|空装|空战型?/;
+const MB_STRIKE_BARE_HINT_REGEX = /裸装|裸强/;
+const MB_STRIKE_HELIOPOLIS_TNT_REGEX =
+  /赫利奥波利斯|(?<![A-Z0-9])HELIOPOLIS(?![A-Z0-9])|(?<![A-Z0-9])TNT(?![A-Z0-9])/i;
+const MB_SF_WINGS_2024_NEW_REGEX =
+  /2024\s*新版|新版\s*2024|(?<!\d)2024(?!\d)\s*光之?翼|光之?翼\s*2024|(?<!\d)2024\s*版/i;
+const MB_00R_2011_EXPLICIT_HINT_REGEX =
+  /(?<!\d)2011(?!\d)|初版|老版|(?<![A-Z0-9])TAMASHII(?![A-Z0-9])/i;
+const MB_METAL_TOKEN_REGEX = /(?<![A-Z])METAL(?![A-Z])/i;
+const MB_MBBUILD_TOKEN_REGEX = /(?<![A-Z])MBBUILD(?![A-Z])/i;
+const MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX = /(?:背包|配件包|SNIPER\s*PACK|LOENGRAUN\s*LAUNCHER)/i;
+const MB_ASTRAY_DUAL_PACK_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
+  'STRIKE',
+  'BLUE_FRAME',
+  'RED_FRAME',
+  'RED_FRAME_KAI',
+  'GOLD_FRAME',
 ]);
 const STRIKE_SKYGRASPER_FAMILY_CODES: ReadonlySet<string> = new Set([
   'MBF-02',
@@ -632,17 +657,15 @@ export function parseGundamSignals(title: string): GundamSignals {
   }
   const uniqueScales = uniqueOrdered(scales);
 
-  // 当标题明确含 MGSD 且无多款合集/1/100 跨线别语义时，吸收紧邻 MG、MASTER GRADE 与描述性 SD / BB战士
+  // 172: 仅吸收 MGSD 同现时的描述性 MASTER GRADE / SD（严格保留独立 MG 与 BB战士 以拦截跨线堆词）
   if (
     MGSD_GRADE_TOKEN_REGEX.test(gradeWork) &&
     bundleTerms.length === 0 &&
     !uniqueScales.includes('1/100') &&
     !MGSD_MULTI_GRADE_CHOICE_REGEX.test(gradeWork)
   ) {
-    gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_MG_REGEX).masked;
     gradeWork = maskAllMatches(gradeWork, MGSD_MASTER_GRADE_REGEX).masked;
     gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_SD_REGEX).masked;
-    gradeWork = maskAllMatches(gradeWork, MGSD_REDUNDANT_BB_REGEX).masked;
   }
 
   // 170 (#1): 提取线别正向锚点前，先遮罩借名修饰（mb.ver / mb风格 / mb样式 / mb造型 / mb改），不算有效 MB 锚点
@@ -657,6 +680,15 @@ export function parseGundamSignals(title: string): GundamSignals {
       gradeWork = maskSpan(gradeWork, match.index, match[0].length);
       regex.lastIndex = match.index + match[0].length;
     }
+  }
+  // 172 (#11): 严格条件兼容乱序粘连 METAL + MBBUILD（仅当两者同时出现且非否定/借名时识别为 METAL_BUILD）
+  if (
+    !grades.includes('METAL_BUILD') &&
+    !uniqueNegatedGrades.includes('METAL_BUILD') &&
+    MB_METAL_TOKEN_REGEX.test(gradeWork) &&
+    MB_MBBUILD_TOKEN_REGEX.test(gradeWork)
+  ) {
+    grades.push('METAL_BUILD');
   }
   let uniqueGrades = uniqueOrdered(grades);
   // METAL BUILD 与 METAL ROBOT魂 标题常附带描述性「超合金」或「超合金50周年限定版」；非超合金魂/SR/DX/ANIMA 语境下吸收冗余 CHOGOKIN
@@ -940,6 +972,38 @@ export function parseGundamSignals(title: string): GundamSignals {
   if (resolvedAliases.includes('CALETVWLCH') && resolvedAliases.includes('STRIKE')) {
     resolvedAliases = resolvedAliases.filter((key) => key !== 'STRIKE');
   }
+  // 172 (#4): MB 官方双机通用配件包（狙击手背包 / 阳电子炮背包）在明确背包/配件包语境下豁免双机 multi_model 冲突
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    (resolvedAliases.includes('SNIPER_PACK') || resolvedAliases.includes('POSITRON_CANNON_PACK')) &&
+    MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX.test(normalized)
+  ) {
+    const packKey = resolvedAliases.includes('SNIPER_PACK')
+      ? 'SNIPER_PACK'
+      : 'POSITRON_CANNON_PACK';
+    if (
+      resolvedAliases.every((key) => key === packKey || MB_ASTRAY_DUAL_PACK_ALLOWED_HOSTS.has(key))
+    ) {
+      resolvedAliases = [packKey];
+      const nextVars = (variantKey ? variantKey.split('+') : []).filter(
+        (part) => part !== 'SECOND_REVISE',
+      );
+      if (!nextVars.includes('EXPANSION_PACK')) {
+        nextVars.push('EXPANSION_PACK');
+      }
+      variantKey = uniqueOrdered(nextVars).sort().join('+');
+    }
+  }
+  // 172 (#12): MB I.W.S.P 配件包独立强证据别名（不影响 RG 嫣红强袭 I.W.S.P. 本体）
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    variantKey !== null &&
+    variantKey.split('+').includes('IWSP') &&
+    (isStandaloneAccessory || /配件包/.test(normalized)) &&
+    resolvedAliases.every((key) => key === 'STRIKE' || key === 'STRIKE_ROUGE')
+  ) {
+    resolvedAliases = ['IWSP_PACK'];
+  }
   // 170 (#10): EVA 武装包 / 武器配件包识别，兼容“EVA初号机 配件包 武器包”不误抢 EVA 本体
   if (EVA_CONTEXT_REGEX.test(normalized) && EVA_WEAPON_PACK_REGEX.test(normalized)) {
     if (!resolvedAliases.includes('EVANGELION_WEAPON_SET')) {
@@ -1134,6 +1198,73 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
+  // 172 (#2): MB 强袭本体（非纯背包扩展）严格隔离「翔翼/空装强袭本体」与「裸装强袭」，并将赫利奥波利斯/TNT 裸强归口 STORE_LIMITED
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('STRIKE') &&
+    !isStandaloneAccessory &&
+    !isExpansionVariantKey(variantKey)
+  ) {
+    if (
+      variantKey === null &&
+      MB_STRIKE_AILE_BODY_REGEX.test(normalized) &&
+      !MB_STRIKE_BARE_HINT_REGEX.test(normalized) &&
+      !MB_STRIKE_HELIOPOLIS_TNT_REGEX.test(normalized)
+    ) {
+      variantKey = 'AILE_STRIKE';
+    } else if (
+      variantKey === null &&
+      anniversaryNumber !== 10 &&
+      MB_STRIKE_HELIOPOLIS_TNT_REGEX.test(normalized)
+    ) {
+      const cParts = collabKey ? collabKey.split('+') : [];
+      if (!cParts.includes('STORE_LIMITED')) {
+        collabKey = uniqueOrdered([...cParts, 'STORE_LIMITED'])
+          .sort()
+          .join('+');
+      }
+    }
+  }
+
+  // 172 (#3): MB 强袭自由 2024新版光翼分流至独立 SKU [Re:PACKAGE]，与 2016 初版光翼硬隔离
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('STRIKE_FREEDOM') &&
+    variantKey === 'WINGS_OF_LIGHT' &&
+    MB_SF_WINGS_2024_NEW_REGEX.test(normalized)
+  ) {
+    const cParts = collabKey ? collabKey.split('+') : [];
+    const nextCollab = cParts.filter((part) => part !== 'FESTIVAL');
+    if (!nextCollab.includes('RE_PACKAGE')) {
+      nextCollab.push('RE_PACKAGE');
+    }
+    collabKey = uniqueOrdered(nextCollab).sort().join('+');
+  }
+
+  // 172 (#8): MB 金异端天蜜娜 2.0 归一至「天空的皇女ver.」(PRINCESS_OF_THE_SKY)，与 1.0/天空的宣言硬隔离
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('GOLD_FRAME_AMATSU_MINA') &&
+    version === 'Ver.2.0'
+  ) {
+    version = null;
+    const cParts = collabKey ? collabKey.split('+') : [];
+    if (!cParts.includes('PRINCESS_OF_THE_SKY')) {
+      collabKey = uniqueOrdered([...cParts, 'PRINCESS_OF_THE_SKY'])
+        .sort()
+        .join('+');
+    }
+  }
+
+  // 172 (#12): MB 蓝色机标准形态即为全武装装备，吸收冗余 FULL_ARMOR（仍按 CTM/限定与普通版严格隔离）
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('BLUE_FRAME') &&
+    variantKey === 'FULL_ARMOR'
+  ) {
+    variantKey = null;
+  }
+
   // METAL BUILD 高频民间 2.0 俗称归一化：自由 2.0 -> CONCEPT 2；雪耀自由隐含 CONCEPT 2；红异端改 2.0 -> Alternative Strike Ver.
   if (uniqueGrades.includes('METAL_BUILD') && uniqueAliases.includes('FREEDOM')) {
     if (version === 'Ver.2.0') {
@@ -1209,6 +1340,16 @@ export function parseGundamSignals(title: string): GundamSignals {
   if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
   if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
   if (uniqueVersions.length > 1) internalConflicts.push('multi_version');
+  if (variantKey !== null) {
+    const vParts = variantKey.split('+');
+    const repairNumbers = vParts.filter((part) => REPAIR_NUMBERED_VARIANT_KEYS.has(part));
+    if (
+      repairNumbers.length > 1 ||
+      (vParts.includes('SECOND_L') && vParts.includes('SECOND_REVISE'))
+    ) {
+      internalConflicts.push('multi_variant');
+    }
+  }
   const hasMultiFamilyConflict =
     uniqueFamilies.length > 1 && !isOfficialPairedFamilies(uniqueFamilies);
   const hasMultiAliasConflict = uniqueAliases.length > 1 && !isOfficialPairedAliases(uniqueAliases);
@@ -1517,12 +1658,21 @@ export function extractProductSignals(product: ProductMatchProjection): ProductS
     let acceptedVariantKeys = Array.isArray(s?.acceptedVariantKeys)
       ? uniqueOrdered(s.acceptedVariantKeys)
       : undefined;
-    // 能天使普通版（variantKey === null）强制与 R1/R2/R3/R4 变体硬隔离（覆盖历史数据中对 R3 的宽容）
+    // 能天使普通版（L2746 官盒自带 Exia & Repair III）保留 DB 对 REPAIR_3 的宽容，仍强制与 R1/R2/R4 硬隔离；
+    // L2867（2025 TNS 魂店限定能天使）同样附带 R3 换装件，精确承接 2025TNS 能天使 R3
     if (variantKey === null && resolvedAliasKeys.includes('EXIA') && acceptedVariantKeys) {
       const filteredAccepted = acceptedVariantKeys.filter(
-        (key) => key === null || !EXIA_REPAIR_VARIANT_KEYS.has(key),
+        (key) => key === null || !EXIA_NON_R3_REPAIR_VARIANT_KEYS.has(key),
       );
       acceptedVariantKeys = filteredAccepted.length > 1 ? filteredAccepted : undefined;
+    }
+    if (
+      (s?.grade === 'METAL_BUILD' || parsed.grades.includes('METAL_BUILD')) &&
+      resolvedAliasKeys.includes('EXIA') &&
+      collabKey === 'STORE_LIMITED' &&
+      variantKey === null
+    ) {
+      acceptedVariantKeys = [null, 'REPAIR_3'];
     }
     // 目录 L2859 为 2024 Festival 命运高达(FULL PACKAGE)，与 2016 Full Package 硬隔离并承接 2024 会场限定
     if (
@@ -2180,13 +2330,30 @@ export function evaluateCandidate(
     }
 
     // 6. 版本（0.15）：不等已 Veto；单边缺失计入分母得 0 且记入 criticalMissing；
-    // 例外：报价显式标注 Ver.1.0 而目标商品为未标版本的初代款（pg.version === null）时不视为关键缺失（Ver.2.0/Ver.Ka 目标已在上文被 version_mismatch 硬否决）
+    // 例外：① 报价显式标注 Ver.1.0 而目标商品为未标版本的初代款（pg.version === null）时不视为关键缺失；
+    //       ② MB ARX-7 强弩库内仅此一版 Ver.IV（无双生冲突），兼容卖家省略 Ver.IV
+    const allowArx7OmittedVerIv =
+      og.version === null &&
+      pg.version === 'Ver.IV' &&
+      pg.grades.includes('METAL_BUILD') &&
+      pg.aliasKeys.includes('ARX7_ARBALEST');
     if (og.version && pg.version) {
       addDim('version', 'match', 0.15, 0.15, true);
-    } else if (og.version === 'Ver.1.0' && pg.version === null) {
-      // 初代未标版本 SKU 与显式 1.0 报价语义一致，不触发 missing:version
+    } else if ((og.version === 'Ver.1.0' && pg.version === null) || allowArx7OmittedVerIv) {
+      // 初代未标版本 SKU 与显式 1.0 报价语义一致，或无双生冲突的 ARX-7 Ver.IV 省略版本号，不触发 missing:version
     } else if (og.version || pg.version) {
       addDim('version', 'unknown', 0.15, 0, true);
+      criticalMissing.push('version');
+    }
+
+    // 172 (#3): MB 00R Trans-AM 双生会场限定（2011 vs 2021）防护：命中 2011 老款时要求标题具备明确年份/初版/TAMASHII 线索，阻断无年份「魂会场限定 三红 00R」混入 2011
+    if (
+      pg.grades.includes('METAL_BUILD') &&
+      pg.aliasKeys.includes('OO_RAISER') &&
+      pg.collabKey === 'EVENT_EXCLUSIVE+TRANS_AM' &&
+      !MB_00R_2011_EXPLICIT_HINT_REGEX.test(offer.normalizedTitle) &&
+      !criticalMissing.includes('version')
+    ) {
       criticalMissing.push('version');
     }
 
