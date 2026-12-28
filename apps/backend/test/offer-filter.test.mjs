@@ -481,4 +481,152 @@ describe('offer-filter', () => {
     assert.equal(checkOfferTitle('模核工坊 PG 1/60 能天使高达 拼装模型'), 'bootleg:mohe');
     assert.equal(checkOfferTitle('万代 RG 自由高达 非大狗模型 非胶友模型 非模核工坊 现货'), null);
   });
+
+  it('covers Task 161 L0 rules: official RX-78-2 v2 fix batch, PB expansion kits with floor, multi-region spam, DDB/WG/MB-style, 异星电镀, 猛虎/放大版, 替换件, HCM PRO, and 无水贴', () => {
+    // #2: 仅拦截多地区堆砌引流（港版+台版+日版），严禁误杀裸词“港版”正品
+    assert.equal(
+      checkOfferTitle('RG 1144 强袭自由高达 专用光之翼 特效 港版 台版 日版 光翼'),
+      'bootleg:multi_region_spam',
+    );
+    assert.equal(
+      checkOfferTitle('万代 日版 港版 台版 强袭自由光翼 配件包'),
+      'bootleg:multi_region_spam',
+    );
+    assert.equal(checkOfferTitle('万代 港版 正品 RG 1/144 强袭自由高达 拼装模型'), null);
+    assert.equal(checkOfferTitle('万代 日版/港版 RG 1/144 自由高达 拼装模型'), null);
+
+    // #5: 第三方电镀代工 异星电镀
+    assert.equal(
+      checkOfferTitle('异星电镀 RG海牛高达 RG海牛电镀版 特殊涂层版高达 钛电镀'),
+      'custom:commission',
+    );
+    assert.equal(
+      checkOfferTitle('异星电镀 改色RG牛高达 牛高达钛电镀版 钛合金电镀色 牛高达电镀'),
+      'custom:commission',
+    );
+    assert.equal(checkOfferTitle('万代 RG 1/144 海牛高达 非异星电镀 正品现货'), null);
+
+    // #6: 国产翻模 猛虎模型 / 猛虎彩透 / RG放大版
+    assert.equal(
+      checkOfferTitle('RG放大版彩透吉翁号1/100首批带特典猛虎拼装机甲模型手办摆件'),
+      'bootleg:upscaled_ko',
+    );
+    assert.equal(
+      checkOfferTitle('猛虎彩透版吉翁号RG放大版1/100带特效件带水贴机甲拼装模型手办'),
+      'bootleg:menghu',
+    );
+    assert.equal(checkOfferTitle('猛虎模型 1/100 拼装机甲手办'), 'bootleg:menghu');
+    assert.equal(checkOfferTitle('MG 放大版 1/60 独角兽高达 拼装模型'), 'bootleg:upscaled_ko');
+
+    // #7: 替换件拦截 + 含/带/附前缀与替换手/脸/表情/头雕豁免（防误杀 SHF/ROBOT魂/超合金魂）
+    assert.equal(
+      checkOfferTitle('RG强袭高达肩关节替换件髋关节加强rg强袭创制强袭/嫣红强袭/强袭'),
+      'non_body:parts',
+    );
+    assert.equal(checkOfferTitle('万代 SHF 迪迦奥特曼 含替换件 现货'), null);
+    assert.equal(checkOfferTitle('万代 ROBOT魂 自由高达 带多款替换件 正品'), null);
+    assert.equal(checkOfferTitle('万代 超合金魂 魔神Z 附替换件 现货'), null);
+    assert.equal(checkOfferTitle('万代 SHF 孙悟空 替换手 替换脸 替换表情 替换头雕 替换件'), null);
+    assert.equal(checkOfferTitle('万代 SHF 孙悟空 替换手 替换脸 替换表情 替换头雕 现货'), null);
+    assert.equal(checkOfferTitle('万代 SHF 孙悟空 替换手 替换件 单卖'), 'non_body:parts');
+
+    // #11: 万代官方 RX-78-2 元祖 Ver.2.0 修正批豁免 bootleg:remold；#45 板喷改色与高高/终极修复版仍拦停
+    assert.equal(
+      checkOfferTitle('万代现货正品 RG 1/144 RX-78-2高达 元祖Ver.2.0修复版 拼装模型'),
+      null,
+    );
+    assert.equal(
+      checkOfferTitle('RG元祖2.0万代修复版RX-78-2改色高达模型板喷胖虎元祖拼装模型'),
+      'custom:repaint',
+    );
+    assert.equal(
+      checkOfferTitle('万代现货正品 RG 1/144 RX-78-2高达 元祖Ver.2.0终极修复版 拼装模型'),
+      'bootleg:remold',
+    );
+    assert.equal(
+      checkOfferTitle('高高 RG 1/144 RX-78-2高达 元祖Ver.2.0修复版 拼装模型'),
+      'bootleg:gaogao',
+    );
+    assert.equal(
+      checkOfferTitle('【修复版】高高RG钛牛高达电镀改件 双浮游炮 拼装模型送水贴支架'),
+      'bootleg:gaogao',
+    );
+    assert.equal(checkOfferTitle('万代 MGSD 自由高达 修复版 拼装模型'), 'bootleg:remold');
+
+    // #16: DDB 第三方改件拦截 + 无水贴/不含水贴豁免（EW 改件仍由 accessory:parts / conversion_kit 拦停）
+    assert.equal(
+      checkOfferTitle('新品 DDB MG/MGSD/RG/HG 零式飞翼EW/掉毛 炽天使之羽 Por升级版'),
+      'bootleg:third_party_ddb',
+    );
+    assert.equal(
+      checkOfferTitle('现货 DDB RG RX-93ff ν牛高达 福冈牛 SIDE-F 特效件 地台 支架'),
+      'bootleg:third_party_ddb',
+    );
+    assert.equal(checkOfferTitle('万代 RG 1/144 自由高达 现货正品 无水贴'), null);
+    assert.equal(checkOfferTitle('万代 RG 1/144 自由高达 不含荧光水贴 拼装模型'), null);
+    assert.equal(
+      checkOfferTitle('EW RG 1/144 RG 能天使 正义女神 三红 雪崩 改件 配件包 无水贴'),
+      'accessory:parts',
+    );
+
+    // #17: 库外系列 HCM PRO 硬拦截
+    assert.equal(
+      checkOfferTitle('日版万代 HCM PRO 08 RX-78-3 高达 G-3 RX-78/C.A 非 ROBOT魂 RG'),
+      'unsupported_series:hcm_pro',
+    );
+    assert.equal(checkOfferTitle('万代 RG 1/144 RX-78-3 非HCM PRO 拼装模型'), null);
+
+    // #20: 万代官方 PB 扩展套组放行（扩展装备 / 扩展包组件 / 扩展套装），同时守住 R26 燃料罐散件与 R27 补件底线
+    assert.equal(
+      checkOfferTitle('现货 万代 PB限定RG新安洲配件 MSN-06S 扩展装备 1/144 拼装模型'),
+      null,
+    );
+    assert.equal(
+      checkOfferTitle('【万代】正版 PB限定 新安洲 武器装备配件 RG 1/144 扩展包组件模型'),
+      null,
+    );
+    assert.equal(
+      checkOfferTitle('【万代】拼装模型 RG1/144 强袭自由天空之翼光之翼配件包PB限定模型'),
+      null,
+    );
+    assert.equal(checkOfferTitle('万代 rg 1/144 新安洲 燃料罐 配件'), 'accessory:parts');
+    assert.equal(
+      checkOfferTitle('万代 RG 新安洲 高达 补件 零件 配件 只有零件 非整盒模型'),
+      'non_body:parts',
+    );
+
+    const expansionFloorRes = filterAndDedupeOffers([
+      makeOffer({
+        externalItemId: 'exp-official-ok',
+        title: '现货 万代 PB限定RG新安洲配件 MSN-06S 扩展装备 1/144 拼装模型',
+        originalPriceAmount: 14300,
+      }),
+      makeOffer({
+        externalItemId: 'exp-cheap-rg',
+        title: '万代 PB限定 RG 1/144 新安洲 燃料罐 扩展装备 配件',
+        originalPriceAmount: 3800,
+      }),
+      makeOffer({
+        externalItemId: 'exp-cheap-hg-ok',
+        title: '万代 HG 1/144 风灵高达 飞行背包 扩展装备 配件',
+        originalPriceAmount: 3300,
+      }),
+    ]);
+    assert.deepEqual(expansionFloorRes.kept.map((item) => item.externalItemId).sort(), [
+      'exp-cheap-hg-ok',
+      'exp-official-ok',
+    ]);
+    assert.equal(expansionFloorRes.rejected.length, 1);
+    assert.equal(expansionFloorRes.rejected[0].offer.externalItemId, 'exp-cheap-rg');
+    assert.equal(expansionFloorRes.rejected[0].reason, 'accessory:parts');
+
+    // #23: 第三方 WG拼装 与仿 MB 词 mb样式
+    assert.equal(
+      checkOfferTitle('WG拼装模型 mb样式 1/100 高达 能天使R2 低饱和度配色 无地台'),
+      'bootleg:third_party_wg',
+    );
+    assert.equal(checkOfferTitle('1/100 mb样式 高达 强袭自由 拼装模型'), 'bootleg:mb_style');
+    assert.equal(checkOfferTitle('万代 METAL BUILD 能天使高达 非MB样式 正品现货'), null);
+    assert.equal(checkOfferTitle('万代 RG 1/144 WING 飞翼高达 拼装模型'), null);
+  });
 });

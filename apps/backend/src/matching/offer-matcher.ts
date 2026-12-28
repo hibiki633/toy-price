@@ -251,7 +251,44 @@ const PB_ONLY_MS_ALIASES: ReadonlySet<string> = new Set([
   'BLUE_FRAME',
   'ZETA_3',
   'EVANGELION_04',
+  'RX78_3',
+  'RX78_CA',
+  'MASS_PRODUCTION_ZGOK',
 ]);
+const NEGATED_GRADE_CONTINUATION_BRIDGE_REGEX =
+  /^(?:[\s/／、,+＋|｜和与及]|万代|BANDAI|1\s*[/／:：]\s*(?:12|48|60|72|100|144)(?!\d))+/i;
+const NEGATED_GRADE_SINGLE_TOKENS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
+  {
+    grade: 'METAL_ROBOT_SPIRITS',
+    regex: /^(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|金属\s*ROBOT\s*魂|MR魂)/i,
+  },
+  { grade: 'METAL_BUILD', regex: /^(?:METAL\s*BUILD|MB(?![A-Z0-9]))/i },
+  { grade: 'ROBOT_SPIRITS', regex: /^(?:ROBOT\s*(?:魂|SPIRITS)|RO魂|R魂)/i },
+  {
+    grade: 'GFFMC',
+    regex: /^(?:GFFMC(?![A-Z0-9])|FIX\s*FIGURATION|METAL\s*COMPOSITE|FIX金属)/i,
+  },
+  {
+    grade: 'SOUL_OF_CHOGOKIN',
+    regex: /^(?:超合金魂|SOUL\s*OF\s*CHOGOKIN(?![A-Z0-9]))/i,
+  },
+  { grade: 'CHOGOKIN', regex: /^(?:超合金|CHOGOKIN(?![A-Z0-9∞]))/i },
+  { grade: 'SHF', regex: /^(?:S\.?H\.?\s*FIGUARTS|SHF(?![A-Z0-9]))/i },
+  { grade: 'MGEX', regex: /^MGEX(?![A-Z0-9])/i },
+  { grade: 'MGSD', regex: /^MGSD(?![A-Z0-9])/i },
+  { grade: 'HGUC', regex: /^HGUC(?![A-Z0-9])/i },
+  { grade: 'HGCE', regex: /^HGCE(?![A-Z0-9])/i },
+  { grade: 'HGIBO', regex: /^HGIBO(?![A-Z0-9])/i },
+  { grade: 'HGTWFM', regex: /^HGTWFM(?![A-Z0-9])/i },
+  { grade: 'RE100', regex: /^RE\s*[/-]?\s*100(?![0-9])/i },
+  { grade: 'PG', regex: /^PG(?!(?:\s*UNLEASHED|U|[A-Z0-9]))/i },
+  { grade: 'MG', regex: /^MG(?![A-Z0-9])/i },
+  { grade: 'RG', regex: /^RG(?![A-Z0-9])/i },
+  { grade: 'HG', regex: /^HG(?![A-Z0-9])/i },
+  { grade: 'FM', regex: /^FM(?![A-Z0-9])/i },
+  { grade: 'EG', regex: /^EG(?![A-Z0-9])/i },
+  { grade: 'SD', regex: /^SD(?![A-Z0-9])/i },
+];
 const TRANS_AM_COLOR_CLEAR_REGEX = /彩透|彩色透/;
 const TRANS_AM_DUAL_CLEAR_FAMILY_KEYS: ReadonlySet<string> = new Set([
   'OO_RAISER',
@@ -345,6 +382,9 @@ function extractCanonicalKeys(title: string, entries: readonly AliasCanonicalEnt
   for (const entry of entries) {
     if (!entry.fallbackPatterns || entry.fallbackPatterns.length === 0) continue;
     if (keys.includes(entry.key)) continue;
+    if (entry.fallbackOnlyWhenEmpty && keys.length > 0) {
+      continue;
+    }
     if (
       entry.fallbackExcludeKeys &&
       entry.fallbackExcludeKeys.some((excluded) => keys.includes(excluded))
@@ -471,15 +511,37 @@ export function parseGundamSignals(title: string): GundamSignals {
     }
   }
 
-  // 2. 先检测并遮罩前置否定线别（如“非ROBOT魂”“非PG”“非MG”），再提取正向线别
+  // 2. 先检测并遮罩前置否定线别（含连续否定，如“非 ROBOT魂 RG”“非HGUC 1/144 RG ROBOT魂”“非 MG/RG/HG”），再提取正向线别
   const negatedGrades: Grade[] = [];
   for (const { grade, regex } of NEGATED_GRADE_PATTERNS) {
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(gradeWork)) !== null) {
       negatedGrades.push(grade);
-      gradeWork = maskSpan(gradeWork, match.index, match[0].length);
-      regex.lastIndex = match.index + match[0].length;
+      let chainEnd = match.index + match[0].length;
+      while (chainEnd < gradeWork.length) {
+        const tail = gradeWork.slice(chainEnd);
+        const bridgeMatch = NEGATED_GRADE_CONTINUATION_BRIDGE_REGEX.exec(tail);
+        if (!bridgeMatch) {
+          break;
+        }
+        const afterBridge = tail.slice(bridgeMatch[0].length);
+        let nextToken: { grade: Grade; len: number } | null = null;
+        for (const candidate of NEGATED_GRADE_SINGLE_TOKENS) {
+          const tokenMatch = candidate.regex.exec(afterBridge);
+          if (tokenMatch) {
+            nextToken = { grade: candidate.grade, len: tokenMatch[0].length };
+            break;
+          }
+        }
+        if (!nextToken) {
+          break;
+        }
+        negatedGrades.push(nextToken.grade);
+        chainEnd += bridgeMatch[0].length + nextToken.len;
+      }
+      gradeWork = maskSpan(gradeWork, match.index, chainEnd - match.index);
+      regex.lastIndex = chainEnd;
     }
   }
   const uniqueNegatedGrades = uniqueOrdered(negatedGrades);
@@ -553,6 +615,15 @@ export function parseGundamSignals(title: string): GundamSignals {
     modelVariants.push('ff');
   }
 
+  // 完整保留夏亚专用高达型号 RX-78/C.A（兼容 RX-78C.A / RX78/CA / RX-78 CA，避免丢 /C.A 落成 RX-78）
+  const rx78CaRegex = /(?<![A-Z0-9])RX[\s-]?78(?:\s*[/／]\s*|\s*)C\.?\s*A\.?(?![A-Z0-9])/g;
+  let rx78CaMatch: RegExpExecArray | null;
+  while ((rx78CaMatch = rx78CaRegex.exec(codeWork)) !== null) {
+    modelFamilies.push('RX-78/C.A');
+    codeWork = maskSpan(codeWork, rx78CaMatch.index, rx78CaMatch[0].length);
+    rx78CaRegex.lastIndex = rx78CaMatch.index + rx78CaMatch[0].length;
+  }
+
   // 兼容空格/缺连字符写法（如 RX78 2、RX 78 2、RX78-2）
   const rx78SpaceRegex = /(?<![A-Z0-9])RX[\s-]?78[\s-]?([23])(?![0-9A-Z])/g;
   let rx78Match: RegExpExecArray | null;
@@ -560,6 +631,41 @@ export function parseGundamSignals(title: string): GundamSignals {
     modelFamilies.push(`RX-78-${rx78Match[1]}`);
     codeWork = maskSpan(codeWork, rx78Match.index, rx78Match[0].length);
     rx78SpaceRegex.lastIndex = rx78Match.index + rx78Match[0].length;
+  }
+
+  // G-3 与 RX-78-3 同机异名归一化折叠（防止同时出现 RX-78-3 与 G-3 时误触发 multi_model）
+  const g3FoldRegex = /(?<![A-Z0-9])G-3(?![A-Z0-9])/g;
+  let g3Match: RegExpExecArray | null;
+  while ((g3Match = g3FoldRegex.exec(codeWork)) !== null) {
+    const afterG3 = normalized.slice(
+      g3Match.index + g3Match[0].length,
+      g3Match.index + g3Match[0].length + 6,
+    );
+    if (modelFamilies.includes('RX-78-3') || /^\s*(?:高|敢)达/.test(afterG3)) {
+      modelFamilies.push('RX-78-3');
+      codeWork = maskSpan(codeWork, g3Match.index, g3Match[0].length);
+      g3FoldRegex.lastIndex = g3Match.index + g3Match[0].length;
+    }
+  }
+
+  // 兼容魔蟹空格/无连字符写法（如 MSM 07 / MSM07S → MSM-07 / MSM-07S）
+  const msm07Regex = /(?<![A-Z0-9])MSM[\s-]?07(S)?(?![A-Z0-9])/g;
+  let msm07Match: RegExpExecArray | null;
+  while ((msm07Match = msm07Regex.exec(codeWork)) !== null) {
+    modelFamilies.push(msm07Match[1] ? 'MSM-07S' : 'MSM-07');
+    codeWork = maskSpan(codeWork, msm07Match.index, msm07Match[0].length);
+    msm07Regex.lastIndex = msm07Match.index + msm07Match[0].length;
+  }
+
+  // 强袭/突击高达明确语境下兼容缺首字母 G 的截断错拼 AT-X105 → GAT-X105
+  if (/强袭|突击|STRIKE/i.test(normalized)) {
+    const atX105Regex = /(?<![A-Z0-9])AT-X105(?![A-Z0-9])/g;
+    let atX105Match: RegExpExecArray | null;
+    while ((atX105Match = atX105Regex.exec(codeWork)) !== null) {
+      modelFamilies.push('GAT-X105');
+      codeWork = maskSpan(codeWork, atX105Match.index, atX105Match[0].length);
+      atX105Regex.lastIndex = atX105Match.index + atX105Match[0].length;
+    }
   }
 
   // FA-93HWS 与 RX-93 归属同一 ν高达 机体家族（与普通牛靠 variantKey='HWS' 严格硬隔离）
@@ -689,6 +795,14 @@ export function parseGundamSignals(title: string): GundamSignals {
         (key) => !allowedPilots.has(key) && !(suppressMikuAsCollab && key === 'ANIME_MIKU'),
       );
     }
+  }
+  // 仅限标题含 00R + 七剑/7剑 且不含 Raiser/强化模组 语境时，抑制 OO_RAISER 抢占 OO_SEVEN_SWORD
+  if (
+    resolvedAliases.includes('OO_SEVEN_SWORD') &&
+    resolvedAliases.includes('OO_RAISER') &&
+    !/(?:RAISER|强化模组|双零强化)/i.test(normalized)
+  ) {
+    resolvedAliases = resolvedAliases.filter((key) => key !== 'OO_RAISER');
   }
   const uniqueAliases = uniqueOrdered(resolvedAliases);
 
@@ -1421,16 +1535,20 @@ export function evaluateCandidate(
         pg.collabKey === null &&
         prodChannel.every((f) => f === 'PB' || f === 'LIMITED') &&
         offerChannel.every((f) => f === 'PB' || f === 'LIMITED');
+      // 报价将“PB限定”拆写为独立的 PB + 限定 时（如“PB RG ... 限定”），等价于 PB 渠道（不放宽普通通贩与基地限定）
+      const allowSplitPbLimitedChannel =
+        sameStringSet(prodChannel, ['PB']) && sameStringSet(offerChannel, ['PB', 'LIMITED']);
       if (
         !allowRedundantOfferChannel &&
         !allowOmittedGenericLimitedOnFinish &&
-        !allowPbOnlyMsChannelFlexibility
+        !allowPbOnlyMsChannelFlexibility &&
+        !allowSplitPbLimitedChannel
       ) {
         hardVetoes.push('flag_asymmetry');
       }
     }
 
-    // 计算当前目标 SKU 合法豁免的标题内部冲突（非 1/144 RG 的 1/48 比例豁免 + 跨系列官方套装 RG+HG 豁免）
+    // 计算当前目标 SKU 合法豁免的标题内部冲突（非 1/144 RG 的 1/48 比例豁免 + 跨系列官方套装 RG+HG 豁免 + 官配跨机纯扩展包双 alias 豁免）
     const exemptedConflicts: string[] = [];
     if (
       og.internalConflicts.includes('grade_scale_conflict') &&
@@ -1451,6 +1569,15 @@ export function evaluateCandidate(
       og.grades.every((g) => allowedGradesForCrossSeries.includes(g))
     ) {
       exemptedConflicts.push('multi_grade');
+    }
+    if (
+      og.internalConflicts.includes('multi_model') &&
+      pg.isPureExpansion === true &&
+      og.aliasKeys.length === 2 &&
+      sameStringSet(og.aliasKeys, pg.aliasKeys) &&
+      !(og.modelFamilies.length > 1 && !isOfficialPairedFamilies(og.modelFamilies))
+    ) {
+      exemptedConflicts.push('multi_model');
     }
 
     const familyMatch = hasNormalizedModelFamilyIntersection(og.modelFamilies, pg.modelFamilies);

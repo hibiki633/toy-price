@@ -75,19 +75,54 @@ export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   // 排除 CHOGOKIN∞ 等特殊衍生标识，且保持在 SOUL_OF_CHOGOKIN 之后避免误吞
   { grade: 'CHOGOKIN', regex: /超合金|(?<![A-Z0-9])CHOGOKIN(?![A-Z0-9∞])/gi },
   { grade: 'SHF', regex: /S\.?H\.?\s*FIGUARTS|(?<![A-Z0-9])SHF(?![A-Z0-9])/gi },
-  { grade: 'MGEX', regex: /(?<![A-Z0-9])MGEX(?![A-Z0-9])/gi },
+  {
+    grade: 'MGEX',
+    regex: /(?<![A-Z0-9])MGEX(?=(?:1\s*[/／:：]\s*100(?!\d))|[^A-Z0-9]|$)/gi,
+  },
   { grade: 'MGSD', regex: /(?<![A-Z0-9])MGSD(?![A-Z0-9])/gi },
-  { grade: 'HGUC', regex: /(?<![A-Z0-9])HGUC(?![A-Z0-9])/gi },
-  { grade: 'HGCE', regex: /(?<![A-Z0-9])HGCE(?![A-Z0-9])/gi },
-  { grade: 'HGIBO', regex: /(?<![A-Z0-9])HGIBO(?![A-Z0-9])/gi },
-  { grade: 'HGTWFM', regex: /(?<![A-Z0-9])HGTWFM(?![A-Z0-9])/gi },
+  {
+    grade: 'HGUC',
+    regex: /(?<![A-Z0-9])HGUC(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'HGCE',
+    regex: /(?<![A-Z0-9])HGCE(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'HGIBO',
+    regex: /(?<![A-Z0-9])HGIBO(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'HGTWFM',
+    regex: /(?<![A-Z0-9])HGTWFM(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
   { grade: 'RE100', regex: /(?<![A-Z0-9])RE\s*[/-]?\s*100(?![0-9])/gi },
-  { grade: 'PG', regex: /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U|\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
-  { grade: 'MG', regex: /(?<![A-Z0-9])MG(?:\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
-  { grade: 'RG', regex: /(?<![A-Z0-9])RG(?:U|\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
-  { grade: 'HG', regex: /(?<![A-Z0-9])HG(?:\d{2}(?![A-Z0-9]))?(?![A-Z0-9])/gi },
-  { grade: 'FM', regex: /(?<![A-Z0-9])FM(?![A-Z0-9])/gi },
-  { grade: 'EG', regex: /(?<![A-Z0-9])EG(?![A-Z0-9])/gi },
+  {
+    grade: 'PG',
+    regex:
+      /(?<![A-Z0-9])PG(?:\s*UNLEASHED|U|\d{2}(?![A-Z0-9]))?(?=(?:1\s*[/／:：]\s*60(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'MG',
+    regex: /(?<![A-Z0-9])MG(?:\d{2}(?![A-Z0-9]))?(?=(?:1\s*[/／:：]\s*100(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'RG',
+    regex:
+      /(?<![A-Z0-9])RG(?:U|\d{2}(?![A-Z0-9]))?(?=(?:1\s*[/／:：]\s*144(?!\d))|(?:00[RQ](?![A-Z0-9]))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'HG',
+    regex: /(?<![A-Z0-9])HG(?:\d{2}(?![A-Z0-9]))?(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'FM',
+    regex: /(?<![A-Z0-9])FM(?=(?:1\s*[/／:：]\s*100(?!\d))|[^A-Z0-9]|$)/gi,
+  },
+  {
+    grade: 'EG',
+    regex: /(?<![A-Z0-9])EG(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/gi,
+  },
   { grade: 'SD', regex: /(?<![A-Z0-9])SD(?:[\s-]*CS)?(?![A-Z0-9])/gi },
 ];
 
@@ -286,6 +321,8 @@ export interface AliasCanonicalEntry {
   readonly fallbackPatterns?: readonly RegExp[];
   readonly fallbackExcludeKeys?: readonly string[];
   readonly fallbackExcludePrefix?: string;
+  /** 若为 true，则仅在第一阶段未命中任何其他 canonical key 时才触发 fallbackPatterns */
+  readonly fallbackOnlyWhenEmpty?: boolean;
 }
 
 /** 高达/成品装备、修复、衍生形态变体词典（长词优先，支持两阶段匹配与严格边界保护） */
@@ -327,7 +364,8 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     patterns: [],
     fallbackPatterns: [
       /(?<![A-Z0-9])REPAIR(?![A-Z0-9])/gi,
-      /修复[型版]/g,
+      /修复型/g,
+      /(?:(?<=(?:能天使|EXIA|力天使|DYNAMES|GN-00[12])[^\n]{0,30})修复版|修复版(?=[^\n]{0,30}(?:能天使|EXIA|力天使|DYNAMES|GN-00[12])))/gi,
       /(?<![非无不])战损[型版]/g,
       /(?<![非无不])战损(?!盒)/g,
     ],
@@ -394,7 +432,25 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'PERFECTIBILITY',
-    patterns: [/完美独角兽/g, /(?<![A-Z0-9])PERFECTIBILITY(?![A-Z0-9])/gi],
+    patterns: [
+      /完美独角兽/g,
+      /独角兽(?:(?:高|敢)达)?\s*完美版/g,
+      /(?<![A-Z0-9])PERFECTIBILITY(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'IWSP',
+    patterns: [/(?<![A-Z0-9])I\.?W\.?S\.?P\.?(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'INSPECTION',
+    patterns: [
+      /监察者型/g,
+      /检察[型官]/g,
+      /红七剑/g,
+      /(?<![A-Z0-9])7SGD2(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])INSPECTION(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'SWORD_IMPULSE',
@@ -519,7 +575,7 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'WINGS_OF_LIGHT',
-    patterns: [/光之翼/g, /光翼/g, /(?<![A-Z0-9])WINGS?\s*OF\s*LIGHT(?![A-Z0-9])/gi],
+    patterns: [/光之翼/g, /光翼/g, /天空之翼/g, /(?<![A-Z0-9])WINGS?\s*OF\s*LIGHT(?![A-Z0-9])/gi],
   },
   {
     key: 'LED_UNIT',
@@ -796,7 +852,14 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'BANDE_DESSINEE',
-    patterns: [/(?<![A-Z0-9])BANDE\s*DESSINEE(?![A-Z0-9])/gi],
+    patterns: [
+      /(?<![A-Z0-9])BANDE\s*DESSINEE(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])BD\s*VER\.?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'BIO_SENSOR',
+    patterns: [/生体感知器/g, /生物传感器/g, /(?<![A-Z0-9])BIO[\s-]*SENSOR(?![A-Z0-9])/gi],
   },
   {
     key: 'HEINE',
@@ -821,6 +884,8 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'LIMITED_COLOR',
     patterns: [/(?<![A-Z0-9])LIMITED\s*COLOR(?![A-Z0-9])/gi],
+    fallbackPatterns: [/限定配色(?:版)?/g],
+    fallbackOnlyWhenEmpty: true,
   },
   {
     key: 'REVIVAL',
@@ -848,7 +913,11 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'DEACTIVE_MODE',
-    patterns: [/V?PS装甲未启动(?:模式|形态)?/gi, /未启动(?:模式|形态)/g],
+    patterns: [
+      /V?PS装甲未启动(?:模式|形态|配色|色|版)?/gi,
+      /(?<!(?:非|不是|无|不含))未启动(?:模式|形态|配色|色|版)/g,
+      /(?:(?<=(?:高达|敢达|GUNDAM|PG|MG|RG|HG(?:CE)?|SEED|强袭|自由|正义|命运|脉冲|DESTINY|STRIKE|FREEDOM|JUSTICE|IMPULSE)[^\n]{0,40})(?<!(?:非|不是|无|不含))未启动|(?<!(?:非|不是|无|不含))未启动(?=[^\n]{0,40}(?:高达|敢达|GUNDAM|强袭|自由|正义|命运|脉冲|DESTINY|STRIKE|FREEDOM|JUSTICE|IMPULSE)))/gi,
+    ],
   },
   {
     key: 'TRANS_AM',
@@ -956,9 +1025,13 @@ export const GUNDAM_BUNDLE_PATTERNS: readonly AliasCanonicalEntry[] = [
 /** 合法的“高达机体 ↔ 对应驾驶员”共现映射（消除拼装/机体标题同写驾驶员导致的 multi_model 假阳性） */
 export const VALID_MS_PILOT_PAIRS: Readonly<Record<string, readonly string[]>> = {
   SAZABI: ['CHAR_CHAR'],
+  CHAR_ZAKU_II: ['CHAR_CHAR'],
+  CHAR_ZGOK: ['CHAR_CHAR'],
+  RX78_CA: ['CHAR_CHAR'],
   NU_GUNDAM: ['CHAR_AMURO'],
   HI_NU: ['CHAR_AMURO'],
   RX78_2: ['CHAR_AMURO'],
+  RX78_3: ['CHAR_AMURO'],
   ZETA_3: ['CHAR_AMURO'],
   ZETA: ['CHAR_AMURO'],
   AERIAL: ['CHAR_SULETTA'],
@@ -1213,16 +1286,26 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     ],
   },
   {
-    key: 'OO_SEVEN_SWORD',
-    patterns: [
-      /(?:00|OO)(?:高|敢)达\s*七剑/gi,
-      /(?:00|OO)七剑(?:(?:高|敢)达)?/gi,
-      /(?<![A-Z0-9])00\s*GUNDAM\s*SEVEN\s*SWORD(?![A-Z0-9])/gi,
-    ],
+    key: 'OO_XN_RAISER',
+    patterns: [/(?<![A-Z0-9])(?:00|OO)\s*XN\s*RAISER(?:\s*[+＋]\s*七剑)?(?![A-Z0-9])/gi],
   },
   {
-    key: 'OO_XN_RAISER',
-    patterns: [/(?<![A-Z0-9])(?:00|OO)\s*XN\s*RAISER(?![A-Z0-9])/gi],
+    key: 'OO_SEVEN_SWORD',
+    patterns: [
+      /(?<![A-Z0-9])GN-?0000\s*GNHW\/7S(?:G(?:D2)?)?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])7SGD2(?![A-Z0-9])/gi,
+      /(?:00|OO)\s*R?\s*(?:高|敢)达[^\n]{0,18}(?:SEVEN\s*SWORDS?(?:\/G)?|七剑(?:型?\/?G)?|7剑)/gi,
+      /(?:00|OO)\s*R?\s*(?:七剑|7剑)(?:型?\/?G)?(?:(?:高|敢)达)?/gi,
+      /(?:七剑|7剑)(?:型?\/?G)?\s*(?:00|OO)\s*(?:高|敢)达/gi,
+      /(?<![A-Z0-9])(?:00|OO)\s*(?:GUNDAM\s*)?SEVEN\s*SWORDS?(?:\/G)?(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])SEVEN\s*SWORDS?(?:\/G)?(?![A-Z0-9])/gi,
+      /红七剑/g,
+      /(?:七剑|7剑)\s*\/?\s*G(?![A-Z0-9])/gi,
+      /(?<=(?:(?:00|OO)\s*(?:高|敢)达|GUNDAM|PG|MG|RG|HG)[^\n]{0,20})(?:七剑|7剑)(?:型)?/gi,
+      /(?:七剑|7剑)(?:型)?(?=[^\n]{0,20}(?:(?:00|OO)\s*(?:高|敢)达|SEVEN\s*SWORDS?|监察者型|检察[型官]))/gi,
+      /(?<=(?:(?:00|OO)\s*(?:高|敢)达|RG|PG|MG)[^\n]{0,20})(?:监察者型|检察[型官])/gi,
+      /(?:监察者型|检察[型官])(?=[^\n]{0,20}(?:(?:00|OO)\s*(?:高|敢)达|红七剑|七剑|7剑))/gi,
+    ],
   },
   {
     key: 'OO_RAISER',
@@ -1290,7 +1373,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'SHINING_GUNDAM',
     patterns: [
-      /闪光(?:高|敢)达/g,
+      /闪光(?:\s*(?:PGU|PG|MGEX|MGSD|MG|RG|HG(?:FC|UC)?|FM|EG|SD|MB|MR魂|R魂|ROBOT魂))?\s*(?:高|敢)达/gi,
       /(?<![A-Z0-9])SHINING\s*GUNDAM(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])GF13-017NJ(?!II|[A-Z0-9])/gi,
     ],
@@ -1321,27 +1404,31 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'GOLD_FRAME_AMATSU_HANA',
     patterns: [
-      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s]*天[\s·.(（]*(?:哈娜|风花机|华)/g,
+      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s"“”'‘’「」『』()（）]*天[\s·."“”'‘’「」『』()（）]*(?:哈娜|风花机|华)/g,
+      /天[\s·."“”'‘’「」『』()（）]*(?:哈娜|风花机)/g,
+      /(?<![A-Z0-9])AMATSU\s*HANA(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])MBF-?P-?01-?RE3(?![A-Z0-9])/gi,
     ],
   },
   {
     key: 'GOLD_FRAME_AMATSU_MINA',
     patterns: [
-      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s]*天[·.\s]*(?:蜜纳|蜜娜|米娜)/g,
-      /天[·.\s]*(?:蜜纳|蜜娜|米娜)/g,
-      /(?:蜜纳|蜜娜|米娜)/g,
+      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s"“”'‘’「」『』()（）]*天[·.\s"“”'‘’「」『』()（）]*(?:蜜纳|蜜娜|米娜|密纳|密娜|迷娜)/g,
+      /天[·.\s"“”'‘’「」『』()（）]*(?:蜜纳|蜜娜|米娜|密纳|密娜|迷娜)/g,
+      /(?:蜜纳|蜜娜|米娜|密纳|密娜|迷娜)/g,
       /(?<![A-Z0-9])AMATSU\s*MINA(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])MBF-?P-?01-?RE2(?![A-Z0-9])/gi,
     ],
   },
   {
     key: 'GOLD_FRAME_AMATSU',
-    patterns: [
-      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s]*天(?![空])/g,
+    patterns: [],
+    fallbackPatterns: [
+      /(?:异端(?:(?:高|敢)达)?金色机|金色?异端(?:(?:高|敢)达)?|金色机)[·.\s"“”'‘’「」『』()（）]*天(?![空])/g,
       /(?<![A-Z0-9])GOLD\s*FRAME\s*AMATSU(?![A-Z0-9])/gi,
       /(?<![A-Z0-9])MBF-?P-?01-?RE(?![23A-Z0-9])/gi,
     ],
+    fallbackExcludeKeys: ['GOLD_FRAME_AMATSU_HANA', 'GOLD_FRAME_AMATSU_MINA'],
   },
   {
     key: 'GOLD_FRAME',
@@ -1392,9 +1479,11 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'ZETA_3',
     patterns: [
-      /(?<![A-Z0-9])Z(?:ETA)?\s*(?:高|敢)达\s*[3三]号机/gi,
+      /(?<![A-Z0-9])Z(?:ETA)?\s*(?:高|敢)达\s*[3三]号机?/gi,
+      /(?<![A-Z0-9])ZETA\s*[3三]号机?/gi,
       /(?<![A-Z0-9])Z3\s*(?:高|敢)达/gi,
       /(?<![A-Z0-9])MSZ-006-3(?![A-Z0-9])/gi,
+      /(?:(?<=(?:高达|敢达|GUNDAM|ZETA|MSZ-006|阿姆罗|PG|MG|RG|HG(?:UC)?|METAL\s*ROBOT|METAL\s*BUILD)[^\n]{0,30})(?<![A-Z0-9])Z3(?![A-Z0-9])|(?<![A-Z0-9])Z3(?![A-Z0-9])(?=[^\n]{0,30}(?:高达|敢达|GUNDAM|ZETA|MSZ-006|阿姆罗|三号机|3号机)))/gi,
     ],
   },
   {
@@ -1438,13 +1527,28 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     patterns: [/陆战型(?:高|敢)达/g, /(?<![A-Z0-9])RX-79\[G\](?![A-Z0-9])/gi],
   },
   {
-    key: 'ZGOK',
+    key: 'CHAR_ZGOK',
     patterns: [
-      /夏亚专用魔蟹/g,
-      /魔蟹/g,
-      /(?<![A-Z0-9])Z'?GOK(?![A-Z0-9])/gi,
-      /(?<![A-Z0-9])MSM-07S?(?![A-Z0-9])/gi,
+      /(?:红彗星\s*)?夏亚(?:专用)?\s*红?魔蟹/g,
+      /红魔蟹/g,
+      /(?:红彗星|夏亚(?:专用)?)\s*Z['’′`]?GOK/gi,
+      /(?<![A-Z0-9])MSM[\s-]?07S(?![A-Z0-9])/gi,
     ],
+  },
+  {
+    key: 'MASS_PRODUCTION_ZGOK',
+    patterns: [
+      /量产型?\s*(?:Z['’′`]?GOK\s*)?魔蟹/gi,
+      /量产型?\s*Z['’′`]?GOK/gi,
+      /蓝魔蟹/g,
+      /(?<![A-Z0-9])MSM[\s-]?07(?!S|[A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'ZGOK',
+    patterns: [],
+    fallbackPatterns: [/魔蟹/g, /(?<![A-Z0-9])Z['’′`]?GOK(?![A-Z0-9])/gi],
+    fallbackExcludeKeys: ['CHAR_ZGOK', 'MASS_PRODUCTION_ZGOK'],
   },
   {
     key: 'JOHNNY_RIDDEN_ZAKU',
@@ -1480,6 +1584,15 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
       /脉冲/g,
       /IMPULSE/gi,
       /(?<![A-Z0-9])ZGMF-56E2(?:\/[A-Zα])?(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'RX78_CA',
+    patterns: [
+      /(?<![A-Z0-9])RX[\s-]?78(?:\s*[/／]\s*|\s*)C\.?\s*A\.?(?![A-Z0-9])/gi,
+      /夏亚(?:专用)?(?:元祖)?(?:高|敢)达/g,
+      /夏亚(?:专用)?\s*78/g,
+      /红元祖/g,
     ],
   },
   {
@@ -1947,7 +2060,7 @@ export const ANIME_CHARACTER_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'CHAR_CHAR',
     patterns: [
-      /(?<!逆袭的)夏亚(?!专[用机]|配色|扎古|魔蟹|勇士|大魔|红扎)/g,
+      /(?<!逆袭的)夏亚(?!\s*(?:专[用机]|配色|扎古|魔蟹|勇士|大魔|红扎|红魔蟹|高达|敢达|78))/g,
       /(?<![A-Z0-9])CHAR\s*AZNABLE(?![A-Z0-9])/gi,
     ],
   },
@@ -2164,7 +2277,7 @@ export const GUNDAM_EXPANSION_MIN_PRICE_CENTS: Readonly<Partial<Record<Grade, nu
   MGEX: 5_000,
   MG: 4_000,
   MGSD: 4_000,
-  RG: 3_000,
+  RG: 5_000,
   HG: 1_500,
   HGUC: 1_500,
   HGCE: 1_500,

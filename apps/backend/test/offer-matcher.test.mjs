@@ -5195,4 +5195,660 @@ describe('offer-matcher pure functions', () => {
       'rg-x1-clear',
     );
   });
+
+  it('covers Task 161 consolidated 24 matching fixes with anti-regression guards', () => {
+    const makeProduct = (overrides) => ({
+      category: 'GUNDAM',
+      barcode: null,
+      brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      ...overrides,
+    });
+    const pool161 = [
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-z-base',
+          name: 'RG 1/144 #10 Z高达',
+          series: 'RG 1/144',
+          modelCode: 'MSZ-006',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-z3',
+          name: 'RG 1/144 MSZ-006-3 Z高达3号机',
+          series: 'RG 1/144',
+          modelCode: 'MSZ-006-3',
+          officialPriceCents: 13207,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-z-biosensor',
+          name: 'RG 1/144 MSZ-006 Z高达 生体感知器发动配色版',
+          series: 'RG 1/144',
+          modelCode: 'MSZ-006',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-z-limited-color',
+          name: 'RG 1/144 MSZ-006 Z高达 LIMITED COLOR Ver.',
+          series: 'RG 1/144',
+          modelCode: 'MSZ-006',
+          officialPriceCents: 13207,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-sf-sky-wings',
+          name: 'RG 1/144 强袭自由高达扩充特效零件“天空之翼”',
+          series: 'RG 1/144 扩展装备',
+          modelCode: null,
+          officialPriceCents: 7429,
+          aliases: {
+            v: 2,
+            classification: 'EXPANSION_PACK',
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-perfectibility',
+          name: 'RG 1/144 RX-0 完美独角兽高达',
+          series: 'RG 1/144',
+          modelCode: 'RX-0',
+          officialPriceCents: 28890,
+          aliases: {
+            v: 2,
+            source: { subCategory: '其他限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-perfectibility-bd',
+          name: 'RG 1/144 RX-0 完美独角兽高达 BD Ver.',
+          series: 'RG 1/144',
+          modelCode: 'RX-0',
+          officialPriceCents: 268268,
+          aliases: {
+            v: 2,
+            source: { subCategory: '其他限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-rouge-iwsp',
+          name: 'RG 1/144 嫣红强袭高达 I.W.S.P.装备',
+          series: 'RG 1/144',
+          modelCode: 'MBF-02',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-rouge-base',
+          name: 'RG 1/144 MBF-02 嫣红强袭高达',
+          series: 'RG 1/144',
+          modelCode: 'MBF-02',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '其他限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-destiny-deactive',
+          name: 'RG 1/144 ZGMF-X42S 命运高达 PS装甲未启动模式',
+          series: 'RG 1/144',
+          modelCode: 'ZGMF-X42S',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-strike-deactive',
+          name: 'RG 1/144 GAT-X105 强袭高达 PS装甲未启动模式',
+          series: 'RG 1/144',
+          modelCode: 'GAT-X105',
+          officialPriceCents: 8254,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-g3-v1',
+          name: 'RG 1/144 RX-78-3 G-3高达',
+          series: 'RG 1/144',
+          modelCode: 'RX-78-3',
+          officialPriceCents: 10731,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-rx78-v2',
+          name: 'RG 1/144 #40 RX-78-2 高达 Ver.2.0',
+          series: 'RG 1/144',
+          modelCode: 'RX-78-2',
+          officialPriceCents: 15683,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-rx78-ca',
+          name: 'RG 1/144 RX-78/C.A 夏亚专用高达',
+          series: 'RG 1/144',
+          modelCode: 'RX-78/C.A',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-exia-astraea-exp',
+          name: 'RG 1/144 GNY-001 能天使高达用正义女神高达配件',
+          series: 'RG 1/144 扩展装备',
+          modelCode: 'GNY-001',
+          officialPriceCents: 7429,
+          aliases: {
+            v: 2,
+            classification: 'EXPANSION_PACK',
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-char-zaku',
+          name: 'RG 1/144 #02 夏亚专用扎古II',
+          series: 'RG 1/144',
+          modelCode: 'MS-06S',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-char-zgok',
+          name: 'RG 1/144 #16 夏亚专用魔蟹',
+          series: 'RG 1/144',
+          modelCode: 'MSM-07S',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-mass-zgok',
+          name: 'RG 1/144 MSM-07 量产型魔蟹',
+          series: 'RG 1/144',
+          modelCode: 'MSM-07',
+          officialPriceCents: 10318,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'mr-seed-zgok',
+          name: 'METAL ROBOT魂 魔蟹（SEED FREEDOM Ver.）',
+          series: 'METAL ROBOT魂',
+          modelCode: 'ZGMF-MM07',
+          officialPriceCents: 86258,
+          aliases: {
+            v: 2,
+            source: { subCategory: '限定及特别版' },
+            gundam: { grade: 'METAL_ROBOT_SPIRITS' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-00-7s',
+          name: 'RG 1/144 GN-0000 GNHW/7S 00七剑高达',
+          series: 'RG 1/144',
+          modelCode: 'GN-0000GNHW/7S',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-00-7sgd2',
+          name: 'RG 1/144 GN-0000GNHW/7SGD2 七剑/G00高达监察者型',
+          series: 'RG 1/144',
+          modelCode: 'GN-0000GNHW/7SGD2',
+          officialPriceCents: 14445,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-gold-mina',
+          name: 'RG 1/144 #24 异端高达金色机天 蜜纳',
+          series: 'RG 1/144',
+          modelCode: 'MBF-P01',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-gold-hana',
+          name: 'RG 1/144 MBF-P01-Re3 异端高达金色机天 哈娜',
+          series: 'RG 1/144',
+          modelCode: 'MBF-P01-Re3',
+          officialPriceCents: 12382,
+          aliases: {
+            v: 2,
+            source: { subCategory: '网络限定版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+      extractProductSignals(
+        makeProduct({
+          id: 'rg-shining',
+          name: 'RG 1/144 #42 闪光高达',
+          series: 'RG 1/144',
+          modelCode: 'GF13-017NJ',
+          officialPriceCents: 14445,
+          aliases: {
+            v: 2,
+            source: { subCategory: '普通版' },
+            gundam: { grade: 'RG', scale: '1/144' },
+          },
+        }),
+      ),
+    ];
+
+    // #1: Z3 Z高达3号 / ZETA三号机 归正至 Z3，绝不串台至生体感知器；BIO_SENSOR 独立隔离；非高达语境裸 Z3 不误触
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 PB限定 RG 1/144 Z3 Z高达3号 ZETA三号机 阿姆罗配色' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-z3',
+    );
+    assert.equal(extractCollabKey('RG 1/144 MSZ-006 Z高达 生体感知器发动配色版'), 'BIO_SENSOR');
+    assert.deepEqual(extractAliasKeys('宝马 Z3 车模 1/18 合金模型'), []);
+
+    // #2 & #14: 天空之翼映射 WINGS_OF_LIGHT + RG1/144 连写识别 + 扩展包 50 元 L4 底线
+    assert.equal(
+      extractVariantKey('RG 1/144 强袭自由高达扩充特效零件“天空之翼”'),
+      'WINGS_OF_LIGHT',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】拼装模型 RG1/144 强袭自由天空之翼光之翼配件包PB限定模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-sf-sky-wings',
+    );
+    const rgSkyWingsProd = pool161.find((p) => p.productId === 'rg-sf-sky-wings');
+    assert.equal(
+      applyPriceGuard(2800, null, null, true, policy, rgSkyWingsProd),
+      'price_suspicious',
+    );
+
+    // #3: 独角兽高达完美版 -> PERFECTIBILITY，且与 BD Ver. 隔离不触发 ambiguous_margin
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮RG 1/144 独角兽高达完美版 高达基地限定 模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-perfectibility',
+    );
+    assert.equal(extractVariantKey('万代 RG 1/144 独角兽高达 完美品相 盒好'), null);
+
+    // #4: IWSP 硬隔离通贩嫣红强袭，且 PB 独占 IWSP 兼容 offer 省略 PB
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【孩仕宝】玩具模型 高达 RG SEED 嫣红强袭高达 I.W.S.P装备' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-rouge-iwsp',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 1/144 嫣红强袭高达 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      null,
+    );
+
+    // #8: DEACTIVE_MODE 覆盖未启动配色 / 独立未启动，排除否定表述
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 拼装模型 RG 1/144 Destiny 命运高达 未启动配色 PB限定' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-destiny-deactive',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】PB限定RG 1/144 SEED 未启动 命运高达 Destiny Gundam' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-destiny-deactive',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 RG 1/144 AT-X105 强袭未启动 突击 高达 PB限定 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-strike-deactive',
+    );
+    assert.equal(extractCollabKey('万代 RG 1/144 命运高达 非未启动版 普通配色'), null);
+
+    // #9 & #13: RX-78-3 + G-3 折叠无 multi_model；纯 PB RX78_3 兼容“限定”
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 PB限定 RG 1/144 RX-78-3 G-3高达 元祖G3配色 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-g3-v1',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 限定 RG 1/144 RX-78-3 G3 高达 元祖G3配色 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-g3-v1',
+    );
+
+    // #10: 官配跨机扩展包 EXIA + ASTRAEA 豁免 multi_model，非扩展双机体仍触发 title_internal_conflict
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 PB限定 RG 1/144 EXIA 能天使正义女神配件包 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-exia-astraea-exp',
+    );
+    const nonExpDualRes = classifyOffer(
+      makeOffer({ title: '万代 RG 1/144 能天使高达 正义女神高达 拼装模型' }),
+      pool161,
+      'ok',
+      policy,
+    );
+    assert.equal(nonExpDualRes.confidence, 'AMBIGUOUS');
+    assert.equal(nonExpDualRes.reason, 'title_internal_conflict');
+
+    // #11 L2 协同: 万代 RG RX-78-2 元祖 Ver.2.0 修复版 不误打 REPAIR 变体，精准匹配 #40 Ver.2.0
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代现货正品 RG 1/144 RX-78-2高达 元祖Ver.2.0修复版 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-rx78-v2',
+    );
+
+    // #12: CHAR_ZAKU_II + 空格“夏亚 红扎古”不再误触发 multi_model
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 拼装模型 RG 02 2 1/144 MS-06S Zaku II 夏亚 红扎古 现货' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-char-zaku',
+    );
+
+    // #14: RG1/144 / MG1/100 / PG1/60 / RG00R 无空格连写保留 grade，不放宽错拼数字 RG17144
+    assert.deepEqual(parseOfferSignals('万代 MG1/100 自由高达2.0').gundam.grades, ['MG']);
+    assert.deepEqual(parseOfferSignals('万代 PG1/60 独角兽高达').gundam.grades, ['PG']);
+    assert.deepEqual(parseOfferSignals('万代 RG00R 三红 拼装模型').gundam.grades, ['RG']);
+    assert.deepEqual(
+      parseOfferSignals('【万代】RG17144飞翼高达零式EWZEROWING拼装模型').gundam.grades,
+      [],
+    );
+
+    // #15: RX-78/C.A 保留完整型号并拥有专属 RX78_CA alias，不再沦为漂移磁铁
+    const rx78CaSig = parseOfferSignals('RG 1/144 RX-78/C.A 夏亚专用高达');
+    assert.deepEqual(rx78CaSig.gundam.modelFamilies, ['RX-78/C.A']);
+    assert.deepEqual(rx78CaSig.gundam.aliasKeys, ['RX78_CA']);
+
+    // #17: 连续否定线别完整屏蔽后续线别与比例
+    const chainNeg1 = parseOfferSignals('日版万代 HCM PRO 08 RX-78-3 高达 G-3 非 ROBOT魂 RG');
+    assert.deepEqual(chainNeg1.gundam.grades, []);
+    assert.ok(chainNeg1.gundam.negatedGrades.includes('ROBOT_SPIRITS'));
+    assert.ok(chainNeg1.gundam.negatedGrades.includes('RG'));
+    const chainNeg2 = parseOfferSignals(
+      '日版万代 透明限定版 量产型魔蟹 1/288 非HGUC 1/144 RG ROBOT魂',
+    );
+    assert.deepEqual(chainNeg2.gundam.grades, []);
+    assert.ok(chainNeg2.gundam.negatedGrades.includes('HGUC'));
+    assert.ok(chainNeg2.gundam.negatedGrades.includes('RG'));
+    assert.ok(chainNeg2.gundam.negatedGrades.includes('ROBOT_SPIRITS'));
+
+    // #18: 量产型魔蟹 MSM 07 空格归正、绝不串台夏亚专用魔蟹；存量 SEED 魔蟹回归不断裂
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮Bandai万代 手办模型RG 1/144 MSM 07 量产型Z′Gok魔蟹' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-mass-zgok',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 PB RG 1/144 MSM-07 量产型魔蟹 水陆两用 高达 限定' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-mass-zgok',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '现货 万代 RG 16 1/144 红彗星夏亚专用魔蟹 Z′Gok MSM-07S 拼装' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-char-zgok',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 METAL ROBOT魂 魔蟹 ZGMF-MM07 限定 现货' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'mr-seed-zgok',
+    );
+
+    // #19: OO_SEVEN_SWORD 完整覆盖 + INSPECTION 隔离红七剑/检察官 + 裸 Seven Sword/G 不误归 INSPECTION + 00R+七剑抑制 OO_RAISER
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 正版PB限定 RG00高达 00 OO Seven Swords/G 七剑G 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00-7s',
+    );
+    assert.equal(extractVariantKey('PG 1/60 00高达七剑/G'), null);
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】PB限定RG 00高达 OO Seven Swords/G 七剑G 检察官拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00-7sgd2',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】拼装 PB限定 RG 监察者型 00高达 红七剑 GN 检察型 高达模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00-7sgd2',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】PB限定 RG 00R高达七剑 1/144 SevenSword 7剑 拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-00-7s',
+    );
+    // 若同时显式写 Raiser/强化模组 + 七剑，不抑制 OO_RAISER（保持冲突拦截）
+    const realDual00 = parseOfferSignals('万代 RG 00R 强化模组 + 七剑 拼装模型');
+    assert.ok(realDual00.gundam.internalConflicts.includes('multi_model'));
+
+    // #21: LIMITED_COLOR 兼容“限定配色版”，且仅在无更具体配色/联名 key 时生效（防撞车）
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '【万代】 RG PB限定 1/144 MSZ-006 Zeta Z高达 限定配色版' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-z-limited-color',
+    );
+    assert.equal(extractCollabKey('万代 RG 1/144 自由高达 彩色透明 限定配色版'), 'CLEAR_COLOR');
+    assert.equal(extractCollabKey('万代 RG 1/144 Z高达 生体感知器 限定配色版'), 'BIO_SENSOR');
+
+    // #22: GOLD_FRAME_AMATSU 消除父子并发 multi_model + 引号“天”哈娜 + 密纳/迷娜
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '万代 RG 24 1/144异端金色机天密纳 蜜娜 迷茫金异端高达拼装模型' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-gold-mina',
+    );
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '日本直邮万代拼装模型RG 1/144 异端高达金色机"天"哈娜' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-gold-hana',
+    );
+
+    // #24: SHINING_GUNDAM 覆盖中插线别“闪光rg敢达”
+    assert.equal(
+      classifyOffer(
+        makeOffer({ title: '正版闪光rg敢达节日礼物欢快拼装机动战士系模玩电脑桌面展示摆件' }),
+        pool161,
+        'ok',
+        policy,
+      ).productId,
+      'rg-shining',
+    );
+  });
 });

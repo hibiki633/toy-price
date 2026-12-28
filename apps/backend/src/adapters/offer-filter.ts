@@ -56,7 +56,7 @@ const STANDALONE_SUFFIX_PATTERN = /^(?:另拍|另售|单拍|单卖|单出|补拍
 const OFFICIAL_BANDAI_BRAND_REGEX = /(?<![非无不])(?:万代|BANDAI)/i;
 const THIRD_PARTY_FOR_BANDAI_REGEX = /(?:适用(?:于)?|适配|配套|兼容|配|给)\s*(?:万代|BANDAI)/i;
 const OFFICIAL_BANDAI_GRADE_REGEX =
-  /(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|MR魂|METAL\s*BUILD|ROBOT\s*(?:魂|SPIRITS)|R魂|GFFMC|超合金魂?|(?<![A-Z0-9])(?:PG(?:\s*UNLEASHED|U|\d{2})?|MGEX|MGSD|MG\d{0,2}|RG\d{0,2}|HG(?:UC|CE|IBO|TWFM|\d{2})?|FM|RE\s*[/-]?\s*100|MB|SHF)(?![A-Z0-9]))/i;
+  /(?:METAL\s*ROBOT\s*(?:魂|SPIRITS)|MR魂|METAL\s*BUILD|ROBOT\s*(?:魂|SPIRITS)|R魂|GFFMC|超合金魂?|(?<![A-Z0-9])(?:PG(?:\s*UNLEASHED|U|\d{2})?|MGEX|MGSD|MG\d{0,2}|RG(?:U|\d{0,2})|HG(?:UC|CE|IBO|TWFM|\d{0,2})?|FM|RE\s*[/-]?\s*100|MB|SHF)(?=(?:1\s*[/／:：]\s*(?:144|100|60)(?!\d))|(?:00[RQ](?![A-Z0-9]))|[^A-Z0-9]|$))/i;
 const OFFICIAL_LED_PREFIX_REGEX = /(?:原装|官方|专用|万代)\s*(?:LED\s*)?(?:发光\s*)?$/i;
 const OFFICIAL_LED_SIGNAL_REGEX =
   /(?:(?<![A-Z0-9])PB(?:\s*限定)?(?![A-Z0-9])|魂限定?|万代官方|万代正品|万代原装|LED\s*发光(?:组件|单元|灯组?)|发光(?:组件|单元)|LED\s*组件|(?<![A-Z0-9])LED\s*UNIT(?![A-Z0-9])|发光灯\s*30枚|30枚)/i;
@@ -65,10 +65,25 @@ const THIRD_PARTY_OR_GENERIC_LED_REGEX =
 const LED_SAFE_PREFIX_BRIDGE_REGEX = /(?:(?:原装|官方|专用)\s*)?(?:LED\s*)?(?:发光\s*)?$/i;
 const STAND_BASE_SAFE_PREFIX_BRIDGE_REGEX =
   /(?:(?:原装|官方|专用|透明|可动|展示|黑色|白色|彩色|行动|简易|简易展示|底座|支架|地台|发光|浮游炮|特效)\s*){1,2}$/i;
+const REPLACEMENT_PARTS_SAFE_PREFIX_BRIDGE_REGEX =
+  /(?:(?:多[种款个套]|丰富|全套|完整|造型|手型|表情|面部|头雕)\s*){1,2}$/;
 const NEGATED_ACCESSORY_BEFORE_REGEX =
-  /(?:不送|不含|不带|不赠|不配|没有|未含|未带|未配|未送|无配|无送|无)\s*(?:(?:透明|专用|展示|原装|官方|可动|底座)\s*){0,2}$/;
+  /(?:不送|不含|不带|不赠|不配|没有|未含|未带|未配|未送|无配|无送|无)\s*(?:(?:透明|专用|展示|原装|官方|可动|底座|荧光|高清|烫金|国产)\s*){0,2}$/;
 const MIN_OFFICIAL_STANDALONE_LED_PRICE_CENTS = 10_000;
 const MIN_OFFICIAL_DELUXE_STAND_BUNDLE_PRICE_CENTS = 10_000;
+const MIN_OFFICIAL_EXPANSION_PARTS_PRICE_CENTS = 5_000;
+const MIN_OFFICIAL_HG_EXPANSION_PARTS_PRICE_CENTS = 1_500;
+const LOW_PRICE_EXPANSION_GRADE_REGEX =
+  /(?<![A-Z0-9])(?:HG(?:UC|CE|IBO|TWFM|\d{0,2})?|EG|SD)(?=(?:1\s*[/／:：]\s*144(?!\d))|[^A-Z0-9]|$)/i;
+const OFFICIAL_EXPANSION_KIT_PHRASE_REGEX =
+  /(?:扩展装备|扩展包组件|扩展套装|扩张套装|扩张单元|扩展组件|扩展单元|扩充特效零件|武器套装|武装套装|配件套装|选配套装|配件包)/;
+const PARTS_SPLIT_OR_REPLACEMENT_REGEX = /(?:拆件|补件|散件|报编号|非整盒|只有零件)/;
+const OFFICIAL_RX78_V2_FIX_BATCH_CONTEXT_REGEX =
+  /(?:(?<![A-Z0-9])RX[\s-]?78[\s-]?2(?![0-9A-Z])|元祖)/i;
+const OFFICIAL_RX78_V2_VERSION_HINT_REGEX =
+  /(?:VER\.?\s*2\.0|(?<![0-9.])2\.0(?![0-9.])|(?<![A-Z0-9])RGU(?![A-Z0-9])|(?<![A-Z0-9])#40(?![0-9])|头雕)/i;
+const BOOTLEG_HINT_FOR_REMOLD_REGEX =
+  /(?:终极修复版|高高|大班|国产|祖国版|翻模|高仿|盗版|龙桃子|模匠魂|猛虎|星辉模玩|铁血科技|四海模型|高师傅|大狗模型|胶友|模核工坊|(?<![A-Z0-9])(?:KO|DDB|SUPA|GL)(?![A-Z0-9]))/i;
 const PURE_OR_THIRD_PARTY_STAND_REGEX =
   /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖|纯地台|单地台|仅地台|只有地台|地台单卖|透明地台|展示地台|专用地台|发光地台)/;
 const OFFICIAL_DELUXE_STAND_BUNDLE_REGEX =
@@ -146,6 +161,20 @@ function isOfficialBandaiExpansionLed(
   return false;
 }
 
+function isOfficialBandaiRx78V2FixBatch(normalized: string): boolean {
+  if (
+    !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
+    THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
+    BOOTLEG_HINT_FOR_REMOLD_REGEX.test(normalized)
+  ) {
+    return false;
+  }
+  return (
+    OFFICIAL_RX78_V2_FIX_BATCH_CONTEXT_REGEX.test(normalized) &&
+    OFFICIAL_RX78_V2_VERSION_HINT_REGEX.test(normalized)
+  );
+}
+
 function isOfficialBandaiExpansionParts(
   normalized: string,
   idx: number,
@@ -154,7 +183,8 @@ function isOfficialBandaiExpansionParts(
   if (
     !OFFICIAL_BANDAI_BRAND_REGEX.test(normalized) ||
     THIRD_PARTY_FOR_BANDAI_REGEX.test(normalized) ||
-    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized)
+    !OFFICIAL_BANDAI_GRADE_REGEX.test(normalized) ||
+    PARTS_SPLIT_OR_REPLACEMENT_REGEX.test(normalized)
   ) {
     return false;
   }
@@ -168,7 +198,8 @@ function isOfficialBandaiExpansionParts(
     beforeImmediate.endsWith('扩张') ||
     beforeImmediate.endsWith('选配') ||
     isBodyPlusPartsBundle;
-  if (!isExpansionPhrase) {
+  const hasExpansionKitPhrase = OFFICIAL_EXPANSION_KIT_PHRASE_REGEX.test(normalized);
+  if (!isExpansionPhrase && !hasExpansionKitPhrase) {
     return false;
   }
   const suffixStart = afterImmediate.startsWith('套装')
@@ -277,11 +308,44 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   { keyword: '胶友模型', reason: 'bootleg:jiaoyou', safeContains: ['非胶友模型'] },
   { keyword: '胶友模玩', reason: 'bootleg:jiaoyou', safeContains: ['非胶友模玩'] },
   { keyword: '模核工坊', reason: 'bootleg:mohe', safeContains: ['非模核工坊'] },
-  // 非库内系列硬拦截（防止 SDCS 等高分漂移串台进 MGSD / RG）
+  { keyword: '猛虎模型', reason: 'bootleg:menghu', safeContains: ['非猛虎模型'] },
+  { keyword: '猛虎彩透', reason: 'bootleg:menghu', safeContains: ['非猛虎彩透'] },
+  {
+    pattern: /(?<![A-Z0-9])(?:RG|HG|MG|PG)\s*放大版/gi,
+    reason: 'bootleg:upscaled_ko',
+    safeContains: ['非放大版'],
+  },
+  {
+    pattern:
+      /(?:(?<=(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)[^\n]{0,40})(?<![A-Z0-9])DDB(?![A-Z0-9])|(?<![A-Z0-9])DDB(?![A-Z0-9])(?=[^\n]{0,40}(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)))/gi,
+    reason: 'bootleg:third_party_ddb',
+    safeContains: ['非DDB', '不是DDB'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])WG\s*(?:拼装|模型|模玩)/gi,
+    reason: 'bootleg:third_party_wg',
+    safeContains: ['非WG拼装', '非WG模型', '非WG模玩'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])MB\s*样式/gi,
+    reason: 'bootleg:mb_style',
+    safeContains: ['非MB样式', '不是MB样式'],
+  },
+  {
+    pattern:
+      /(?:港版[^\n]{0,12}台版[^\n]{0,12}日版|港版[^\n]{0,12}日版[^\n]{0,12}台版|台版[^\n]{0,12}港版[^\n]{0,12}日版|台版[^\n]{0,12}日版[^\n]{0,12}港版|日版[^\n]{0,12}港版[^\n]{0,12}台版|日版[^\n]{0,12}台版[^\n]{0,12}港版)/g,
+    reason: 'bootleg:multi_region_spam',
+  },
+  // 非库内系列硬拦截（防止 SDCS / HCM PRO 等高分漂移串台进库内系列）
   {
     pattern: /(?<![A-Z0-9])SD[\s-]*CS(?![A-Z0-9])/gi,
     reason: 'unsupported_series:sdcs',
     safeContains: ['非SDCS', '不是SDCS'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])HCM[\s-]*PRO(?![A-Z0-9])/gi,
+    reason: 'unsupported_series:hcm_pro',
+    safeContains: ['非HCM PRO', '非HCMPRO', '不是HCM PRO'],
   },
   {
     pattern: /(?<![正成新景精商产藏赠单饰出绝极奖物限])品高(?!达|敢|度|质|级|端|清|配|仿|价)/g,
@@ -310,6 +374,7 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     pattern: /(?<!能天使(?:高达)?|EXIA\s*)修复版/gi,
     reason: 'bootleg:remold',
     safeContains: ['非修复版'],
+    allowOfficialExpansion: (normalized) => isOfficialBandaiRx78V2FixBatch(normalized),
   },
   { keyword: '差价', reason: 'service_link:price_diff' },
   { keyword: '空盒', reason: 'non_body:empty_box' },
@@ -319,6 +384,21 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '水贴',
     reason: 'accessory:decal',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safeContains: [
+      '无水贴',
+      '不含水贴',
+      '不带水贴',
+      '不送水贴',
+      '不赠水贴',
+      '没有水贴',
+      '未含水贴',
+      '未带水贴',
+      '未配水贴',
+      '未送水贴',
+      '无配水贴',
+      '无送水贴',
+      '不配水贴',
+    ],
   },
   {
     keyword: '灯组',
@@ -396,12 +476,30 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safePrefixes: ['含', '带', '附', '送', '赠', '附带', '附赠'],
   },
   {
+    keyword: '替换件',
+    reason: 'non_body:parts',
+    safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
+    safePrefixBridgeRegex: REPLACEMENT_PARTS_SAFE_PREFIX_BRIDGE_REGEX,
+    safeContains: ['非替换件', '无替换件', '不含替换件'],
+    allowOfficialExpansion: (normalized, idx, matchLength) => {
+      const after = normalized.slice(idx + matchLength, idx + matchLength + 4).trim();
+      if (
+        STANDALONE_SUFFIX_PATTERN.test(after) ||
+        PARTS_SPLIT_OR_REPLACEMENT_REGEX.test(normalized)
+      ) {
+        return false;
+      }
+      return /(?:替换手|替换脸|替换表情|替换头雕)/.test(normalized);
+    },
+  },
+  {
     keyword: '配件',
     reason: 'accessory:parts',
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
     allowOfficialExpansion: isOfficialBandaiExpansionParts,
   },
   // 改色 / 板喷 / 定制类
+  { keyword: '异星电镀', reason: 'custom:commission', safeContains: ['非异星电镀'] },
   { keyword: '改色', reason: 'custom:repaint', safeContains: ['非改色'] },
   { keyword: '板喷', reason: 'custom:pre_painted', safeContains: ['非板喷'] },
   { keyword: '钣喷', reason: 'custom:pre_painted', safeContains: ['非钣喷'] },
@@ -595,9 +693,9 @@ function isSafeOccurrence(
     return true;
   }
 
-  // 支架/地台否定表述兜底（覆盖含空格或修饰语的“不送透明支架”“不含专用地台”等；若紧跟“另拍/单拍”等则不豁免）
+  // 支架/地台/水贴否定表述兜底（覆盖含空格或修饰语的“不送透明支架”“不含专用地台”“不含荧光水贴”等；若紧跟“另拍/单拍”等则不豁免）
   if (
-    (rule.keyword === '支架' || rule.keyword === '地台') &&
+    (rule.keyword === '支架' || rule.keyword === '地台' || rule.keyword === '水贴') &&
     idx > 0 &&
     !STANDALONE_SUFFIX_PATTERN.test(
       normalized.slice(idx + matchLength, idx + matchLength + 4).trim(),
@@ -667,6 +765,30 @@ function isDeluxeStandOrBaseBundleExemptionTitle(
     idx = normalized.indexOf(keyword, idx + 2);
   }
   return sawDeluxeBundleExemption;
+}
+
+/**
+ * 判断标题是否仅因“官方万代扩展套组豁免”通过了 L0 配件检查（用于结合底价门禁拦截廉价散件/副厂配件）
+ */
+function isStandaloneOfficialExpansionPartsTitle(
+  normalized: string,
+  options?: OfferFilterOptions,
+): boolean {
+  const partsRule = TITLE_BLACKLIST_RULES.find((r) => r.keyword === '配件');
+  if (!partsRule) return false;
+  let idx = normalized.indexOf('配件');
+  let sawOfficialExpansionExemption = false;
+  while (idx !== -1) {
+    if (
+      !isCoveredBySafeContains(normalized, partsRule, idx, 2) &&
+      !isSafePrefixOccurrence(normalized, partsRule, idx, 2) &&
+      partsRule.allowOfficialExpansion?.(normalized, idx, 2, options)
+    ) {
+      sawOfficialExpansionExemption = true;
+    }
+    idx = normalized.indexOf('配件', idx + 2);
+  }
+  return sawOfficialExpansionExemption;
 }
 
 /**
@@ -822,6 +944,16 @@ export function filterAndDedupeOffers(
     ) {
       rejected.push({ offer, reason: 'accessory:base' });
       continue;
+    }
+    // 廉价扩展配件包（RG/MG/PG/成品线 < 50 元，HG/EG/SD < 15 元）不得借官方扩展套组豁免绕过 accessory:parts
+    if (isStandaloneOfficialExpansionPartsTitle(normalizedTitle, options)) {
+      const minExpansionPriceCents = LOW_PRICE_EXPANSION_GRADE_REGEX.test(normalizedTitle)
+        ? MIN_OFFICIAL_HG_EXPANSION_PARTS_PRICE_CENTS
+        : MIN_OFFICIAL_EXPANSION_PARTS_PRICE_CENTS;
+      if (cnyPriceCents < minExpansionPriceCents) {
+        rejected.push({ offer, reason: 'accessory:parts' });
+        continue;
+      }
     }
 
     const taobaoStableId =
