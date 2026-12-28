@@ -86,17 +86,31 @@ export function formatReleaseDate(releaseDate?: string | null): string {
   if (!trimmed) {
     return '';
   }
-  const match = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?/.exec(trimmed);
+  const match = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:$|T)/.exec(trimmed);
   if (!match) {
     return '';
   }
-  const year = match[1];
+  const yearNum = Number(match[1]);
   const monthNum = Number(match[2]);
-  if (!Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12) {
+  if (!Number.isInteger(yearNum) || !Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12) {
     return '';
   }
+  if (match[3] !== undefined) {
+    const dayNum = Number(match[3]);
+    if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) {
+      return '';
+    }
+    const probe = new Date(Date.UTC(yearNum, monthNum - 1, dayNum));
+    if (
+      probe.getUTCFullYear() !== yearNum ||
+      probe.getUTCMonth() + 1 !== monthNum ||
+      probe.getUTCDate() !== dayNum
+    ) {
+      return '';
+    }
+  }
   const month = String(monthNum).padStart(2, '0');
-  return `${year}年${month}月发售`;
+  return `${match[1]}年${month}月发售`;
 }
 
 export function formatOfficialJpyAmount(

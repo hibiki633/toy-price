@@ -65,6 +65,13 @@
   margin: 8rpx 0;
 }
 
+.release-date-line {
+  font-size: 22rpx;
+  color: #64748b;
+  line-height: 1.4;
+  margin-bottom: 4rpx;
+}
+
 .price-block {
   display: flex;
   flex-direction: column;

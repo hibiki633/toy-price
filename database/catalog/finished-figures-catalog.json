@@ -36,6 +36,7 @@
       }
     },
     "coverUrl": "https://placehold.co/400x400?text=MB+Exia",
+    "releaseDate": "2013-03-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 16500
   },
@@ -229,6 +230,7 @@
     "barcode": "4573102570369",
     "aliases": ["MB能天使R4", "格拉汉姆能天使", "METAL BUILD Exia Repair IV"],
     "coverUrl": "https://placehold.co/400x400?text=MB+Exia+R4",
+    "releaseDate": "2020-07-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 23100
   },
@@ -242,6 +244,7 @@
     "barcode": "4543112895554",
     "aliases": ["MB雪崩能天使", "METAL BUILD Avalanche Exia"],
     "coverUrl": "https://placehold.co/400x400?text=MB+Avalanche+Exia",
+    "releaseDate": "2014-12-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 19800
   },
@@ -255,6 +258,7 @@
     "barcode": "4573102676610",
     "aliases": ["FIX金属元祖周杰伦联名", "GFFMC FIX周杰伦联名元祖高达"],
     "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+JayChou",
+    "releaseDate": "2025-09-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 30800
   },
@@ -267,6 +271,7 @@
     "modelCode": "RX-78-2",
     "aliases": ["FIX金属元祖CLOT联名", "GFFMC FIX CLOT 冠希联名元祖高达"],
     "coverUrl": "https://placehold.co/400x400?text=GFFMC+RX-78-2+CLOT",
+    "releaseDate": "2026-09-01",
     "officialCurrency": "CNY",
     "officialOriginalAmount": 175000,
     "officialPriceCents": 175000
@@ -301,6 +306,7 @@
       "S.H.Figuarts Ultraman Tiga Sky Type"
     ],
     "coverUrl": "https://placehold.co/400x400?text=SHF+Tiga+Sky",
+    "releaseDate": "2026-02-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 9900
   },
@@ -333,6 +339,7 @@
     "barcode": "4573102673206",
     "aliases": ["MR魂强袭自由二式", "MR魂强自二式", "METAL ROBOT SPIRITS Strike Freedom Spec II"],
     "coverUrl": "https://placehold.co/400x400?text=MR+Strike+Freedom+SpecII",
+    "releaseDate": "2025-02-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 19800
   },
@@ -367,6 +374,7 @@
       "names": ["MB强袭自由光翼", "MB强自光之翼", "METAL BUILD Strike Freedom Wings of Light"]
     },
     "coverUrl": "https://placehold.co/400x400?text=MB+SF+Wings+of+Light",
+    "releaseDate": "2016-06-01",
     "officialCurrency": "JPY",
     "officialOriginalAmount": 7700
   },

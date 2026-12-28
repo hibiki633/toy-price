@@ -1,11 +1,12 @@
 import { request } from '../../utils/request';
-import { formatPremiumText, formatYuan } from '../../utils/format';
+import { formatPremiumText, formatReleaseDate, formatYuan } from '../../utils/format';
 import type { PaginatedResponse, ProductSummaryDto, SortOrder } from '../../utils/types';
 
 const HISTORY_KEY = 'toy_price_search_history';
 const PAGE_SIZE = 20;
 
 interface SearchItemView extends ProductSummaryDto {
+  releaseDateText: string;
   lowestPriceText: string;
   premiumText: string;
   isDiscount: boolean;
@@ -109,6 +110,7 @@ Page({
 
       const mapped: SearchItemView[] = res.items.map((item) => ({
         ...item,
+        releaseDateText: formatReleaseDate(item.releaseDate),
         lowestPriceText: formatYuan(item.lowestCnyPriceCents),
         premiumText: formatPremiumText(item.premiumRatePercent),
         isDiscount: (item.premiumRatePercent ?? 0) < 0,

@@ -1,11 +1,17 @@
 import { request } from '../../utils/request';
-import { CATEGORY_LABELS, formatPremiumText, formatYuan } from '../../utils/format';
+import {
+  CATEGORY_LABELS,
+  formatPremiumText,
+  formatReleaseDate,
+  formatYuan,
+} from '../../utils/format';
 import type { PaginatedResponse, ProductSummaryDto } from '../../utils/types';
 
 const PAGE_SIZE = 20;
 
 interface ProductCardView extends ProductSummaryDto {
   categoryLabel: string;
+  releaseDateText: string;
   lowestPriceText: string;
   officialPriceText: string;
   premiumText: string;
@@ -90,6 +96,7 @@ Page({
       const mapped: ProductCardView[] = res.items.map((item) => ({
         ...item,
         categoryLabel: CATEGORY_LABELS[item.category],
+        releaseDateText: formatReleaseDate(item.releaseDate),
         lowestPriceText: formatYuan(item.lowestCnyPriceCents),
         officialPriceText: formatYuan(item.officialPriceCents),
         premiumText: formatPremiumText(item.premiumRatePercent),

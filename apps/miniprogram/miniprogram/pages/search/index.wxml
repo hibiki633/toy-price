@@ -65,7 +65,10 @@
       <image class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
       <view class="info">
         <view class="name">{{item.name}}</view>
-        <view class="muted-text">{{item.brandName}} · {{item.offerCount}} 个平台报价</view>
+        <view class="result-meta muted-text">
+          <text>{{item.brandName}} · {{item.offerCount}} 个平台报价</text>
+          <text wx:if="{{item.releaseDateText}}"> · {{item.releaseDateText}}</text>
+        </view>
         <view class="row-between">
           <text wx:if="{{item.offerCount > 0}}" class="price-text">¥{{item.lowestPriceText}}</text>
           <text wx:else class="no-price">暂无在售报价</text>

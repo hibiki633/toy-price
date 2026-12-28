@@ -32,6 +32,9 @@
           <t-tag size="small" variant="light">{{item.categoryLabel}}</t-tag>
           <text class="muted-text">{{item.offerCount}} 个报价</text>
         </view>
+        <view wx:if="{{item.releaseDateText}}" class="release-date-line muted-text">
+          {{item.releaseDateText}}
+        </view>
         <view class="price-block">
           <view class="price-row">
             <view class="price-main">

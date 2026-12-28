@@ -9,6 +9,7 @@ export const DEFAULT_INITIAL_CATALOG = 'database/catalog/initial-catalog.json';
 export const DEFAULT_FINISHED_CATALOG = 'database/catalog/finished-figures-catalog.json';
 export const DEFAULT_OUTPUT_CATALOG = 'database/catalog/batch1-638-catalog.json';
 export const DEFAULT_OFFICIAL_PRICES_JSON = 'database/catalog/batch1-official-prices.json';
+export const DEFAULT_RELEASE_DATES_JSON = 'database/catalog/batch1-release-dates.json';
 export const DEFAULT_SAMPLES_REPORT = 'outbox/batch1_638_catalog_samples.md';
 export const GDRIVE_OUTBOX_DIR = 'G:/我的云端硬盘/agy-queue/outbox';
 
@@ -911,6 +912,27 @@ export function loadOfficialPricesMap(
   return map;
 }
 
+/** 加载已核实/抓取的 Batch 1 发售日期映射（绝不覆盖基线已有非空 releaseDate） */
+export function loadReleaseDatesMap(
+  rootDir = process.cwd(),
+  releaseDatesPath = DEFAULT_RELEASE_DATES_JSON,
+) {
+  const absPath = resolve(rootDir, releaseDatesPath);
+  if (!existsSync(absPath)) {
+    return new Map();
+  }
+  const payload = JSON.parse(readFileSync(absPath, 'utf8'));
+  const datesObj = payload?.dates && typeof payload.dates === 'object' ? payload.dates : {};
+  const map = new Map();
+  for (const [catalogKey, entry] of Object.entries(datesObj)) {
+    const rawDate = typeof entry === 'string' ? entry : entry?.releaseDate;
+    if (typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
+      map.set(catalogKey, rawDate.trim());
+    }
+  }
+  return map;
+}
+
 /**
  * 构建完整的 Batch 1（638 SKUs）标准化目录对象
  */
@@ -927,6 +949,10 @@ export function buildBatch1Catalog(options = {}) {
   const officialPricesMap = loadOfficialPricesMap(
     rootDir,
     options.officialPricesPath ?? DEFAULT_OFFICIAL_PRICES_JSON,
+  );
+  const releaseDatesMap = loadReleaseDatesMap(
+    rootDir,
+    options.releaseDatesPath ?? DEFAULT_RELEASE_DATES_JSON,
   );
 
   if (exactByCsvLine.size !== 19) {
@@ -1083,6 +1109,9 @@ export function buildBatch1Catalog(options = {}) {
         ? existingTarget.officialPriceCents
         : enrichedOfficialPrice?.officialPriceCents;
 
+    const resolvedReleaseDate =
+      existingTarget?.releaseDate ?? releaseDatesMap.get(catalogKey) ?? undefined;
+
     const item = {
       catalogKey,
       mergeAction: existingTarget ? 'MERGE_UPDATE' : 'INSERT_NEW',
@@ -1124,7 +1153,7 @@ export function buildBatch1Catalog(options = {}) {
       aliases: aliasesV2,
       coverUrl:
         existingTarget?.coverUrl ?? buildPlaceholderCoverUrl(catConfig.lineCode, catalogKey),
-      ...(existingTarget?.releaseDate ? { releaseDate: existingTarget.releaseDate } : {}),
+      ...(resolvedReleaseDate ? { releaseDate: resolvedReleaseDate } : {}),
       ...(resolvedOfficialCurrency ? { officialCurrency: resolvedOfficialCurrency } : {}),
       ...(resolvedOfficialOriginalAmount !== undefined
         ? { officialOriginalAmount: resolvedOfficialOriginalAmount }
@@ -1148,6 +1177,7 @@ export function buildBatch1Catalog(options = {}) {
     const officialPriceCount = catItems.filter(
       (x) => x.officialOriginalAmount !== undefined && x.officialOriginalAmount !== null,
     ).length;
+    const releaseDateCount = catItems.filter((x) => Boolean(x.releaseDate)).length;
     byCategory[cfg.name] = {
       total: catItems.length,
       productLineType: cfg.productLineType,
@@ -1162,6 +1192,8 @@ export function buildBatch1Catalog(options = {}) {
       officialPriceCoveragePercent: Number(
         ((officialPriceCount / catItems.length) * 100).toFixed(1),
       ),
+      releaseDateCount,
+      releaseDateCoveragePercent: Number(((releaseDateCount / catItems.length) * 100).toFixed(1)),
     };
   }
 
@@ -1174,6 +1206,7 @@ export function buildBatch1Catalog(options = {}) {
   const officialPriceCount = items.filter(
     (x) => x.officialOriginalAmount !== undefined && x.officialOriginalAmount !== null,
   ).length;
+  const releaseDateCount = items.filter((x) => Boolean(x.releaseDate)).length;
 
   if (items.length !== 638 || exactOverlapUpdates !== 19 || netNew !== 619) {
     throw new Error(
@@ -1202,6 +1235,8 @@ export function buildBatch1Catalog(options = {}) {
       modelCodeCoveragePercent: Number(((modelCodeCount / items.length) * 100).toFixed(1)),
       officialPriceCount,
       officialPriceCoveragePercent: Number(((officialPriceCount / items.length) * 100).toFixed(1)),
+      releaseDateCount,
+      releaseDateCoveragePercent: Number(((releaseDateCount / items.length) * 100).toFixed(1)),
       byCategory,
     },
     items,
