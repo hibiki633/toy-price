@@ -25,6 +25,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 // 后端 SearchProductsDto 限制 pageSize 最大为 50（MAX_PAGE_SIZE）
 const PRODUCTS_PAGE_SIZE = 50;
 const MAX_PRODUCTS_PAGES = 200;
+/** 抓价巡检拉取目录使用的确定性稳定排序键（createdAt ASC, id ASC，避免 updatedAt 变更打乱 offset 切片） */
+export const CATALOG_FETCH_SORT = 'CREATED_ASC';
 const MAX_KEYWORD_LENGTH = 100;
 const SCALE_TOKEN_REGEX = /(?<!\d)1\s*[/／]\s*(?:144|100|60|72|48|12)(?!\d)/g;
 const SERIAL_PREFIX_TOKEN_REGEX = /(?:^|\s)#\d{1,3}(?=\s|$)/g;
@@ -978,14 +980,14 @@ async function fetchJson(url, init = {}) {
   return unwrapApiResponse(parsed);
 }
 
-async function fetchAllProducts(apiUrl) {
+export async function fetchAllProducts(apiUrl, fetchJsonFn = fetchJson) {
   const allItems = [];
   const seenIds = new Set();
   let page = 1;
 
   while (page <= MAX_PRODUCTS_PAGES) {
-    const url = `${apiUrl}/products?page=${page}&pageSize=${PRODUCTS_PAGE_SIZE}`;
-    const data = await fetchJson(url, { method: 'GET' });
+    const url = `${apiUrl}/products?page=${page}&pageSize=${PRODUCTS_PAGE_SIZE}&sort=${CATALOG_FETCH_SORT}`;
+    const data = await fetchJsonFn(url, { method: 'GET' });
     const items = Array.isArray(data?.items) ? data.items : [];
 
     let added = 0;

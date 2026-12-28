@@ -40,4 +40,6 @@ export enum SortOrder {
   PRICE_ASC = 'PRICE_ASC',
   PRICE_DESC = 'PRICE_DESC',
   DISCOUNT_DESC = 'DISCOUNT_DESC',
+  /** 巡检/目录稳定排序（createdAt ASC, id ASC，不受 updatedAt 与在售报价变动影响） */
+  CREATED_ASC = 'CREATED_ASC',
 }

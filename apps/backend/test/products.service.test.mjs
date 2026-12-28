@@ -35,6 +35,7 @@ function makeProductRecord({
   id,
   name = `商品-${id}`,
   officialPriceCents = 20000,
+  createdAt = new Date('2026-12-01T00:00:00.000Z'),
   updatedAt = new Date('2026-12-20T00:00:00.000Z'),
   listings = [],
 }) {
@@ -48,6 +49,7 @@ function makeProductRecord({
     category: 'GUNDAM',
     coverUrl: `https://example.com/${id}.jpg`,
     officialPriceCents,
+    createdAt,
     updatedAt,
     listings,
   };
@@ -87,6 +89,7 @@ function createTwoStagePrismaMock(allRecords) {
             return {
               id: record.id,
               officialPriceCents: record.officialPriceCents,
+              createdAt: record.createdAt,
               updatedAt: record.updatedAt,
               listings: sliced.map((l) => ({ cnyPriceCents: l.cnyPriceCents })),
             };
@@ -1035,6 +1038,124 @@ describe('ProductsService.search', () => {
       { name: { contains: 'PG12 ' } },
       { name: { endsWith: 'PG12' } },
     ]);
+  });
+
+  it('supports deterministic CREATED_ASC catalog sort unaffected by updatedAt/offer mutations without altering default RELEVANCE or user sorts', async () => {
+    const c1 = new Date('2026-12-01T00:00:00.000Z');
+    const c2 = new Date('2026-12-02T00:00:00.000Z');
+    const c3 = new Date('2026-12-03T00:00:00.000Z');
+
+    const records = [
+      // 故意乱序存放以验证不依赖输入顺序
+      makeProductRecord({
+        id: 'p-c3',
+        createdAt: c3,
+        updatedAt: new Date('2026-12-10T00:00:00.000Z'),
+        listings: [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 15000 }],
+      }),
+      makeProductRecord({
+        id: 'p-c2-b',
+        createdAt: c2,
+        updatedAt: new Date('2026-12-11T00:00:00.000Z'),
+        listings: [],
+      }),
+      makeProductRecord({
+        id: 'p-c1',
+        createdAt: c1,
+        updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+        listings: [],
+      }),
+      makeProductRecord({
+        id: 'p-c2-a',
+        createdAt: c2,
+        updatedAt: new Date('2026-12-12T00:00:00.000Z'),
+        listings: [{ platform: 'PINDUODUO', inStock: true, cnyPriceCents: 25000 }],
+      }),
+    ];
+
+    // 1. 纯函数校验 CREATED_ASC 严格按 createdAt ASC, id ASC，忽略 updatedAt 与在售报价
+    const sortedBefore = sortSearchCandidates(
+      records.map((r) => ({
+        id: r.id,
+        officialPriceCents: r.officialPriceCents,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        lowestCnyPriceCents: r.listings[0]?.cnyPriceCents,
+      })),
+      SortOrder.CREATED_ASC,
+    );
+    assert.deepEqual(
+      sortedBefore.map((c) => c.id),
+      ['p-c1', 'p-c2-a', 'p-c2-b', 'p-c3'],
+    );
+
+    // 2. 分页查询校验：显式传 orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]，且缓存键与 RELEVANCE 隔离
+    assert.notEqual(
+      buildSearchCacheKey({}, 1, 2, SortOrder.CREATED_ASC),
+      buildSearchCacheKey({}, 1, 2, SortOrder.RELEVANCE),
+    );
+
+    const prismaBefore = createTwoStagePrismaMock(records);
+    const serviceBefore = new ProductsService(prismaBefore, createMemoryRedis());
+    const stablePage1Before = await serviceBefore.search({
+      sort: SortOrder.CREATED_ASC,
+      page: 1,
+      pageSize: 2,
+    });
+    const stablePage2Before = await serviceBefore.search({
+      sort: SortOrder.CREATED_ASC,
+      page: 2,
+      pageSize: 2,
+    });
+    assert.deepEqual(prismaBefore.findManyCalls[0].orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
+    assert.deepEqual(
+      [...stablePage1Before.items, ...stablePage2Before.items].map((i) => i.id),
+      ['p-c1', 'p-c2-a', 'p-c2-b', 'p-c3'],
+    );
+
+    // 3. 模拟回填 releaseDate / officialPriceCents 导致部分无报价商品 updatedAt 剧烈跳变并新增在售报价
+    records[1].updatedAt = new Date('2026-12-28T15:00:00.000Z'); // p-c2-b
+    records[2].updatedAt = new Date('2026-12-28T16:00:00.000Z'); // p-c1
+    records[2].listings = [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 19900 }];
+
+    const prismaAfter = createTwoStagePrismaMock(records);
+    const serviceAfter = new ProductsService(prismaAfter, createMemoryRedis());
+    const stablePage1After = await serviceAfter.search({
+      sort: SortOrder.CREATED_ASC,
+      page: 1,
+      pageSize: 2,
+    });
+    const stablePage2After = await serviceAfter.search({
+      sort: SortOrder.CREATED_ASC,
+      page: 2,
+      pageSize: 2,
+    });
+    // CREATED_ASC 分页切片严格不变
+    assert.deepEqual(
+      [...stablePage1After.items, ...stablePage2After.items].map((i) => i.id),
+      ['p-c1', 'p-c2-a', 'p-c2-b', 'p-c3'],
+    );
+
+    // 4. 验证默认查询（小程序首页/搜索页不传 sort，默认 RELEVANCE）与 PRICE_ASC 未受任何副作用影响
+    const prismaDefault = createTwoStagePrismaMock(records);
+    const serviceDefault = new ProductsService(prismaDefault, createMemoryRedis());
+    const defaultRes = await serviceDefault.search({ page: 1, pageSize: 10 });
+    assert.equal(prismaDefault.findManyCalls[0].orderBy, undefined);
+    // 有报价优先（p-c1 最新 updatedAt -> p-c2-a -> p-c3），无报价 p-c2-b 沉底
+    assert.deepEqual(
+      defaultRes.items.map((i) => i.id),
+      ['p-c1', 'p-c2-a', 'p-c3', 'p-c2-b'],
+    );
+
+    const priceAscRes = await serviceDefault.search({
+      sort: SortOrder.PRICE_ASC,
+      page: 1,
+      pageSize: 10,
+    });
+    assert.deepEqual(
+      priceAscRes.items.map((i) => i.id),
+      ['p-c3', 'p-c1', 'p-c2-a', 'p-c2-b'],
+    );
   });
 });
 

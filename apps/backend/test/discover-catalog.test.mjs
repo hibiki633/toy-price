@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { URL } from 'node:url';
+import { SortOrder } from '@toy-price/api-types';
 import {
   OfferClassifyService,
   deriveTaobaoBackfillKeyword,
 } from '../dist/matching/offer-classify.service.js';
+import { ProductsService } from '../dist/products/products.service.js';
 import { buildDiscoverKeyword } from '../dist/snapshots/snapshots.service.js';
 import {
   DIRTY_OFFER_CLEANUP_RULES,
@@ -15,6 +18,7 @@ import {
   runCleanup,
 } from '../../../scripts/clean-misbound-offers-151.mjs';
 import {
+  CATALOG_FETCH_SORT,
   DEFAULT_EMPTY_PAGE_STOP,
   DEFAULT_MAX_PAGES,
   DEFAULT_PAGE_DELAY_MS,
@@ -29,6 +33,7 @@ import {
   buildSearchKeyword,
   classifyMatchBreakdown,
   extractRawOffersFromReport,
+  fetchAllProducts,
   filterRawOffersByPlatform,
   formatByPlatformSummary,
   formatDiscoverRow,
@@ -2239,5 +2244,200 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
     assert.equal(secondApply.matchedListings.length, 0);
     assert.equal(secondApply.deletedCount, 0);
     assert.equal(deleteCalls.length, 1);
+  });
+});
+
+describe('discover-catalog stable pagination sort (CREATED_ASC)', () => {
+  it('appends sort=CREATED_ASC on every paginated /products fetch and deduplicates items', async () => {
+    const requestedUrls = [];
+    const fakeFetchJson = async (url) => {
+      requestedUrls.push(url);
+      if (url.includes('page=1&')) {
+        return {
+          items: [
+            { id: 'rg-1', name: 'RG 1/144 自由高达', series: 'RG' },
+            { id: 'rg-2', name: 'RG 1/144 正义高达', series: 'RG' },
+          ],
+          hasMore: true,
+        };
+      }
+      return {
+        items: [
+          { id: 'rg-2', name: 'RG 1/144 正义高达', series: 'RG' },
+          { id: 'rg-3', name: 'RG 1/144 命运高达', series: 'RG' },
+        ],
+        hasMore: false,
+      };
+    };
+
+    const items = await fetchAllProducts('http://127.0.0.1:3000/api/v1', fakeFetchJson);
+
+    assert.equal(CATALOG_FETCH_SORT, SortOrder.CREATED_ASC);
+    assert.deepEqual(requestedUrls, [
+      'http://127.0.0.1:3000/api/v1/products?page=1&pageSize=50&sort=CREATED_ASC',
+      'http://127.0.0.1:3000/api/v1/products?page=2&pageSize=50&sort=CREATED_ASC',
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ['rg-1', 'rg-2', 'rg-3'],
+    );
+  });
+
+  it('keeps offset slice strictly invariant after releaseDate/officialPrice updatedAt mutations while leaving default RELEVANCE unaffected', async () => {
+    const records = [
+      {
+        id: 'rg-01',
+        name: 'RG 1/144 RX-78-2 高达',
+        series: 'RG',
+        modelCode: 'RX-78-2',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/1.jpg',
+        officialPriceCents: 12500,
+        createdAt: new Date('2026-12-01T00:00:01.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:01.000Z'),
+        listings: [],
+      },
+      {
+        id: 'rg-02',
+        name: 'RG 1/144 自由高达',
+        series: 'RG',
+        modelCode: 'ZGMF-X10A',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/2.jpg',
+        officialPriceCents: 13500,
+        createdAt: new Date('2026-12-01T00:00:02.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:02.000Z'),
+        listings: [],
+      },
+      {
+        id: 'rg-03',
+        name: 'RG 1/144 牛高达',
+        series: 'RG',
+        modelCode: 'RX-93',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/3.jpg',
+        officialPriceCents: 21000,
+        createdAt: new Date('2026-12-01T00:00:03.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:03.000Z'),
+        listings: [],
+      },
+      {
+        id: 'rg-04',
+        name: 'RG 1/144 沙扎比',
+        series: 'RG',
+        modelCode: 'MSN-04',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/4.jpg',
+        officialPriceCents: 22500,
+        createdAt: new Date('2026-12-01T00:00:04.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:04.000Z'),
+        listings: [],
+      },
+      {
+        id: 'rg-05',
+        name: 'RG 1/144 海牛高达',
+        series: 'RG',
+        modelCode: 'RX-93-v2',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/5.jpg',
+        officialPriceCents: 24500,
+        createdAt: new Date('2026-12-01T00:00:05.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:05.000Z'),
+        listings: [],
+      },
+      {
+        id: 'rg-06',
+        name: 'RG 1/144 吉翁号',
+        series: 'RG',
+        modelCode: 'MSN-02',
+        brandId: 'b1',
+        brand: { id: 'b1', nameZh: '万代' },
+        category: 'GUNDAM',
+        coverUrl: 'https://example.com/6.jpg',
+        officialPriceCents: 27500,
+        createdAt: new Date('2026-12-01T00:00:06.000Z'),
+        updatedAt: new Date('2026-12-20T00:00:06.000Z'),
+        listings: [],
+      },
+    ];
+
+    const makeService = () => {
+      const prisma = {
+        toyProduct: {
+          async findMany(args) {
+            if (args.select) {
+              return records.map((r) => ({
+                id: r.id,
+                officialPriceCents: r.officialPriceCents,
+                createdAt: r.createdAt,
+                updatedAt: r.updatedAt,
+                listings: r.listings
+                  .filter((l) => l.inStock)
+                  .sort((a, b) => a.cnyPriceCents - b.cnyPriceCents)
+                  .slice(0, 1)
+                  .map((l) => ({ cnyPriceCents: l.cnyPriceCents })),
+              }));
+            }
+            const idSet = new Set(args.where?.id?.in ?? []);
+            return records.filter((r) => idSet.has(r.id));
+          },
+        },
+      };
+      const redis = {
+        async getJson() {
+          return null;
+        },
+        async setJson() {},
+      };
+      return new ProductsService(prisma, redis);
+    };
+
+    const runPatrolSlice = async () => {
+      const service = makeService();
+      const fetched = await fetchAllProducts('http://127.0.0.1:3000/api/v1', async (url) => {
+        const parsed = new URL(url);
+        return service.search({
+          page: Number(parsed.searchParams.get('page')),
+          pageSize: Number(parsed.searchParams.get('pageSize')),
+          sort: parsed.searchParams.get('sort') || undefined,
+        });
+      });
+      return selectCatalogTargets(fetched, { series: ['RG'], offset: 2, maxSkus: 3 });
+    };
+
+    const beforeSlice = await runPatrolSlice();
+    assert.deepEqual(
+      beforeSlice.targets.map((t) => t.targetProductId),
+      ['rg-03', 'rg-04', 'rg-05'],
+    );
+
+    // 模拟批量回填 releaseDate 触发部分 SKU updatedAt 更新（类似 154 号任务导致 9 款位移）
+    records[0].updatedAt = new Date('2026-12-28T14:00:00.000Z');
+    records[4].updatedAt = new Date('2026-12-28T14:00:05.000Z');
+    records[5].updatedAt = new Date('2026-12-28T14:00:10.000Z');
+    records[5].listings = [{ platform: 'TAOBAO', inStock: true, cnyPriceCents: 26000 }];
+
+    const afterSlice = await runPatrolSlice();
+    assert.deepEqual(
+      afterSlice.targets.map((t) => t.targetProductId),
+      ['rg-03', 'rg-04', 'rg-05'],
+    );
+
+    // 同时确认小程序默认 RELEVANCE 查询不受影响：有报价的 rg-06 置顶，其余按 updatedAt DESC 排列
+    const userDefaultRes = await makeService().search({ page: 1, pageSize: 10 });
+    assert.deepEqual(
+      userDefaultRes.items.map((item) => item.id),
+      ['rg-06', 'rg-05', 'rg-01', 'rg-04', 'rg-03', 'rg-02'],
+    );
   });
 });

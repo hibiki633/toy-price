@@ -292,6 +292,7 @@ type ProductSummaryRecord = Prisma.ToyProductGetPayload<{
 export interface SearchSortCandidate {
   id: string;
   officialPriceCents: number | null;
+  createdAt?: Date;
   updatedAt: Date;
   lowestCnyPriceCents?: number;
 }
@@ -330,12 +331,26 @@ function compareTieBreaker(a: SearchSortCandidate, b: SearchSortCandidate): numb
  * - RELEVANCE：有在售报价者优先，无报价统一沉底；同类内部按 updatedAt 降序、id 字典序升序
  * - PRICE_ASC / PRICE_DESC：有在售最低价者按价格升/降序，无报价统一沉底
  * - DISCOUNT_DESC：按溢价率升序（折扣越大/溢价越低越靠前），无报价或无官方价统一沉底
- * - 主键相等时按 updatedAt 降序、id 字典序升序稳定打破平局
+ * - CREATED_ASC：巡检稳定排序，严格按 createdAt 升序、id 字典序升序（不受 updatedAt 与报价变动影响）
+ * - 其余排序主键相等时按 updatedAt 降序、id 字典序升序稳定打破平局
  */
 export function sortSearchCandidates<T extends SearchSortCandidate>(
   candidates: readonly T[],
   sort: SortOrder,
 ): T[] {
+  if (sort === SortOrder.CREATED_ASC) {
+    return [...candidates].sort((a, b) => {
+      const aCreated = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
+      const bCreated = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
+      if (aCreated !== bCreated) {
+        return aCreated - bCreated;
+      }
+      if (a.id < b.id) return -1;
+      if (a.id > b.id) return 1;
+      return 0;
+    });
+  }
+
   if (sort === SortOrder.DISCOUNT_DESC) {
     return candidates
       .map((candidate) => ({
@@ -458,9 +473,11 @@ export class ProductsService {
 
     const candidates = await this.prisma.toyProduct.findMany({
       where,
+      ...(sort === SortOrder.CREATED_ASC ? { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } : {}),
       select: {
         id: true,
         officialPriceCents: true,
+        createdAt: true,
         updatedAt: true,
         listings: {
           where: inStockListingWhere,
@@ -476,6 +493,7 @@ export class ProductsService {
       candidates.map((candidate) => ({
         id: candidate.id,
         officialPriceCents: candidate.officialPriceCents,
+        createdAt: candidate.createdAt,
         updatedAt: candidate.updatedAt,
         lowestCnyPriceCents: candidate.listings[0]?.cnyPriceCents,
       })),
