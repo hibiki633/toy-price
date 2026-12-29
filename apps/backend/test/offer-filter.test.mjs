@@ -4,6 +4,7 @@ import {
   checkOfferPrice,
   checkOfferTitle,
   filterAndDedupeOffers,
+  isMbCrossboneX3BaseExemptionCandidate,
   normalizeOfferTitle,
 } from '../dist/adapters/offer-filter.js';
 
@@ -811,6 +812,134 @@ describe('offer-filter', () => {
     ];
     for (const safeTitle of safeBandaiTitles) {
       assert.equal(checkOfferTitle(safeTitle), null, `should NOT reject safe title "${safeTitle}"`);
+    }
+  });
+
+  it('covers Task 179 L0 blacklist 10 groups (#23-#32) and X3 base exemption candidate guard (#18)', () => {
+    // 10 组新增 L0 黑名单正向拦截验证
+    const blacklistCases = [
+      // #23: 3D打印（并保留 3D打印白模 -> non_body:unpainted_resin 优先序）
+      ['MB 京宝梵 胸像 3D打印 树脂改件', 'custom:3d_print'],
+      ['3D打印 1/100 高达武装配件包', 'custom:3d_print'],
+      ['兽化二号机 3D打印白模 树脂件', 'non_body:unpainted_resin'],
+      // #24: 单主体
+      ['万代 METAL BUILD mb雪霸单主体 现货', 'incomplete:body_only'],
+      ['万代 METAL BUILD 强袭自由 单主体 无背包', 'incomplete:body_only'],
+      // #25: 仅开盒
+      ['全新仅开盒 万代 METAL BUILD 兰斯洛特 ZERO', 'used:opened'],
+      ['万代 MB 命运高达 仅开盒检查全配', 'used:opened'],
+      // #26: AK（限模型语境）
+      ['AK MB 自由高达 2.0 改件 现货', 'bootleg:third_party_ak'],
+      ['AK MG 1/100 海牛高达 GK 树脂改件', 'bootleg:third_party_ak'],
+      ['AK 强袭自由 重装马甲 配件包', 'bootleg:third_party_ak'],
+      // #27: 爆热模型 / 卡妙（限模型语境）
+      ['爆热模型 1/100 合金骨架 拼装模型', 'bootleg:third_party_baore'],
+      ['现货 卡妙 高达 合金成品 拼装模型', 'bootleg:third_party_baore'],
+      // #28: 育胶造型 / 雄鹰脉冲
+      ['育胶造型 1/100 高达 拼装模型', 'bootleg:third_party_yujiao'],
+      ['雄鹰脉冲 1/100 合金骨架 拼装模型', 'bootleg:third_party_yujiao'],
+      // #29: luckycat / 招财猫玩具
+      ['LuckyCat 招财猫玩具 变形机甲模型', 'bootleg:third_party_luckycat'],
+      ['招财猫玩具 ET-01 合金成品', 'bootleg:third_party_luckycat'],
+      // #30: 迪雷克 / 国创模型
+      ['迪雷克模型 斑鸠 1/144 拼装模型', 'bootleg:third_party_dileike'],
+      ['迪雷克 机甲拼装模型 现货', 'bootleg:third_party_dileike'],
+      ['国创模型 1/100 合金骨架 拼装机甲', 'bootleg:domestic_original'],
+      // #31: 艺模 / 喵之城 / 无 3D 立体拼图
+      ['艺模 金属拼装 立体拼图 强袭自由', 'non_body:metal_puzzle'],
+      ['喵之城 金属手工DIY 立体拼图 模型', 'non_body:metal_puzzle'],
+      ['万代风格 高达 立体拼图 摆件', 'non_body:metal_puzzle'],
+      // #32: 模型工具与耗材 + 限模型工具语境的得力/锋芒/蒙玛特
+      ['模型工具 单刃水口钳 剪钳 高达拼装', 'non_body:model_tool'],
+      ['田宫 渗线液 高达模型 旧化液', 'non_body:model_tool'],
+      ['模型打磨 海绵砂纸 800目 1000目', 'non_body:model_tool'],
+      ['高达模型 补漆笔 马克笔 水性漆 套装', 'non_body:model_tool'],
+      ['司特力 Stedi 高达模型 刻线刀', 'non_body:model_tool'],
+      ['拼酷 Piececool 金属拼装模型', 'non_body:model_tool'],
+      ['得力 模型工具 刻刀 美工刀', 'non_body:model_tool'],
+      ['锋芒 模型工具 单刃剪钳 拼装模型', 'non_body:model_tool'],
+      ['蒙玛特 高达模型 丙烯颜料 漆 套装', 'non_body:model_tool'],
+    ];
+
+    for (const [title, expectedReason] of blacklistCases) {
+      assert.equal(
+        checkOfferTitle(title),
+        expectedReason,
+        `expected ${expectedReason} for "${title}"`,
+      );
+    }
+
+    // 边界保护：安全否定前缀、赠品语境、非模型语境、大林赠品以及严禁盲加的品牌均不得误拦
+    const safeTitles = [
+      '万代 METAL BUILD 京宝梵 非3D打印 原厂正品',
+      '万代 METAL BUILD 雪霸 非单主体 全新现货',
+      '万代 METAL BUILD 强袭自由 不是单主体 全新现货',
+      '万代 METAL BUILD 兰斯洛特 未开盒 非仅开盒 全新现货',
+      '泡泡玛特 盲盒 拆盒未拆袋 确认款',
+      '万代 RG 拂晓高达 AKATSUKI 拼装模型 现货',
+      '万代 1/12 兵人 AK47 步枪 可动人偶 现货',
+      '万代 圣衣神话EX 水瓶座卡妙 黄金圣斗士 正品',
+      '52TOYS 招财猫盲盒 常规款 正品',
+      '万代 MG 1/100 自由高达 2.0 现货 送水贴 大林赠品',
+      '万代 RG 1/144 牛高达 现货 附赠水口钳 送渗线液 赠马克笔',
+      '万代 METAL BUILD 强袭自由 锋芒毕露 现货正品',
+      // 明确禁止盲加进全局黑名单的品牌词
+      '万代 超合金魂 STAR 主题限定 成品',
+      '海洋堂 山口式 轮转科技 EVA 初号机 可动人偶',
+      '萌闪 机动战士 正版授权 现货',
+      'SEGA 景品 初音未来 手办 现货',
+      '布鲁可 积木人 奥特曼 群星版 正品',
+      '千值练 RIOBOT 盖塔1号 合金成品',
+      'MAX FACTORY PLAMAX 拼装模型 正品',
+      'GSC MODEROID 拼装机甲 正品',
+      '奥迪双钻 铠甲勇士 可动人偶 正品',
+    ];
+    for (const safeTitle of safeTitles) {
+      assert.equal(checkOfferTitle(safeTitle), null, `should NOT reject safe title "${safeTitle}"`);
+    }
+
+    // #30: 验证「送大林水贴」绝不会因裸「大林」触发盗版黑名单
+    assert.ok(
+      !checkOfferTitle('万代 MG 1/100 自由高达 2.0 现货 送大林水贴')?.startsWith('bootleg:'),
+    );
+
+    // #24: 验证「不含本体 / 无主体」绝不被 L0 误拦（保留给官方配件包/光翼在 L2 路由），仅精准拦截「单主体」
+    assert.equal(checkOfferTitle('万代 METAL BUILD 光翼配件包 不含本体'), null);
+    assert.equal(checkOfferTitle('万代 METAL BUILD 光翼配件包 无主体'), null);
+
+    // #18: 海盗高达X3 地台豁免候选前置守卫
+    assert.equal(
+      isMbCrossboneX3BaseExemptionCandidate(
+        '万代 魂限定 METAL BUILD MB 海盗高达X3 地台骷髅 日版全新有货',
+        141000,
+      ),
+      true,
+    );
+    assert.equal(
+      isMbCrossboneX3BaseExemptionCandidate(
+        '万代 魂限定 MB海盗高达X3 METAL BUILD 骷髅敢达 UC系地台现货',
+        189900,
+      ),
+      true,
+    );
+    // 显式纯地台 / 低价 < 100 元 / 叠加其他 L0 违规（如散货、仅开盒、3D打印）必须拒绝豁免
+    for (const [title, priceCents] of [
+      ['万代 METAL BUILD 海盗高达X3 单独地台', 141000],
+      ['万代 METAL BUILD 海盗高达X3 仅地台 现货', 141000],
+      ['万代 METAL BUILD 海盗高达X3 单拍地台', 141000],
+      ['万代 METAL BUILD 海盗高达X3 模型地台 底座', 141000],
+      ['万代 METAL BUILD 海盗高达X3 地台 不含本体', 141000],
+      ['万代 METAL BUILD 海盗高达X3 支架地台 现货', 141000],
+      ['万代 METAL BUILD 海盗高达X3 地台骷髅', 9900],
+      ['万代 METAL BUILD 海盗高达X3 地台骷髅 散货 厂货', 25000],
+      ['万代 METAL BUILD 海盗高达X3 地台骷髅 仅开盒', 141000],
+      ['万代 METAL BUILD 海盗高达X3 3D打印 地台', 141000],
+    ]) {
+      assert.equal(
+        isMbCrossboneX3BaseExemptionCandidate(title, priceCents),
+        false,
+        `must NOT exempt X3 base candidate: "${title}" (${priceCents})`,
+      );
     }
   });
 });

@@ -1753,10 +1753,8 @@ describe('discover-catalog dynamic pagination flags, overrides, payload forwardi
         'RG 1/144 RX-0[N] 独角兽高达2号机 报丧女妖·命运女神 ［毁灭模式］Ver.TWC 发光不可动版',
         'RG 独角兽高达2号机 报丧女妖 命运女神 Ver.TWC 发光不可动版',
       ],
-      [
-        'METAL BUILD EVA 初号机 -STORE LIMITED EDITION-',
-        'METAL BUILD EVA 初号机 STORE LIMITED EDITION',
-      ],
+      // 179 #35 取代旧断言：STORE LIMITED EDITION 长尾英文副标现统一剥离
+      ['METAL BUILD EVA 初号机 -STORE LIMITED EDITION-', 'METAL BUILD EVA 初号机'],
     ];
 
     for (const [rawName, expected] of expectedCases) {
@@ -2531,6 +2529,83 @@ describe('discover-catalog stable pagination sort (CREATED_ASC)', () => {
     assert.equal(
       matchesSeriesFilter({ series: 'METAL BUILD', name: 'METAL BUILD 强袭自由高达' }, ['龙鳞']),
       true,
+    );
+  });
+
+  it('keeps Task 179 (#21 & #33-#37) MB keyword cleanup, dedupe, and SOUL_RED/BLUE short aliases in 3-way sync', () => {
+    const cases179 = [
+      // #33: 保留括号内核心版本后缀（周年 / 明镜止水 / 拼凑型 / 限定）
+      ['METAL BUILD DRAGON SCALE 龙神丸(35周年版)', 'METAL BUILD 龙神丸 35周年'],
+      [
+        'METAL BUILD DRAGON SCALE 兰斯洛特·阿尔比昂（20周年纪念版）',
+        'METAL BUILD 兰斯洛特 阿尔比昂 20周年',
+      ],
+      ['METAL BUILD 神高达（明镜止水）', 'METAL BUILD 神高达 明镜止水'],
+      ['METAL BUILD 海盗高达X1(拼凑型)', 'METAL BUILD 海盗高达X1 拼凑型'],
+      ['METAL BUILD 异端高达蓝色机（限定版）', 'METAL BUILD 蓝异端 限定'],
+      // #34: 消除二次重复的 METAL BUILD（7 款）
+      ['METAL BUILD 强袭高达 -METAL BUILD 10th Ver.-', 'METAL BUILD 强袭高达 10周年'],
+      ['METAL BUILD 强袭用空装背包 -METAL BUILD 10th Ver.-', 'METAL BUILD 强袭用空装背包 10周年'],
+      ['METAL BUILD 剑装强袭背包 -METAL BUILD 10th Ver.-', 'METAL BUILD 剑装强袭背包 10周年'],
+      ['METAL BUILD 炮装强袭背包 -METAL BUILD 10th Ver.-', 'METAL BUILD 炮装强袭背包 10周年'],
+      [
+        'METAL BUILD 强袭自由高达[METAL BUILD FESTIVAL 2024]',
+        'METAL BUILD 强袭自由高达 FESTIVAL 2024',
+      ],
+      ['METAL BUILD Hi-ν高达 [METAL BUILD EXPO]', 'METAL BUILD 海牛高达 EXPO'],
+      ['METAL BUILD 超级米加火箭筒发射器 [METAL BUILD EXPO]', 'METAL BUILD 海牛 米加粒子炮 EXPO'],
+      // #35: 清理特殊标点与长尾英文副标
+      ['METAL BUILD 强袭自由高达 光之翼配件套装 [Re:PACKAGE]', 'METAL BUILD 强袭自由 光之翼'],
+      ['METAL BUILD I.W.S.P配件包', 'METAL BUILD IWSP 配件包'],
+      ['METAL BUILD 漆黑强袭高达(Alternative Strike Ver.)', 'METAL BUILD 漆黑强袭高达'],
+      ['METAL BUILD 闪电强袭背包(Alternative Strike Ver.)', 'METAL BUILD 闪电强袭背包'],
+      ['METAL BUILD 异端高达金色机(Alternative Strike Ver.)', 'METAL BUILD 异端高达金色机'],
+      ['METAL BUILD 圣约强袭背包(Alternative Strike Ver.)', 'METAL BUILD 圣约强袭背包'],
+      ['METAL BUILD EVA 初号机 -STORE LIMITED EDITION-', 'METAL BUILD EVA 初号机'],
+      ['METAL BUILD 能天使高达 -STORE LIMITED EDITION-', 'METAL BUILD 能天使高达'],
+      ['METAL BUILD 炮装强袭背包 -STORE LIMITED EDITION-', 'METAL BUILD 炮装强袭背包'],
+      ['METAL BUILD 剑装强袭背包 -STORE LIMITED EDITION-', 'METAL BUILD 剑装强袭背包'],
+      ['METAL BUILD 10周年 TRANS-AM RAISER Full Particle ver.', 'METAL BUILD 10周年 三红 00R'],
+      ['METAL BUILD 异端高达红色机 -PROJECT ASTRAY-', 'METAL BUILD 异端高达红色机'],
+      ['METAL BUILD 异端高达红色机 Red Dragonics', 'METAL BUILD 红异端 红龙'],
+      ['METAL BUILD 异端高达红色机 Ddraig头部配件套装', 'METAL BUILD 红异端 头部配件'],
+      [
+        'METAL BUILD EVA3杆枪套装 30th & the spear Another color',
+        'METAL BUILD EVA3杆枪套装 30周年',
+      ],
+      ['METAL BUILD 强袭自由高达 ver.J', 'METAL BUILD 强袭自由高达'],
+      // #36: 剥离冷门副线前缀（DRAGON SCALE / EX PROJECT），U+2027 转空格，/ 双译名取主译名
+      ['METAL BUILD DRAGON SCALE 兰斯洛特‧阿尔比昂', 'METAL BUILD 兰斯洛特 阿尔比昂'],
+      ['METAL BUILD DRAGON SCALE 贝尔拜恩/维尔宾 (那之国近卫骑士团长式样)', 'METAL BUILD 贝尔拜恩'],
+      ['METAL BUILD EVA零号机/零号机(改)', 'METAL BUILD EVA零号机'],
+      ['METAL BUILD EX PROJECT 斑鸠', 'METAL BUILD 斑鸠'],
+      ['METAL BUILD EX PROJECT 初音未来', 'METAL BUILD 初音未来'],
+      // #37 & #21: 去噪音、雪耀、命运高达(FULL PACKAGE) 消重名、魂蓝 / 魂红简称映射
+      ['METAL BUILD GN马甲 TYPE-K 配件套装', 'METAL BUILD GN装甲 TYPE-K'],
+      ['METAL BUILD 自由高达 CONCEPT 2 SNOW SPARKLE Ver.', 'METAL BUILD 自由高达 雪耀'],
+      ['METAL BUILD 命运高达(FULL PACKAGE)', 'METAL BUILD 命运高达 光翼套装'],
+      ['METAL BUILD 命运高达用光之翼Option Set', 'METAL BUILD 命运高达 光翼'],
+      ['METAL BUILD 命运高达 SOUL RED Ver.', 'METAL BUILD 命运高达 魂红'],
+      ['METAL BUILD 强袭自由高达 SOUL BLUE Ver.', 'METAL BUILD 强袭自由 魂蓝'],
+      ['METAL BUILD 强袭自由高达 SOUL BLUE 光翼', 'METAL BUILD 强袭自由 魂蓝 光翼'],
+    ];
+
+    for (const [name, expectedKeyword] of cases179) {
+      assert.equal(
+        buildSearchKeyword({ name, modelCode: null }),
+        expectedKeyword,
+        `discover: ${name}`,
+      );
+      assert.equal(buildDiscoverKeyword(name, null), expectedKeyword, `snapshots: ${name}`);
+      assert.equal(
+        deriveTaobaoBackfillKeyword({ name, modelCode: null }),
+        expectedKeyword,
+        `backfill: ${name}`,
+      );
+    }
+    assert.notEqual(
+      buildSearchKeyword({ name: 'METAL BUILD 命运高达(FULL PACKAGE)' }),
+      buildSearchKeyword({ name: 'METAL BUILD 命运高达用光之翼Option Set' }),
     );
   });
 });

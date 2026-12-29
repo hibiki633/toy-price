@@ -71,6 +71,36 @@ const CHINESE_EDITION_ORAL_REPLACEMENTS = [
   ],
 ];
 const MB_KEYWORD_ORAL_REPLACEMENTS = [
+  // 179 (#34-#37 & #21): 消除二次重复 METAL BUILD、剥离冷门副线前缀与长尾英文副标、去噪音短词与消重名（三端同步）
+  [/(?<=\S)\s+METAL\s+BUILD(?=\s|$)/gi, ''],
+  [/\bDRAGON\s+SCALE\b/gi, ''],
+  [/\bEX\s+PROJECT\b/gi, ''],
+  [/兰斯洛特[·\s]+阿尔比昂/g, '兰斯洛特 阿尔比昂'],
+  [/贝尔拜恩[\s/]+维尔宾(?:\s+那之国近卫骑士团长式样)?/g, '贝尔拜恩'],
+  [/EVA零号机[\s/]+零号机/gi, 'EVA零号机'],
+  [/强袭自由高达\s+光之翼配件套装\s+Re[\s:]*PACKAGE/gi, '强袭自由 光之翼'],
+  [/\bRe\s*:\s*PACKAGE\b/gi, 'RePACKAGE'],
+  [/\bI\.W\.S\.P\.?\s*配件包/gi, 'IWSP 配件包'],
+  [/\bI\.W\.S\.P\.?/gi, 'IWSP'],
+  [/\bAlternative\s+Strike\b/gi, ''],
+  [/\bSTORE\s+LIMITED(?:\s+EDITION)?\b/gi, ''],
+  [/10周年\s+三红\s+RAISER\s+Full\s+Particle/gi, '10周年 三红 00R'],
+  [/\bFull\s+Particle\b/gi, ''],
+  [/\bPROJECT\s+ASTRAY\b/gi, ''],
+  [/异端高达红色机\s+Red\s+Dragonics/gi, '红异端 红龙'],
+  [/\bRed\s+Dragonics\b/gi, '红龙'],
+  [/异端高达红色机\s+Ddraig头部配件套装/gi, '红异端 头部配件'],
+  [/\bDdraig\b/gi, ''],
+  [/\bthe\s+spear\s+Another\s+color\b/gi, ''],
+  [/\bver\.?\s*J(?=\s|$)/gi, ''],
+  [/自由高达\s+CONCEPT\s+2\s+SNOW\s+SPARKLE(?:\s+Ver\.?)?/gi, '自由高达 雪耀'],
+  [/\bSNOW\s+SPARKLE(?:\s+Ver\.?)?/gi, '雪耀'],
+  [/(?<!海牛\s*)超级米加火箭筒发射器/g, '海牛 米加粒子炮'],
+  [/GN马甲\s+TYPE-K(?:\s+配件套装)?/gi, 'GN装甲 TYPE-K'],
+  [/命运高达\s+SOUL\s+RED(?:\s+Ver\.?)?/gi, '命运高达 魂红'],
+  [/\bSOUL\s+RED(?:\s+Ver\.?)?/gi, '魂红'],
+  [/异端高达蓝色机\s+限定版?/g, '蓝异端 限定'],
+  [/(\d{2})周年(?:纪念)?版/g, '$1周年'],
   [/\bGNT-0000\s+00\s+QAN\s*T\b/gi, '量子型00'],
   [/\bARX-7\s+Arbalest\s+Ver\.?\s*IV\b/gi, 'ARX-7 强弩'],
   [/\bINFINITY\s+Ver\.?(?=\s|$)/gi, ''],
@@ -82,6 +112,7 @@ const MB_KEYWORD_ORAL_REPLACEMENTS = [
   [/00高达七剑型G/gi, '00高达七剑G'],
   [/翔翼型强袭高达/g, '空装强袭高达'],
   [/光翼套装(?=\s|$)/g, '光翼'],
+  [/命运高达\s+FULL\s+PACKAGE/g, '命运高达 光翼套装'],
   // 170 (#17 & #18) + 172 (D): MB 长尾修饰词精简与纯英文/书面词中文化（三端同步）
   [/\bTAMASHII(?:\s+NATIONS?)?\b/gi, ''],
   [/(?:\b20\d{2}\s*)?会场限定/g, ''],
@@ -99,7 +130,7 @@ const MB_KEYWORD_ORAL_REPLACEMENTS = [
   [/突进型装备/g, ''],
   [/EVA专用武装套装/gi, 'EVA 武器包'],
   [/命运高达\s+海涅专用机/g, '命运高达 海涅'],
-  [/命运高达\s+Full\s+Package/gi, '命运高达 光翼'],
+  [/命运高达\s+Full\s+Package/g, '命运高达 光翼'],
   [/命运高达用光之翼\s*Option\s*Set/gi, '命运高达 光翼'],
   [/异端高达红色机用配件\s+POWERED\s+RED\s+150菊一文字/gi, '红异端 猩猩臂'],
   [/战术复合兵装\s*IIL\s+虎彻\s+配件包/gi, '战术复合兵装'],
@@ -109,6 +140,7 @@ const MB_KEYWORD_ORAL_REPLACEMENTS = [
   [/正义女神高达F\s+GN\s+HEAVY\s+WEAPON\s+SET/gi, '正义女神F'],
   [/正义女神高达F型用雪崩装备/g, '正义女神 雪崩'],
   [/强袭自由高达\s+SOUL\s+BLUE(?:\s+Ver\.?)?/gi, '强袭自由 魂蓝'],
+  [/\bSOUL\s+BLUE(?:\s+Ver\.?)?/gi, '魂蓝'],
   [/\bGUNBURRELL\s+STRIKER\b/gi, '炮筒强袭'],
   [/\bM9\s+卡恩兹巴克\s+Ver\.?\s*IV\b/gi, 'M9 卡恩兹巴克'],
   [/正义女神\s+GN\s+HIGH\s+MEGA\s+LAUNCHE(?:R)?/gi, '正义女神'],
@@ -138,9 +170,9 @@ const ROMAN_NUMERAL_MAP = {
   ⅴ: 'v',
 };
 const CORE_PARENTHETICAL_REGEX =
-  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|动画配色|出厂配色|VER\.|式样|样式)/i;
+  /(?:泰坦斯|提坦斯|奥古|(?<![A-Z0-9])GEP(?![A-Z0-9])|赛博配色|星夜涂装|偏光涂层|钛电镀|特殊涂层|透明配色|实色透明|彩透|电镀|涂装|配色|涂层|透明|TRANS-?AM|(?<![A-Z0-9])NT\s*VER|(?<![A-Z0-9])NARRATIVE|剧场版|夜间战斗|最终决战|大鹫|双翼状浮游炮|英格拉姆|Keroro|第[1-6一二三四五六]形态|FULL\s*PACKAGE|DEVISE|动画配色|出厂配色|VER\.|式样|样式|周年|明镜止水|拼凑型|限定)/i;
 const NOISE_PARENTHETICAL_REGEX =
-  /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|限定版|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
+  /^(?:单盒|端盒.*|整盒.*|整端.*|普通版|初版|再版|再贩|PB限定|网络限定版?|仅括号.*|含外甲.*|\d+只|1\s*[/／]\s*\d+|TM)$/i;
 const COMPOUND_MODEL_CODE_REGEX =
   /(?<![A-Z0-9])[A-Z]{2,5}(?:[-/][A-Z0-9]+)+\s*[+＋]\s*[A-Z]{2,5}(?:[-/][A-Z0-9]+)+(?:[×xX]\d+)?(?![A-Z0-9])/gi;
 const STANDALONE_COMBO_MODEL_CODE_REGEX =
@@ -235,6 +267,7 @@ export function sanitizeCliError(raw, maxLength = 120) {
 function normalizeSpecialCharsForKeyword(text) {
   let result = text
     .replace(/[“”‘’"]/g, '')
+    .replace(/\u2027/g, ' ')
     .replace(/武裝/g, '武装')
     .replace(/裝備/g, '装备')
     .replace(/裝/g, '装')

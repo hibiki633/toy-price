@@ -1960,4 +1960,148 @@ describe('OfferClassifyService dynamic per-platform pagination & early-stop', ()
     assert.ok(outlierIds.includes('eva-jp-8'));
     assert.ok(outlierIds.includes('eva-jp-13'));
   });
+
+  it('exempts accessory:base strictly for METAL BUILD Crossbone Gundam X3 candidates and enforces <3x cap end-to-end (179 #18 & #22)', async () => {
+    const products = [
+      {
+        id: 'mb-crossbone-x3',
+        name: 'METAL BUILD 海盗高达X3',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '限定版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+        category: 'GUNDAM',
+        series: 'METAL BUILD',
+        modelCode: 'XM-X3',
+        barcode: null,
+        officialPriceCents: 118038,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+      {
+        id: 'mb-crossbone-x1',
+        name: 'METAL BUILD 海盗高达X1',
+        aliases: {
+          v: 2,
+          brandKey: 'BANDAI',
+          source: { subCategory: '普通版' },
+          gundam: { grade: 'METAL_BUILD' },
+        },
+        category: 'GUNDAM',
+        series: 'METAL BUILD',
+        modelCode: 'XM-X1',
+        barcode: null,
+        officialPriceCents: 108958,
+        brand: { name: 'BANDAI SPIRITS', nameZh: '万代' },
+      },
+    ];
+    const prisma = {
+      toyProduct: {
+        async findMany() {
+          return products;
+        },
+      },
+      platformListing: {
+        async findMany() {
+          return [];
+        },
+      },
+      priceSnapshot: {
+        async findMany() {
+          return [];
+        },
+      },
+    };
+    const redis = {
+      async delByPrefix() {
+        return 0;
+      },
+    };
+    const adapters = {
+      async searchAllRaw() {
+        return [];
+      },
+    };
+    const service = new OfferClassifyService(prisma, redis, adapters);
+
+    const offers = [
+      // #18 放行：178 #3 & #4 高价 X3 含裸「地台」描述（会被常规 L0 判 accessory:base，仅 X3 候选定向豁免）
+      makeOffer({
+        externalItemId: 'x3-base-ok-1410',
+        shopName: 'X3店A',
+        title: '万代 魂限定 METAL BUILD MB 海盗高达X3 地台骷髅 日版全新有货',
+        originalPriceAmount: 141000,
+      }),
+      makeOffer({
+        externalItemId: 'x3-base-ok-1899',
+        shopName: 'X3店B',
+        title: '万代 魂限定 MB海盗高达X3 METAL BUILD 骷髅敢达 UC系地台现货',
+        originalPriceAmount: 189900,
+      }),
+      // #18 继续拦截：显式纯地台 / <100 元 / 其他 L0 原因（散货）/ 非 X3 SKU（海盗 X1）
+      makeOffer({
+        externalItemId: 'x3-pure-base-blocked',
+        shopName: '纯地台店',
+        title: '万代 METAL BUILD 海盗高达X3 单独地台 现货',
+        originalPriceAmount: 141000,
+      }),
+      makeOffer({
+        externalItemId: 'x3-cheap-base-blocked',
+        shopName: '低价地台店',
+        title: '万代 METAL BUILD 海盗高达X3 地台骷髅',
+        originalPriceAmount: 8800,
+      }),
+      makeOffer({
+        externalItemId: 'x3-bulk-blocked',
+        shopName: '散货店',
+        title: '现货正版散货万代 魂限定 METAL BUILD MB 海盗高达X3 地台骷髅',
+        originalPriceAmount: 25000,
+      }),
+      makeOffer({
+        externalItemId: 'x1-base-must-not-exempt',
+        shopName: 'X1店',
+        title: '万代 METAL BUILD 海盗高达X1 地台骷髅 全新现货',
+        originalPriceAmount: 150000,
+      }),
+      // #22 放行：< 3.0x 官价（3400 元 < 1180.38 * 3 = 3541.14 元）放行；¥99,999 仍拦截 price_outlier
+      makeOffer({
+        externalItemId: 'x3-under-3x-ok',
+        shopName: '高价现货店',
+        title: '万代 METAL BUILD 海盗高达X3 全新现货',
+        originalPriceAmount: 340000,
+      }),
+      makeOffer({
+        externalItemId: 'x3-99999-outlier',
+        shopName: '占位天价店',
+        title: '万代 METAL BUILD 海盗高达X3 全新现货',
+        originalPriceAmount: 9999900,
+      }),
+    ];
+
+    const report = await service.classifyOffers(offers, { dryRun: true });
+
+    // 恒等式校验
+    assert.equal(
+      report.matched.length +
+        report.ambiguous.length +
+        report.unmatched.length +
+        report.rejected.length,
+      report.totalInput,
+    );
+
+    const matchedById = new Map(report.matched.map((m) => [m.offer.externalItemId, m]));
+    assert.equal(matchedById.get('x3-base-ok-1410')?.classification.productId, 'mb-crossbone-x3');
+    assert.equal(matchedById.get('x3-base-ok-1899')?.classification.productId, 'mb-crossbone-x3');
+    assert.equal(matchedById.get('x3-under-3x-ok')?.classification.productId, 'mb-crossbone-x3');
+
+    const rejectedById = new Map(report.rejected.map((r) => [r.offer.externalItemId, r.reason]));
+    assert.equal(rejectedById.get('x3-pure-base-blocked'), 'accessory:base');
+    assert.equal(rejectedById.get('x3-cheap-base-blocked'), 'accessory:base');
+    assert.equal(rejectedById.get('x3-bulk-blocked'), 'bootleg:bulk_goods');
+    assert.equal(rejectedById.get('x1-base-must-not-exempt'), 'accessory:base');
+
+    const outlier = report.ambiguous.find((a) => a.offer.externalItemId === 'x3-99999-outlier');
+    assert.equal(outlier?.classification.reason, 'price_outlier');
+  });
 });

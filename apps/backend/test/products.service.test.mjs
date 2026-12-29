@@ -1038,6 +1038,61 @@ describe('ProductsService.search', () => {
       { name: { contains: 'PG12 ' } },
       { name: { endsWith: 'PG12' } },
     ]);
+
+    // Task 179 #21: 小程序搜索「魂蓝 / 魂红 / soul blue / soul red」别名展开（含粘连中文拆分与 modelCode equals 保护）
+    const soulCatalog = [
+      {
+        id: 'mb-sf-soul-blue',
+        name: 'METAL BUILD 强袭自由高达 SOUL BLUE Ver.',
+        series: 'METAL BUILD',
+        modelCode: 'ZGMF-X20A',
+        barcode: null,
+      },
+      {
+        id: 'mb-sf-soul-blue-wings',
+        name: 'METAL BUILD 强袭自由高达 SOUL BLUE 光翼',
+        series: 'METAL BUILD 扩展装备',
+        modelCode: null,
+        barcode: null,
+      },
+      {
+        id: 'mb-destiny-soul-red',
+        name: 'METAL BUILD 命运高达 SOUL RED Ver.',
+        series: 'METAL BUILD',
+        modelCode: 'ZGMF-X42S',
+        barcode: null,
+      },
+      {
+        id: 'mb-sf-std',
+        name: 'METAL BUILD 强袭自由高达',
+        series: 'METAL BUILD',
+        modelCode: 'ZGMF-X20A',
+        barcode: null,
+      },
+    ];
+    for (const [keyword, expectedIds] of [
+      ['魂蓝', ['mb-sf-soul-blue', 'mb-sf-soul-blue-wings']],
+      ['MB 魂蓝', ['mb-sf-soul-blue', 'mb-sf-soul-blue-wings']],
+      ['mb魂蓝', ['mb-sf-soul-blue', 'mb-sf-soul-blue-wings']],
+      ['强袭自由魂蓝', ['mb-sf-soul-blue', 'mb-sf-soul-blue-wings']],
+      ['soul blue', ['mb-sf-soul-blue', 'mb-sf-soul-blue-wings']],
+      ['魂红', ['mb-destiny-soul-red']],
+      ['MB 魂红', ['mb-destiny-soul-red']],
+      ['命运魂红', ['mb-destiny-soul-red']],
+      ['soul red', ['mb-destiny-soul-red']],
+    ]) {
+      const where = buildKeywordWhereClause(keyword);
+      assert.ok(where, `expected where clause for "${keyword}"`);
+      assertModelCodeEqualsOnly(where);
+      const matchedIds = soulCatalog
+        .filter((item) => matchesPrismaWhere(item, where))
+        .map((item) => item.id);
+      assert.deepEqual(matchedIds, expectedIds, `soul alias search mismatch for "${keyword}"`);
+    }
+    assert.deepEqual(tokenizeSearchKeyword('强袭自由魂蓝'), ['强袭自由', '魂蓝']);
+    assert.deepEqual(tokenizeSearchKeyword('命运魂红'), ['命运', '魂红']);
+    assert.ok(expandSearchGradeAliases('魂蓝').includes('SOUL BLUE'));
+    assert.ok(expandSearchGradeAliases('魂红').includes('SOUL RED'));
   });
 
   it('supports deterministic CREATED_ASC catalog sort unaffected by updatedAt/offer mutations without altering default RELEVANCE or user sorts', async () => {

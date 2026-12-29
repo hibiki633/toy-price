@@ -85,7 +85,10 @@ const OFFICIAL_RX78_V2_VERSION_HINT_REGEX =
 const BOOTLEG_HINT_FOR_REMOLD_REGEX =
   /(?:终极修复版|高高|大班|国产|祖国版|翻模|高仿|盗版|龙桃子|模匠魂|猛虎|星辉模玩|铁血科技|四海模型|高师傅|大狗模型|胶友|模核工坊|(?<![A-Z0-9])(?:KO|DDB|SUPA|GL)(?![A-Z0-9]))/i;
 const PURE_OR_THIRD_PARTY_STAND_REGEX =
-  /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖|纯地台|单地台|仅地台|只有地台|地台单卖|透明地台|展示地台|专用地台|发光地台)/;
+  /(?:副厂|通用|第三方|平替|兼容|透明支架|展示支架|展示底座|万向支架|可动支架|专用支架|地台支架|模型支架|高达支架|手办支架|纯支架|单支架|仅支架|只有支架|支架单卖|纯地台|单地台|单独地台|仅地台|单拍地台|单卖地台|只有地台|地台单卖|模型地台|高达地台|手办地台|透明地台|展示地台|专用地台|发光地台)/;
+const EXPLICIT_PURE_BASE_FOR_X3_REGEX =
+  /(?:副厂|通用|第三方|平替|兼容|纯地台|单地台|单独地台|仅地台|单拍地台|单卖地台|只有地台|地台单卖|模型地台|高达地台|手办地台|透明地台|展示地台|专用地台|发光地台|地台支架|不含\s*(?:本体|主体|机体|高达|模型)|(?:无|没|没有)\s*(?:本体|主体))/;
+const MIN_MB_CROSSBONE_X3_BASE_EXEMPTION_PRICE_CENTS = 10_000;
 const OFFICIAL_DELUXE_STAND_BUNDLE_REGEX =
   /(?:支架\s*(?:浮游炮|特效|水贴|地台){1,3}(?:件)?\s*(?:豪华)?(?:版|套装)|浮游炮特效(?:件)?[^\n]{0,8}(?:支架|地台)[^\n]{0,8}(?:豪华|套装)|(?:支架|地台)[^\n]{0,8}浮游炮特效(?:件)?[^\n]{0,8}(?:豪华|套装)|(?:豪华|特效|DX)[^\n]{0,6}(?:支架|地台)(?:版|套装)?|(?:支架|地台)(?:豪华版|特效(?:件)?(?:豪华)?(?:版|套装))|(?:运输台|输送台|三红|彩透|彩色透)[^\n]{0,8}地台(?:版|套装)?)/;
 
@@ -343,14 +346,21 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
   { keyword: '狂模', reason: 'bootleg:metal_puzzle', safeContains: ['非狂模'] },
   { keyword: '金属拼图', reason: 'non_body:metal_puzzle', safeContains: ['非金属拼图'] },
   {
-    pattern: /3D\s*立体(?:手工)?拼图|立体手工拼图/gi,
+    pattern: /(?:3D\s*)?立体(?:手工|金属)?拼图/gi,
     reason: 'non_body:metal_puzzle',
-    safeContains: ['非拼图'],
+    safeContains: ['非拼图', '非立体拼图'],
   },
+  { keyword: '艺模', reason: 'non_body:metal_puzzle', safeContains: ['非艺模'] },
+  { keyword: '喵之城', reason: 'non_body:metal_puzzle', safeContains: ['非喵之城'] },
   {
     pattern: /3D\s*打印白模/gi,
     reason: 'non_body:unpainted_resin',
     safeContains: ['非白模'],
+  },
+  {
+    pattern: /3D\s*打印/gi,
+    reason: 'custom:3d_print',
+    safeContains: ['非3D打印', '非3d打印'],
   },
   { keyword: '金属徽章', reason: 'non_body:badge_merch', safeContains: ['非徽章'] },
   { keyword: '胸针', reason: 'non_body:badge_merch', safeContains: ['非胸针'] },
@@ -422,6 +432,36 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safeContains: ['非MKMC', '不是MKMC'],
   },
   { keyword: '木公开物', reason: 'bootleg:third_party_mugong', safeContains: ['非木公开物'] },
+  // 179 (#26-#30): 第三方品牌与国创模型黑名单补漏（带安全语境边界，严防误伤 AK47 / 水瓶座卡妙 / 赠品水贴）
+  {
+    pattern:
+      /(?<![A-Z0-9])AK(?:\s*(?:MB|MG|RG|HG|PG)(?![A-Z0-9])|(?![A-Z0-9])(?=[^\n]{0,35}(?:马甲|改件|配件包)))/gi,
+    reason: 'bootleg:third_party_ak',
+    safeContains: ['非AK', '不是AK'],
+  },
+  {
+    pattern:
+      /(?:爆热模型|(?<=(?:高达|敢达|拼装|模型|神高达|合金骨架|MB\s*造型|1\s*[/／:：]\s*100)[^\n]{0,25})卡妙|卡妙(?=[^\n]{0,25}(?:高达|敢达|拼装|模型|神高达|合金骨架|MB\s*造型|1\s*[/／:：]\s*100)))/gi,
+    reason: 'bootleg:third_party_baore',
+    safeContains: ['非爆热模型', '非卡妙'],
+  },
+  {
+    pattern:
+      /(?:育胶造型|雄鹰脉冲(?=[^\n]{0,30}(?:拼装|模型|合金骨架|板喷|版喷|脉冲|高达|敢达|1\s*[/／:：]\s*100))|(?<=(?:拼装|模型|合金骨架|板喷|版喷|高达|敢达)[^\n]{0,30})雄鹰脉冲)/gi,
+    reason: 'bootleg:third_party_yujiao',
+    safeContains: ['非育胶造型', '非雄鹰脉冲'],
+  },
+  {
+    pattern: /招财猫玩具|(?<![A-Z0-9])LUCKY\s*CAT(?![A-Z0-9])/gi,
+    reason: 'bootleg:third_party_luckycat',
+    safeContains: ['非招财猫玩具', '非luckycat', '非LUCKYCAT'],
+  },
+  {
+    pattern: /迪雷克(?:模型)?/g,
+    reason: 'bootleg:third_party_dileike',
+    safeContains: ['非迪雷克', '非迪雷克模型'],
+  },
+  { keyword: '国创模型', reason: 'bootleg:domestic_original', safeContains: ['非国创模型'] },
   {
     pattern:
       /(?:(?<=(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)[^\n]{0,40})(?<![A-Z0-9])DDB(?![A-Z0-9])|(?<![A-Z0-9])DDB(?![A-Z0-9])(?=[^\n]{0,40}(?:高达|敢达|GUNDAM|PG|MG(?:EX|SD)?|RG|HG(?:UC|CE|IBO|TWFM)?|MB|METAL|机甲|拼装|模型|特效|羽毛|改件|配件|地台|支架|光翼|飞翼|独角兽|强袭|能天使|牛高达|沙扎比)))/gi,
@@ -605,6 +645,85 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     safePrefixes: ['含', '带', '附', '送', '赠', '配', '附带', '附赠'],
     allowOfficialExpansion: isOfficialBandaiExpansionParts,
   },
+  // 179 (#32): 模型工具与耗材词拦截（保留“送/赠/附赠”赠品安全前缀）
+  {
+    keyword: '水口钳',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非水口钳'],
+  },
+  {
+    keyword: '剪钳',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非剪钳'],
+  },
+  {
+    keyword: '渗线液',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非渗线液'],
+  },
+  {
+    keyword: '海绵砂纸',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非海绵砂纸'],
+  },
+  {
+    keyword: '打磨砂纸',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非打磨砂纸'],
+  },
+  {
+    keyword: '补漆笔',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非补漆笔'],
+  },
+  {
+    keyword: '马克笔',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非马克笔'],
+  },
+  {
+    keyword: '水性漆',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非水性漆'],
+  },
+  {
+    keyword: '司特力',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非司特力'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])STEDI(?![A-Z0-9])/gi,
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非STEDI', '非Stedi'],
+  },
+  {
+    keyword: '拼酷',
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非拼酷'],
+  },
+  {
+    pattern: /(?<![A-Z0-9])PIECECOOL(?![A-Z0-9])/gi,
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+    safeContains: ['非PIECECOOL', '非Piececool'],
+  },
+  {
+    pattern:
+      /(?:得力|锋芒|蒙玛特)(?=[^\n]{0,30}(?:剪钳|水口钳|模型钳|笔刀|镊子|砂纸|渗线|马克笔|颜料|补漆|补色|模型工具|拼装工具))/g,
+    reason: 'non_body:model_tool',
+    safePrefixes: ['送', '赠', '附赠'],
+  },
   // 改色 / 板喷 / 定制类
   { keyword: '异星电镀', reason: 'custom:commission', safeContains: ['非异星电镀'] },
   { keyword: '改色', reason: 'custom:repaint', safeContains: ['非改色'] },
@@ -641,6 +760,11 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '拆检',
     reason: 'used:opened',
     safeContains: ['非拆检', '未拆检', '无拆检', '不是拆检'],
+  },
+  {
+    keyword: '仅开盒',
+    reason: 'used:opened',
+    safeContains: ['非仅开盒', '未开盒'],
   },
   {
     pattern: /(?<![未非无不])(?:已拆封|已开封|拆封过|开封过|仅拆封|仅开封)/g,
@@ -689,6 +813,11 @@ const TITLE_BLACKLIST_RULES: TitleBlacklistRule[] = [
     keyword: '无盒',
     reason: 'incomplete:no_box',
     safeContains: ['非无盒'],
+  },
+  {
+    keyword: '单主体',
+    reason: 'incomplete:body_only',
+    safeContains: ['非单主体', '不是单主体'],
   },
 ];
 
@@ -918,17 +1047,21 @@ function isStandaloneOfficialExpansionPartsTitle(
   return sawOfficialExpansionExemption;
 }
 
-/**
- * 判定标题是否为非本体/盗版/改色/残缺商品（定金/尾款/配件/盗版/改色/补件等）
- * 会逐一检查关键词的所有出现位置，只要存在任一非安全出现即拦截
- */
-export function checkOfferTitle(title: string, options?: OfferFilterOptions): string | null {
+function checkOfferTitleInternal(
+  title: string,
+  options?: OfferFilterOptions,
+  skipBaseKeyword = false,
+): string | null {
   const normalized = normalizeOfferTitle(title);
   if (!normalized) {
     return 'empty_title';
   }
 
   for (const rule of TITLE_BLACKLIST_RULES) {
+    if (skipBaseKeyword && rule.keyword === '地台') {
+      continue;
+    }
+
     if (rule.pattern) {
       const flags = rule.pattern.flags.includes('g')
         ? rule.pattern.flags
@@ -961,6 +1094,54 @@ export function checkOfferTitle(title: string, options?: OfferFilterOptions): st
   }
 
   return null;
+}
+
+/**
+ * 判定标题是否为非本体/盗版/改色/残缺商品（定金/尾款/配件/盗版/改色/补件等）
+ * 会逐一检查关键词的所有出现位置，只要存在任一非安全出现即拦截
+ */
+export function checkOfferTitle(title: string, options?: OfferFilterOptions): string | null {
+  return checkOfferTitleInternal(title, options, false);
+}
+
+/**
+ * 179 (#18): 判断被 L0 拦为 accessory:base 的报价是否具备进入「METAL BUILD 海盗高达X3 专属地台放行」候审的资格：
+ * - 价格必须 >= 100 元且通过常规价格合法性校验；
+ * - 严禁包含显式纯地台/副厂地台/不含本体词，或“地台”紧跟另拍/单拍/单卖、紧前为另/单/仅/纯；
+ * - 除“地台”外不得命中任何其他 L0 黑名单规则（如散货/仅开盒/单主体/3D打印/补件等）；
+ * - 最终仅在 L1-L3 确认唯一命中「METAL BUILD 海盗高达X3」本体且通过价格守卫时才放行，绝不污染其他 SKU。
+ */
+export function isMbCrossboneX3BaseExemptionCandidate(
+  title: string,
+  cnyPriceCents: number,
+  options: OfferFilterOptions = {},
+): boolean {
+  if (
+    !Number.isFinite(cnyPriceCents) ||
+    cnyPriceCents < MIN_MB_CROSSBONE_X3_BASE_EXEMPTION_PRICE_CENTS
+  ) {
+    return false;
+  }
+  if (checkOfferPrice(cnyPriceCents, options) !== null) {
+    return false;
+  }
+  const normalized = normalizeOfferTitle(title);
+  if (!normalized || !normalized.includes('地台')) {
+    return false;
+  }
+  if (EXPLICIT_PURE_BASE_FOR_X3_REGEX.test(normalized)) {
+    return false;
+  }
+  let idx = normalized.indexOf('地台');
+  while (idx !== -1) {
+    const before = normalized.slice(Math.max(0, idx - 2), idx).trimEnd();
+    const after = normalized.slice(idx + 2, idx + 6).trim();
+    if (/[另单仅纯]$/.test(before) || STANDALONE_SUFFIX_PATTERN.test(after)) {
+      return false;
+    }
+    idx = normalized.indexOf('地台', idx + 2);
+  }
+  return checkOfferTitleInternal(normalized, options, true) === null;
 }
 
 /**

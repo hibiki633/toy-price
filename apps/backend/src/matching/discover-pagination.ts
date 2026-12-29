@@ -3,6 +3,7 @@ import { convertToCnyCents } from '@toy-price/shared';
 import {
   buildOfferDedupeKey,
   filterAndDedupeOffers,
+  isMbCrossboneX3BaseExemptionCandidate,
   type OfferFilterOptions,
 } from '../adapters/offer-filter';
 import type {
@@ -22,6 +23,7 @@ import type {
 import {
   applyPriceGuard,
   decide,
+  isMbCrossboneX3Product,
   isSpecialProductSignals,
   parseOfferSignals,
   rankCandidates,
@@ -206,7 +208,40 @@ export function countValidTargetMatches(
   }
 
   const filtered = filterAndDedupeOffers([...accumulatedOffers], ctx.filterOptions);
-  if (filtered.kept.length === 0) {
+  const keptDedupeKeys = new Set<string>(filtered.kept.map((offer) => buildOfferDedupeKey(offer)));
+  const x3BaseExemptOffers: NormalizedOffer[] = [];
+  const x3BaseExemptByKey = new Map<string, { offer: NormalizedOffer; cnyPriceCents: number }>();
+  for (const rej of filtered.rejected) {
+    if (rej.reason !== 'accessory:base') continue;
+    const cnyPriceCents = tryConvertCnyCents(rej.offer);
+    if (
+      !Number.isFinite(cnyPriceCents) ||
+      !isMbCrossboneX3BaseExemptionCandidate(rej.offer.title, cnyPriceCents, ctx.filterOptions)
+    ) {
+      continue;
+    }
+    const offerKey = `${rej.offer.platform}:${rej.offer.externalItemId}`;
+    const signals = parseOfferSignals(rej.offer.title);
+    const categoryCount = ctx.categoryCounts.get(signals.category) ?? 0;
+    const ranked = rankCandidates(signals, ctx.productPool, ctx.policy);
+    const preDecision = decide(offerKey, signals, ranked, 'ok', ctx.policy, categoryCount);
+    const matchedProd =
+      preDecision.confidence === 'MATCHED' && preDecision.productId
+        ? ctx.productById.get(preDecision.productId)
+        : undefined;
+    if (!isMbCrossboneX3Product(matchedProd)) continue;
+    const dedupeKey = buildOfferDedupeKey(rej.offer);
+    if (keptDedupeKeys.has(dedupeKey)) continue;
+    const prev = x3BaseExemptByKey.get(dedupeKey);
+    if (!prev || cnyPriceCents < prev.cnyPriceCents) {
+      x3BaseExemptByKey.set(dedupeKey, { offer: rej.offer, cnyPriceCents });
+    }
+  }
+  for (const entry of x3BaseExemptByKey.values()) {
+    x3BaseExemptOffers.push(entry.offer);
+  }
+  const effectiveKept = [...filtered.kept, ...x3BaseExemptOffers];
+  if (effectiveKept.length === 0) {
     return 0;
   }
 
@@ -221,7 +256,7 @@ export function countValidTargetMatches(
   const batchPricesByProductPlatform = new Map<string, number[]>();
   const batchPricesByProduct = new Map<string, number[]>();
 
-  for (const offer of filtered.kept) {
+  for (const offer of effectiveKept) {
     const cnyPriceCents = convertToCnyCents(
       offer.originalPriceAmount,
       offer.currency as CurrencyCode,

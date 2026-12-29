@@ -78,7 +78,7 @@ export const GRADE_PATTERNS: ReadonlyArray<{ grade: Grade; regex: RegExp }> = [
   },
   {
     grade: 'METAL_BUILD',
-    regex: /METAL\s*BUILD|DRAGON\s*SCALE|龙鳞|(?<![A-Z])MB(?![A-Z])/gi,
+    regex: /(?:MB\s*)?METAL\s*BUILD|DRAGON\s*SCALE|龙鳞|(?<![A-Z])MB(?![A-Z])/gi,
   },
   {
     grade: 'METAL_STRUCTURE',
@@ -314,7 +314,7 @@ export const GUNDAM_VERSION_PATTERNS: ReadonlyArray<{ version: string; regex: Re
   {
     version: 'Ver.1.5',
     regex:
-      /(?<![A-Z0-9])VER\.?\s*1\.5(?![0-9.])|(?<![0-9.])1\.5(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z]))/gi,
+      /(?<![A-Z0-9])VER\.?\s*1\.5(?![0-9.])|(?<![0-9.])1\.5(?![0-9.]|\s*(?:CM|MM|M|KG|ML|米|厘米|毫米|克|斤|寸)(?![A-Z])|\s*(?:高|敢)达|\s*GUNDAM(?![A-Z]))/gi,
   },
   {
     version: 'Ver.1.0',
@@ -478,6 +478,15 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'PATCHWORK',
     patterns: [/拼凑型/g, /复活的海贼/g, /(?<![A-Z0-9])PATCHWORK(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'X1_KAI',
+    patterns: [
+      /(?:海盗\s*(?:(?:高|敢)达)?\s*)?(?<![A-Z0-9])X-?1\s*改/gi,
+      /骷髅之心/g,
+      /(?<![A-Z0-9])XM-?X-?1\s*KAI(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])SKULL\s*HEART(?![A-Z0-9])/gi,
+    ],
   },
   {
     key: 'SECOND_REVISE',
@@ -697,6 +706,7 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     key: 'FIN_FUNNEL_EFFECT_SET',
     patterns: [
       /支架\s*浮游炮特效(?:件)?(?:豪华)?(?:版|套装)?/g,
+      /翼状浮游炮特效(?:件)?(?:豪华版|套装)?/g,
       /浮游炮特效(?:件)?(?:豪华版|套装)/g,
     ],
   },
@@ -752,8 +762,12 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
     ],
   },
   {
+    key: 'OOTORI_PACK',
+    patterns: [/凤装(?:强袭)?背包/g],
+  },
+  {
     key: 'OOTORI',
-    patterns: [/凤装(?:备|强袭(?:背包)?)?/g, /(?<![A-Z0-9])OOTORI(?![A-Z0-9])/gi],
+    patterns: [/凤装(?:备|强袭)?/g, /(?<![A-Z0-9])OOTORI(?![A-Z0-9])/gi],
   },
   {
     key: 'PROTO_XN',
@@ -824,6 +838,7 @@ export const GUNDAM_VARIANT_PATTERNS: readonly AliasCanonicalEntry[] = [
       'LAUNCHER_PACK',
       'SWORD_PACK',
       'AILE_PACK',
+      'OOTORI_PACK',
       'OOTORI',
       'PROTO_XN',
       'POWERED_RED',
@@ -1073,16 +1088,24 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'SOUL_BLUE',
-    patterns: [/(?<![A-Z0-9])SOUL\s*BLUE(?![A-Z0-9])/gi, /魂蓝(?:版|配色)?/g],
+    patterns: [
+      /(?<![A-Z0-9])SOUL\s*BLUE(?![A-Z0-9])/gi,
+      /魂蓝(?:版|配色)?/g,
+      /灵魂\s*蓝(?:版|配色)?/g,
+    ],
   },
   {
     key: 'SOUL_RED',
-    patterns: [/(?<![A-Z0-9])SOUL\s*RED(?![A-Z0-9])/gi, /魂红(?:版|配色)?/g],
+    patterns: [
+      /(?<![A-Z0-9])SOUL\s*RED(?![A-Z0-9])/gi,
+      /魂红(?:版|配色)?/g,
+      /灵魂\s*红(?:版|配色)?/g,
+    ],
   },
   {
     key: 'SOUL_TRUNCATED',
     patterns: [
-      /(?:(?<=(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)[^\n]{0,20})灵魂(?!红|蓝)|灵魂(?!红|蓝)(?=[^\n]{0,20}(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)))/gi,
+      /(?:(?<=(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)[^\n]{0,20})灵魂(?!\s*(?:红|蓝))|灵魂(?!\s*(?:红|蓝))(?=[^\n]{0,20}(?:命运|强袭自由|DESTINY|STRIKE\s*FREEDOM)))/gi,
     ],
   },
   {
@@ -1185,6 +1208,10 @@ export const GUNDAM_COLLAB_PATTERNS: readonly AliasCanonicalEntry[] = [
   {
     key: 'HYPER_MODE',
     patterns: [/超级模式/g, /明镜止水/g, /(?<![A-Z0-9])HYPER\s*MODE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'WHITE_TREASURE',
+    patterns: [/白色秘宝/g],
   },
   {
     key: 'ORIGINAL_COLOR',
@@ -1379,6 +1406,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'FREEDOM',
     patterns: [
+      /雪耀(?:自由)?(?:(?:高|敢)达)?/g,
       /(?<!突击|强袭|非凡|飞升)自由\s*(?:高|敢)达/g,
       /(?:MG|RG|MGSD)自由/gi,
       /(?<!突击|强袭|非凡|飞升)自由\s*2\.0/g,
@@ -1461,7 +1489,7 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
     patterns: [
       /阳电子炮\s*背包/g,
       /(?<=(?:异端|强袭|ASTRAY|STRIKE)[^\n]{0,20})阳电子炮(?=(?:[^\n]{0,16}(?:配件包|背包))?)/gi,
-      /(?<![A-Z0-9])LOENGRAUN\s*LAUNCHER(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])(?:LOHENGRIN|LOENGRAUN)\s*LAUNCHER(?![A-Z0-9])/gi,
     ],
   },
   {
@@ -1696,10 +1724,29 @@ export const GUNDAM_MS_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   {
     key: 'GOD_GUNDAM',
     patterns: [
+      /(?<![死邪雷战火魔龙女])神\s*[&＆]\s*(?:MB\s*)?神(?:(?:高|敢)达)?\s*(?:二式|2式|贰)?/gi,
+      /(?<![死邪雷战火魔龙女])神(?:(?:高|敢)达)?\s*(?:二式|2式|贰)/g,
       /(?<![死邪雷战火魔龙女])神(?:高|敢)达/g,
       /GOD\s*GUNDAM/gi,
       /BURNING\s*GUNDAM/gi,
       /(?<![A-Z0-9])GF13-017NJII(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'GUNDAM_1_5',
+    patterns: [
+      /(?<![0-9.])1\.5\s*(?:高|敢)达/g,
+      /(?<![A-Z0-9])1\.5\s*GUNDAM(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])CB-001\.5(?![A-Z0-9])/gi,
+    ],
+  },
+  {
+    key: 'KAMPFER',
+    patterns: [
+      /京宝[梵凡]/g,
+      /鸡煲饭/g,
+      /(?<![A-Z0-9])KAMPFER(?![A-Z0-9])/gi,
+      /(?<![A-Z0-9])MS-?18E(?![A-Z0-9])/gi,
     ],
   },
   {
@@ -2140,7 +2187,23 @@ export const JAPANESE_ROBOT_ALIAS_CANONICAL: readonly AliasCanonicalEntry[] = [
   },
   {
     key: 'CODE_GEASS_GUREN',
-    patterns: [/红莲圣天八极式/g, /红莲二式/g, /(?<![A-Z0-9])GUREN(?![A-Z0-9])/gi],
+    patterns: [/红莲圣天八[极级]式/g, /红莲二式/g, /(?<![A-Z0-9])GUREN(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'CODE_GEASS_JUCHITIAN',
+    patterns: [/鞠炽天/g],
+  },
+  {
+    key: 'DUNBINE_SIRBINE',
+    patterns: [/雪霸/g, /(?<![A-Z0-9])SIRBINE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'DUNBINE_VELBINE',
+    patterns: [/贝尔拜[恩因]/g, /维尔宾/g, /(?<![A-Z0-9])VELBINE(?![A-Z0-9])/gi],
+  },
+  {
+    key: 'NIRVASH_TYPE_ZERO',
+    patterns: [/尼[尔瓦]{2}修/g, /(?<![A-Z0-9])NIRVASH(?![A-Z0-9])/gi],
   },
   {
     key: 'MACROSS_VF1',
@@ -2561,6 +2624,7 @@ export const EXPANSION_VARIANT_KEYS: ReadonlySet<string> = new Set([
   'LAUNCHER_PACK',
   'SWORD_PACK',
   'AILE_PACK',
+  'OOTORI_PACK',
   'PROTO_XN',
   'POWERED_RED',
 ]);
@@ -2615,6 +2679,13 @@ export const BARE_MS_SHORT_NAME_PATTERNS: readonly AliasCanonicalEntry[] = [
   { key: 'ZZ_GUNDAM', patterns: [/(?<![A-Z0-9])ZZ(?:高|敢)达/gi] },
   { key: 'OO_QANT', patterns: [/量子型\s*00/gi] },
   { key: 'OO_RAISER', patterns: [/00强化模组/g, /双零强化/g, /(?<![A-Z0-9])00R(?![A-Z0-9])/gi] },
+  { key: 'CODE_GEASS_JUCHITIAN', patterns: [/鞠炽天/g] },
+  { key: 'CODE_GEASS_LANCELOT', patterns: [/兰斯洛特/g] },
+  { key: 'CODE_GEASS_GUREN', patterns: [/红莲圣天八[极级]式/g] },
+  { key: 'DUNBINE_SIRBINE', patterns: [/雪霸/g] },
+  { key: 'DUNBINE_VELBINE', patterns: [/贝尔拜[恩因]/g, /维尔宾/g] },
+  { key: 'RYUJINMARU', patterns: [/龙神丸/g] },
+  { key: 'RYUOMARU', patterns: [/龙王丸/g] },
 ];
 
 /** 高达/成品各线别本体最低合理价下限（人民币分，无官方价与历史中位数时防单条定金/假货漏网） */
@@ -2763,4 +2834,5 @@ export const MODEL_CODE_FALSE_POSITIVES: ReadonlySet<string> = new Set([
   'HI-V',
   'HI-NU',
   'SIDE-F',
+  'EMA-06',
 ]);

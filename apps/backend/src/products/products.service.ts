@@ -77,6 +77,9 @@ const GLUED_GRADE_CJK_REGEX = new RegExp(`^(${KNOWN_GRADE_PATTERN})([\\u4e00-\\u
 /** 粘连的「中文 + 线别」正则（如 自由rg、空我shf） */
 const GLUED_CJK_GRADE_REGEX = new RegExp(`^([\\u4e00-\\u9fff]+)(${KNOWN_GRADE_PATTERN})$`, 'i');
 
+/** 粘连的「中文机体 + 魂蓝/魂红」正则（如 强袭自由魂蓝、命运魂红） */
+const GLUED_CJK_SOUL_COLOR_REGEX = /^([\u4e00-\u9fff]+)(魂蓝|魂红)$/;
+
 /** 多词品类俗称短语边界匹配正则（按长度降序，保持 dragon scale / ver. a.n.i.m.e. / soul of chogokin 等整体不被空格切碎） */
 const MULTI_WORD_ALIAS_SCAN_REGEX = new RegExp(
   SEARCH_MULTI_WORD_ALIASES.map((phrase) => {
@@ -125,6 +128,12 @@ function splitSingleRawSearchToken(part: string): string[] {
   if (cjkGradeMatch) {
     const [, cjkPart, grade] = cjkGradeMatch;
     return [cjkPart, grade];
+  }
+
+  const cjkSoulColorMatch = GLUED_CJK_SOUL_COLOR_REGEX.exec(part);
+  if (cjkSoulColorMatch) {
+    const [, cjkPart, soulColor] = cjkSoulColorMatch;
+    return [cjkPart, soulColor];
   }
 
   return [part];

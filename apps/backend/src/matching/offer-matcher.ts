@@ -98,6 +98,7 @@ export function normalizeGundamSemantics(text: string): string {
     .replace(/(?<![A-Z0-9])H-I([VνΝ])(?![A-Z0-9])/gi, 'Hi-$1')
     .replace(/(?<![A-Z0-9])EIXA(?![A-Z0-9])/gi, 'EXIA')
     .replace(/(?:蜜纳|米娜|密纳|密娜|迷娜)/g, '蜜娜')
+    .replace(/红莲圣天八级式/g, '红莲圣天八极式')
     .replace(/(?<![A-Z0-9])I\.?W\.?S\.?P\.?(?![A-Z0-9])/gi, 'I.W.S.P');
 }
 
@@ -341,6 +342,7 @@ const MB_REDUNDANT_EVENT_COLLAB_KEYS: ReadonlySet<string> = new Set([
   'CLIMAX_BATTLE',
   'FULL_PARTICLE',
   'RE_PACKAGE',
+  'HYPER_MODE',
 ]);
 const EVA_CONTEXT_REGEX = /(?<![A-Z0-9])EVA(?:NGELION)?(?![A-Z])|福音战士|天鹰战士/i;
 const EVA_WEAPON_PACK_REGEX = /(?:专用)?(?:武装套装|武器配件包|武器包|武装包|武器套装)/;
@@ -385,7 +387,12 @@ const MB_00R_2011_EXPLICIT_HINT_REGEX =
   /(?<!\d)2011(?!\d)|初版|老版|(?<![A-Z0-9])TAMASHII(?![A-Z0-9])/i;
 const MB_METAL_TOKEN_REGEX = /(?<![A-Z])METAL(?![A-Z])/i;
 const MB_MBBUILD_TOKEN_REGEX = /(?<![A-Z])MBBUILD(?![A-Z])/i;
-const MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX = /(?:背包|配件包|SNIPER\s*PACK|LOENGRAUN\s*LAUNCHER)/i;
+const MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX =
+  /(?:背包|配件包|SNIPER\s*PACK|(?:LOHENGRIN|LOENGRAUN)\s*LAUNCHER)/i;
+const MB_ASTRAY_DUAL_PACK_BUNDLE_GUARD_REGEX =
+  /(?:(?<!不含|不带|没有|无|没)\s*本体|打包|合售|双机)/;
+const MB_ASTRAY_DUAL_HOST_PAIR_REGEX =
+  /(?:强袭(?:(?:高|敢)达)?|STRIKE|GAT-X105|(?:红|蓝|金)(?:色)?异端(?:(?:高|敢)达)?(?:二型\s*R|2R|改)?|异端(?:(?:高|敢)达)?(?:红|蓝|金)色机(?:二型\s*R|2R|改)?|ASTRAY)\s*[+＋、]\s*(?:强袭(?:(?:高|敢)达)?|STRIKE|GAT-X105|(?:红|蓝|金)(?:色)?异端(?:(?:高|敢)达)?(?:二型\s*R|2R|改)?|异端(?:(?:高|敢)达)?(?:红|蓝|金)色机(?:二型\s*R|2R|改)?|ASTRAY)/i;
 const MB_ASTRAY_DUAL_PACK_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   'STRIKE',
   'BLUE_FRAME',
@@ -393,6 +400,15 @@ const MB_ASTRAY_DUAL_PACK_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   'RED_FRAME_KAI',
   'GOLD_FRAME',
 ]);
+const OOTORI_PACK_STANDALONE_REGEX = /凤装(?:强袭)?背包/;
+const RG_HINU_MEGA_BAZOOKA_REGEX =
+  /超(?:绝|级)?米加(?:粒子炮|发射器|火箭[炮筒](?:发射器)?)|火箭炮|巨型巴祖卡|HYPER\s*MEGA\s*BAZOOKA/i;
+const RG_HINU_FIN_FUNNEL_EFFECT_REGEX = /(?:翼状)?浮游炮特效(?:件)?/;
+const MB_PROVIDENCE_CLIMAX_HINT_REGEX =
+  /(?<![非无不])(?:2025\s*年?\s*(?:会场(?:限定)?|魂展|抽选版?)|抽选版)/i;
+const LANCELOT_ZERO_HINT_REGEX = /(?:(?<![A-Z0-9])ZERO(?![A-Z0-9])|零式)/i;
+const EXPLICIT_SPEC_II_ENGLISH_REGEX = /(?<![A-Z0-9])SPEC\s*(?:II|2)(?![A-Z0-9]|\.\d)/i;
+const SKU_SHIPPING_CODE_FALSE_POSITIVE_REGEX = /^EMA-\d{1,3}$/;
 const STRIKE_SKYGRASPER_FAMILY_CODES: ReadonlySet<string> = new Set([
   'MBF-02',
   'GAT-X105',
@@ -407,6 +423,12 @@ function isExpansionVariantKey(variantKey: string | null | undefined): boolean {
 
 function detectStandaloneAccessory(normalized: string): boolean {
   if (STANDALONE_ACCESSORY_EXPLICIT_REGEX.test(normalized)) {
+    return true;
+  }
+  if (
+    OOTORI_PACK_STANDALONE_REGEX.test(normalized) &&
+    !BODY_INCLUDED_WITH_PARTS_REGEX.test(normalized)
+  ) {
     return true;
   }
   if (
@@ -586,7 +608,8 @@ export function parseGundamSignals(title: string): GundamSignals {
   gradeWork = negatedPguResult.masked;
 
   const uniqueVersions = uniqueOrdered(versions);
-  let version: string | null = uniqueVersions[0] ?? null;
+  let resolvedVersions = uniqueVersions;
+  let version: string | null = resolvedVersions[0] ?? null;
   // 仅对 RX-78-2 / 元祖 语境下的 PGU 默认推导 Ver.2.0（区分 PG 1.0 与 PGU 2.0，避免误伤 PGU ν高达 LED 等无 1.0 对照的商品）
   if (
     !version &&
@@ -822,6 +845,7 @@ export function parseGundamSignals(title: string): GundamSignals {
     const token = codeMatch[1];
     if (
       MODEL_CODE_FALSE_POSITIVES.has(token) ||
+      SKU_SHIPPING_CODE_FALSE_POSITIVE_REGEX.test(token) ||
       /^VER-/.test(token) ||
       /^(?:PG|MG|MGEX|MGSD|RG|HG|HGUC|HGCE|HGIBO|HGTWFM|FM|EG|SD|RE|MB|SHF|GFFMC)\d{0,2}-/.test(
         token,
@@ -972,11 +996,14 @@ export function parseGundamSignals(title: string): GundamSignals {
   if (resolvedAliases.includes('CALETVWLCH') && resolvedAliases.includes('STRIKE')) {
     resolvedAliases = resolvedAliases.filter((key) => key !== 'STRIKE');
   }
-  // 172 (#4): MB 官方双机通用配件包（狙击手背包 / 阳电子炮背包）在明确背包/配件包语境下豁免双机 multi_model 冲突
+  // 172 (#4) + 179 (#2): MB 官方双机通用配件包（狙击手背包 / 阳电子炮背包）在明确背包/配件包语境下豁免双机 multi_model 冲突；
+  // 命中「本体|打包|合售|双机」或双机体「+ / 、」负向守卫时拒绝豁免以防合售混入纯配件包
   if (
     uniqueGrades.includes('METAL_BUILD') &&
     (resolvedAliases.includes('SNIPER_PACK') || resolvedAliases.includes('POSITRON_CANNON_PACK')) &&
-    MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX.test(normalized)
+    MB_ASTRAY_DUAL_PACK_CONTEXT_REGEX.test(normalized) &&
+    !MB_ASTRAY_DUAL_PACK_BUNDLE_GUARD_REGEX.test(normalized) &&
+    !MB_ASTRAY_DUAL_HOST_PAIR_REGEX.test(normalized)
   ) {
     const packKey = resolvedAliases.includes('SNIPER_PACK')
       ? 'SNIPER_PACK'
@@ -1023,7 +1050,76 @@ export function parseGundamSignals(title: string): GundamSignals {
       resolvedAliases = resolvedAliases.filter((key) => key !== 'NU_GUNDAM');
     }
   }
+  // 179 (#9): 高达语境下「全刃式 / Full Saber」专属归口量子型00（OO_QANT），解除省略 00Q 时的 missing_strong_evidence 误杀
+  if (
+    resolvedAliases.length === 0 &&
+    variantKey !== null &&
+    variantKey.split('+').includes('FULL_SABER') &&
+    (uniqueGrades.length > 0 || /高达|敢达|00V|00Q|GUNDAM/i.test(normalized))
+  ) {
+    resolvedAliases = ['OO_QANT'];
+  }
   const uniqueAliases = uniqueOrdered(resolvedAliases);
+
+  // 179 (#1): RG 海牛超绝米加粒子炮/火箭炮武器包 vs 翼状浮游炮特效件双向硬隔离（同时兼容两者合一的双套装 L1798）
+  if (uniqueGrades.includes('RG') && uniqueAliases.includes('HI_NU')) {
+    const hasMegaBazooka = RG_HINU_MEGA_BAZOOKA_REGEX.test(normalized);
+    const hasFinFunnelEffect = RG_HINU_FIN_FUNNEL_EFFECT_REGEX.test(normalized);
+    if (hasMegaBazooka || hasFinFunnelEffect) {
+      const nextVars = (variantKey ? variantKey.split('+') : []).filter(
+        (part) => part !== 'EXPANSION_PACK',
+      );
+      if (hasMegaBazooka && !nextVars.includes('HYPER_MEGA_BAZOOKA')) {
+        nextVars.push('HYPER_MEGA_BAZOOKA');
+      }
+      if (hasFinFunnelEffect && !nextVars.includes('FIN_FUNNEL_EFFECT_SET')) {
+        nextVars.push('FIN_FUNNEL_EFFECT_SET');
+      }
+      variantKey = uniqueOrdered(nextVars).sort().join('+');
+    }
+  }
+
+  // 179 (#6 & #12): MB 神意高达 2025 会场限定 / 抽选版归口 CLIMAX BATTLE Ver.，与初版普通神意双向硬隔离
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.includes('PROVIDENCE') &&
+    MB_PROVIDENCE_CLIMAX_HINT_REGEX.test(normalized)
+  ) {
+    const cParts = (collabKey ? collabKey.split('+') : []).filter(
+      (part) => part !== 'EVENT_EXCLUSIVE',
+    );
+    if (!cParts.includes('CLIMAX_BATTLE')) {
+      cParts.push('CLIMAX_BATTLE');
+    }
+    collabKey = uniqueOrdered(cParts).sort().join('+');
+  }
+
+  // 179 (#7): MB 神高达二式 / 2式 归口 L2868「神高达&神高达贰(Second)」，豁免通用 SPEC_II 否决（不影响 SEED Spec II 与明镜止水隔离）
+  if (
+    uniqueGrades.includes('METAL_BUILD') &&
+    uniqueAliases.length === 1 &&
+    uniqueAliases[0] === 'GOD_GUNDAM' &&
+    !EXPLICIT_SPEC_II_ENGLISH_REGEX.test(normalized)
+  ) {
+    if (resolvedVersions.includes('Spec II')) {
+      resolvedVersions = resolvedVersions.filter((v) => v !== 'Spec II');
+      version = resolvedVersions[0] ?? null;
+    }
+    if (variantKey !== null && variantKey.split('+').includes('SPEC_II')) {
+      const remaining = variantKey.split('+').filter((part) => part !== 'SPEC_II');
+      variantKey = remaining.length > 0 ? remaining.sort().join('+') : null;
+    }
+  }
+
+  // 179 (#16): 兰斯洛特·阿尔比昂 ZERO / 零式 独立变体键，与普通版及 20 周年版双向硬隔离
+  if (uniqueAliases.includes('CODE_GEASS_LANCELOT') && LANCELOT_ZERO_HINT_REGEX.test(normalized)) {
+    const vParts = variantKey ? variantKey.split('+') : [];
+    if (!vParts.includes('LANCELOT_ZERO')) {
+      variantKey = uniqueOrdered([...vParts, 'LANCELOT_ZERO'])
+        .sort()
+        .join('+');
+    }
+  }
 
   // 170 (#12): HWS 语义即重装武器系统，剥离冗余 HEAVY_ARMOR 避免 EXPANSION_PACK+HEAVY_ARMOR+HWS 触发 variant_mismatch
   if (variantKey !== null) {
@@ -1339,7 +1435,7 @@ export function parseGundamSignals(title: string): GundamSignals {
   const internalConflicts: string[] = [];
   if (uniqueGrades.length > 1) internalConflicts.push('multi_grade');
   if (uniqueScales.length > 1) internalConflicts.push('multi_scale');
-  if (uniqueVersions.length > 1) internalConflicts.push('multi_version');
+  if (resolvedVersions.length > 1) internalConflicts.push('multi_version');
   if (variantKey !== null) {
     const vParts = variantKey.split('+');
     const repairNumbers = vParts.filter((part) => REPAIR_NUMBERED_VARIANT_KEYS.has(part));
@@ -2687,7 +2783,7 @@ export function applyPriceGuard(
       product?.category === 'GUNDAM' && product.gundam?.isPureExpansion === true,
     );
     const floorRatio = isSpecialEdition ? policy.specialPriceRatioFloor : policy.priceRatioFloor;
-    const ceilRatio = isMetalBuild
+    const rawCeilRatio = isMetalBuild
       ? isPureExpansion
         ? policy.metalBuildExpansionPriceRatioCeil
         : isSpecialEdition
@@ -2696,6 +2792,8 @@ export function applyPriceGuard(
       : isSpecialEdition
         ? policy.specialPriceRatioCeil
         : policy.priceRatioCeil;
+    // 179 (#22): 全局上界保底豁免——低于官方参考价 3.0 倍均可放行，同时兼容既有更高上限（max(3.0, 原适用上限)）
+    const ceilRatio = Math.max(3.0, rawCeilRatio);
     if (
       offerCnyPriceCents < Math.floor(productOfficialPriceCents * floorRatio) ||
       offerCnyPriceCents > Math.ceil(productOfficialPriceCents * ceilRatio)
@@ -2727,9 +2825,13 @@ export function applyPriceGuard(
       productOfficialPriceCents !== null &&
       productOfficialPriceCents > 0 &&
       offerCnyPriceCents >= Math.floor(productOfficialPriceCents * 0.85);
+    const isBelowOfficial3xCap =
+      productOfficialPriceCents !== null &&
+      productOfficialPriceCents > 0 &&
+      offerCnyPriceCents < productOfficialPriceCents * 3;
 
     if (
-      offerCnyPriceCents > Math.ceil(historicalMedianCents * 3) ||
+      (!isBelowOfficial3xCap && offerCnyPriceCents > Math.ceil(historicalMedianCents * 3)) ||
       (!skipSpecialBatchFloorCheck &&
         offerCnyPriceCents < Math.floor(lowerRefMedian * (1 - deviationRatio)))
     ) {
@@ -2743,6 +2845,21 @@ export function applyPriceGuard(
   }
 
   return 'ok';
+}
+
+export function isMbCrossboneX3Product(product?: ProductSignals): boolean {
+  if (!product || product.category !== 'GUNDAM' || !product.gundam) {
+    return false;
+  }
+  const pg = product.gundam;
+  return (
+    pg.grades.includes('METAL_BUILD') &&
+    pg.aliasKeys.includes('CROSSBONE') &&
+    pg.modelFamilies.some((code) => normalizeModelFamilyCode(code) === 'XMX3') &&
+    pg.variantKey === null &&
+    pg.collabKey === null &&
+    !pg.isPureExpansion
+  );
 }
 
 export function isSpecialProductSignals(product?: ProductSignals): boolean {

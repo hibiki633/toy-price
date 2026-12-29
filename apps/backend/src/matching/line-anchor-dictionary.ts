@@ -103,13 +103,17 @@ export function hasLineAnchorMatch(
  * 小程序/后端商品搜索：大品类俗称 / 简写整词同义映射表（仅用于 name/series contains，绝不放宽 modelCode/barcode equals）
  */
 export const SEARCH_GRADE_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
-  // METAL BUILD（含 DRAGON SCALE / 龙鳞并入 MB）
+  // METAL BUILD（含 DRAGON SCALE / 龙鳞并入 MB，以及魂蓝/魂红简称映射）
   ['mb', Object.freeze(['METAL BUILD'])],
   ['metalbuild', Object.freeze(['METAL BUILD'])],
   ['metal build', Object.freeze(['METAL BUILD'])],
   ['dragon scale', Object.freeze(['METAL BUILD', 'DRAGON SCALE'])],
   ['dragonscale', Object.freeze(['METAL BUILD', 'DRAGON SCALE'])],
   ['龙鳞', Object.freeze(['METAL BUILD', 'DRAGON SCALE'])],
+  ['魂蓝', Object.freeze(['SOUL BLUE'])],
+  ['魂红', Object.freeze(['SOUL RED'])],
+  ['soul blue', Object.freeze(['魂蓝', 'SOUL BLUE'])],
+  ['soul red', Object.freeze(['魂红', 'SOUL RED'])],
 
   // METAL ROBOT魂（含搜索专属映射：mr / 铁魂 / mr魂卡版 / mr魂kas / 卡叔萝卜魂）
   ['mr', Object.freeze(['METAL ROBOT魂', 'METAL ROBOT SPIRITS'])],
@@ -190,7 +194,9 @@ export const SEARCH_MULTI_WORD_ALIASES: readonly string[] = Object.freeze([
   'metal robot',
   'real grade',
   'high grade',
+  'soul blue',
   'ver anime',
+  'soul red',
 ]);
 
 /** 搜索粘连词切分与编号上下文识别用的已知线别/俗称列表（不含机体型号前缀如 gx/rx/msz/zgmf） */
